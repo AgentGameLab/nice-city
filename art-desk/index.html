@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Nice City · AgentGameLab</title>
+<link rel="stylesheet" href="./desk.css?v=20261211h">
+<link rel="stylesheet" href="./src/ugc/ugc-styles.css?v=20261211nc">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/build/three.webgpu.js?v=20261211g",
+  "three/webgpu": "./vendor/three/build/three.webgpu.js?v=20261211g",
+  "three/tsl": "./vendor/three/build/three.tsl.js?v=20261211g",
+  "three/addons/": "./vendor/three/addons/"
+} }
+</script>
+</head>
+<body data-public-ui="true">
+<!-- Warm Atelier Instrument（方向 B 升级版）：场景占 >90% 视口；工具按需展开，Esc 一键清场 -->
+<main id="stage" aria-label="场景画面">
+  <canvas id="view"></canvas>
+  <div id="collab-overlay" aria-hidden="true"></div>
+
+  <!-- 左上角协作身份与 Agent 在线栏 -->
+  <div id="collab-bar" role="region" aria-label="成员与协作状态" hidden>
+    <div id="me-pill" class="collab-pill">
+      <span id="me-dot" class="member-dot" aria-hidden="true"></span>
+      <span id="me-name" class="me-name">未登录</span>
+      <button type="button" id="logout-btn" class="me-logout" title="退出登录" hidden>登出</button>
+    </div>
+
+    <div id="peer-avatars" class="peer-avatars" role="group" aria-label="在线队友（点击跟随视角）" hidden></div>
+    <div id="stage-agents" class="stage-agents" role="group" aria-label="本场景在场 Agent" hidden></div>
+
+    <div id="follow-pill" class="collab-pill follow-pill" role="status" hidden>
+      <span id="follow-text">跟随中</span>
+      <button type="button" id="follow-exit-btn" class="follow-exit" aria-label="退出视角跟随">退出</button>
+    </div>
+
+    <div id="agent-lights-wrap" class="hud-wrap">
+      <button type="button" id="agent-lights-btn" class="pill" aria-haspopup="menu" aria-expanded="false" aria-controls="agent-lights-menu">Agent</button>
+      <div id="agent-lights-menu" class="glass hud-menu hud-menu-left agent-menu" role="menu" aria-label="各成员 Agent 在线状态" hidden>
+        <div class="menu-cap">成员 × Agent 在线状态（点击切换派单目标）</div>
+        <div id="agent-lights-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="corner" role="region" aria-label="视图与渲染状态">
+    <span id="credits" class="credit" hidden></span>
+    <div id="session-wrap" class="hud-wrap">
+      <button type="button" id="session" class="dot dot-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="agent-connect-menu" title="点击查看或复制 Agent 接入指令">
+        <span class="dot-text">会话状态检测中</span>
+      </button>
+      <div id="agent-connect-menu" class="glass hud-menu connect-menu" role="dialog" aria-label="接入我的 Agent" hidden>
+        <div class="connect-head">
+          <div class="connect-title-row">
+            <span class="connect-title">接入我的 Agent</span>
+            <span id="connect-status-badge" class="agent-state offline">离线</span>
+          </div>
+          <p class="connect-sub">复制下方内容发给你的任意 Agent（Claude Code、Codex、Antigravity 等），它就会自动连上来接单</p>
+        </div>
+        <div id="connect-agent-picker" class="connect-picker" role="group" aria-label="选择要接入的 Agent" hidden></div>
+        <div class="connect-toolbar">
+          <div id="connect-tabs" class="seg-tabs" role="tablist" aria-label="接入格式">
+            <button type="button" id="ctab-prompt" role="tab" data-ctab="prompt" aria-selected="true" tabindex="0">发给 Agent</button>
+            <button type="button" id="ctab-ps" role="tab" data-ctab="ps" aria-selected="false" tabindex="-1">PowerShell</button>
+          </div>
+          <label class="connect-key-toggle">
+            <input type="checkbox" id="connect-include-key">
+            <span>包含团队 Key</span>
+          </label>
+        </div>
+        <p id="connect-key-hint" class="connect-key-hint" hidden></p>
+        <textarea id="connect-preview" class="connect-preview" readonly rows="10" aria-label="Agent 接入指令预览"></textarea>
+        <div class="connect-actions">
+          <button type="button" id="connect-copy-btn" class="primary connect-copy-btn">一键复制给 Agent</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="play-mode-switch" class="mode-switcher glass" role="radiogroup" aria-label="一键切换建造与游玩模式（Tab）">
+      <button type="button" class="mode-btn" data-play-mode="build" role="radio" aria-checked="true" title="建造模式（Tab 一键切换）">建造 Build</button>
+      <button type="button" class="mode-btn" data-play-mode="drive" role="radio" aria-checked="false" title="驾车模式（Tab 一键切换，WASD 开车）">飙车 Drive</button>
+      <button type="button" class="mode-btn" data-play-mode="walk" role="radio" aria-checked="false" title="步行模式（F 键切换步行/开车）">漫游 Walk</button>
+    </div>
+
+    <button type="button" id="parcel-grid-btn" class="pill" aria-pressed="false" title="显示或隐藏 16m×16m 开放世界地块网格">地块</button>
+
+    <div id="build-show-wrap" class="hud-wrap">
+      <button type="button" id="build-show-btn" class="pill" title="Blueprint 逐层盖房生长演示（按施工阶段飞入拼装）">盖房演示</button>
+    </div>
+
+    <div id="view-wrap" class="hud-wrap">
+      <button type="button" id="view-btn" class="pill" aria-haspopup="true" aria-expanded="false" aria-controls="view-menu" title="切换显示模式（V）" data-icon="eye"><span class="pill-label">视图</span></button>
+      <div id="view-menu" class="glass hud-menu view-menu" hidden>
+        <div class="menu-cap">显示模式 · 快捷键 V</div>
+        <div id="view-modes" role="radiogroup" aria-label="显示模式"></div>
+      </div>
+    </div>
+
+    <div id="quality-wrap" class="hud-wrap">
+      <button type="button" id="quality-btn" class="pill tabular" aria-haspopup="menu" aria-expanded="false" aria-controls="quality-menu" title="切换画质档位与查看性能读数">自动·中</button>
+      <div id="quality-menu" class="glass hud-menu quality-menu" role="menu" aria-label="画质档位" hidden>
+        <div class="menu-cap">画质档位</div>
+        <button type="button" role="menuitemradio" data-quality="auto" aria-checked="true">自动 Auto</button>
+        <button type="button" role="menuitemradio" data-quality="low" aria-checked="false">低 Low</button>
+        <button type="button" role="menuitemradio" data-quality="medium" aria-checked="false">中 Med</button>
+        <button type="button" role="menuitemradio" data-quality="high" aria-checked="false">高 High</button>
+        <footer id="quality-stats" class="quality-stats tabular" aria-live="off">
+          <span>— fps</span><span>— dc</span><span>— tris</span><span class="qs-backend">—</span>
+        </footer>
+      </div>
+    </div>
+
+    <button type="button" id="env-btn" class="mini" aria-label="环境与风格" title="环境与风格（时刻、天气、胶片调色、描边）" data-icon="sun"></button>
+    <button type="button" id="help-btn" class="mini" aria-label="帮助与快捷键" title="帮助与快捷键" aria-expanded="false" aria-controls="help" data-icon="help"></button>
+  </div>
+  <div id="banner" role="alert" hidden></div>
+  <div id="view-cuts" hidden></div>
+
+  <!-- 点中物体时浮在物体上方 -->
+  <div id="objbar" class="glass" role="toolbar" aria-label="物体操作" hidden>
+    <button type="button" data-act="translate" data-icon="move" aria-pressed="true">移动</button>
+    <button type="button" data-act="rotate" data-icon="rotate" aria-pressed="false">旋转</button>
+    <button type="button" data-act="scale" data-icon="scale" aria-pressed="false">缩放</button>
+    <button type="button" data-act="dup" data-icon="copy">复制</button>
+    <button type="button" data-act="del" data-icon="trash">删除</button>
+    <button type="button" data-act="tune" data-icon="sliders" aria-expanded="false" aria-controls="tune">细调</button>
+  </div>
+
+  <!-- 左侧统一造物抽屉：资产 / 造景 / 材质 -->
+  <aside id="studio" class="glass panel studio-drawer" aria-labelledby="studio-title" hidden>
+    <header class="drawer-head">
+      <h2 id="studio-title">造物</h2>
+      <div id="studio-tabs" class="seg-tabs" role="tablist" aria-label="造物分类">
+        <button type="button" id="tab-assets" role="tab" data-tab="assets" aria-selected="true" aria-controls="studio-pane-assets" tabindex="0">资产</button>
+        <button type="button" id="tab-compose" role="tab" data-tab="compose" aria-selected="false" aria-controls="studio-pane-compose" tabindex="-1">造景</button>
+        <button type="button" id="tab-materials" role="tab" data-tab="materials" aria-selected="false" aria-controls="material-library" tabindex="-1">材质</button>
+      </div>
+      <button type="button" class="mini" data-close="studio" aria-label="收起造物库" data-icon="close"></button>
+    </header>
+
+    <div id="studio-pane-assets" class="studio-pane" role="tabpanel" aria-labelledby="tab-assets">
+      <div class="studio-sticky">
+        <label for="asset-search" class="sr-only">搜索资产</label>
+        <input id="asset-search" type="search" placeholder="搜索 455 件资产：桌 / 树 / 灯 / knight…" autocomplete="off" spellcheck="false">
+        <div id="asset-cats" class="cat-rail" role="group" aria-label="资产分类"></div>
+        <div id="asset-count" class="studio-count tabular">共 455 件 CC0 资产</div>
+      </div>
+      <div id="asset-list" class="asset-list"></div>
+      <button type="button" id="asset-more" class="ghost studio-more" hidden>显示更多</button>
+    </div>
+
+    <div id="studio-pane-compose" class="studio-pane" role="tabpanel" aria-labelledby="tab-compose" hidden>
+      <div class="group-title">一键场景配方</div>
+      <div id="plan-list" class="plan-list"></div>
+      <div class="group-title">程序化原语（点选即落位）</div>
+      <div id="gen-presets" class="gen-grid"></div>
+    </div>
+
+    <div id="material-library" class="studio-pane" role="tabpanel" aria-labelledby="tab-materials" hidden>
+      <div id="material-hint" class="mat-hint" data-state="idle">先点中场景里的物体，再点材质即可替换</div>
+      <label class="mat-size-row">
+        <span>烘焙尺寸</span>
+        <select id="material-size"><option value="256">256²</option><option value="512">512²</option><option value="1024">1024²</option></select>
+      </label>
+      <div id="material-cards"></div>
+    </div>
+  </aside>
+
+  <!-- 右侧细调检视器 -->
+  <section id="tune" class="glass panel" aria-labelledby="ins-title" hidden>
+    <header><h2 id="ins-title">场景环境</h2><button type="button" class="mini" data-close="tune" aria-label="收起细调" data-icon="close"></button></header>
+    <div id="ins-body"></div>
+  </section>
+
+  <!-- 历史与回滚面板 -->
+  <section id="history" class="glass panel pop" aria-labelledby="tk-title" hidden>
+    <header class="drawer-head">
+      <h2 id="tk-title">历史</h2>
+      <div id="history-tabs" class="seg-tabs" role="tablist" aria-label="历史类型">
+        <button type="button" id="htab-revs" role="tab" data-htab="revs" aria-selected="true" aria-controls="history-pane-revs" tabindex="0">操作版本</button>
+        <button type="button" id="htab-wishes" role="tab" data-htab="wishes" aria-selected="false" aria-controls="history-pane-wishes" tabindex="-1">许过的愿</button>
+      </div>
+      <button type="button" class="mini" data-close="history" aria-label="收起历史" data-icon="close"></button>
+    </header>
+    <div id="history-pane-revs" class="history-pane" role="tabpanel" aria-labelledby="htab-revs">
+      <ol id="rev-list"></ol>
+    </div>
+    <div id="history-pane-wishes" class="history-pane" role="tabpanel" aria-labelledby="htab-wishes" hidden>
+      <ol id="tk-list"></ol>
+    </div>
+  </section>
+
+  <section id="scene-menu" class="glass panel pop" aria-labelledby="sm-title" hidden>
+    <header><h2 id="sm-title">换底子</h2><button type="button" class="mini" data-close="scene-menu" aria-label="收起" data-icon="close"></button></header>
+    <h3>我的场景</h3><ul id="scene-list"></ul>
+    <h3>从底子新开一个</h3><ul id="base-list"></ul>
+  </section>
+
+  <section id="help" class="glass panel pop-right" aria-labelledby="help-title" hidden>
+    <header><h2 id="help-title">怎么用</h2><button type="button" class="mini" data-close="help" aria-label="收起帮助" data-icon="close"></button></header>
+    <p>直接在下面说想要什么，比如「台子上开个咖啡馆」「改成晚上下雨」；或点左下角「造物」直接挑 455 件 CC0 资产、套用场景配方与程序化原语。先点中一个物体再说，话就只改它；点地面会放金色落点。</p>
+    <p class="keys">拖动转镜头 · 滚轮缩放 · B 造物库 · M 材质库 · V 切换视图 · W 移动 · E 旋转 · R 缩放 · Delete 删除 · Ctrl+D 复制 · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · F 取景 · / 输入框 · Esc 收起面板/取消选择</p>
+    <p class="meta tabular"><span id="backend">渲染后端检测中</span> · <span id="rev">rev —</span></p>
+  </section>
+
+  <div id="receipt" class="glass" role="status" aria-live="polite" hidden></div>
+
+  <div id="dock">
+    <div class="wing" role="group" aria-label="场景与造物">
+      <button type="button" id="scene-btn" data-icon="layers" aria-expanded="false" aria-controls="scene-menu">换底子</button>
+      <button type="button" id="studio-btn" data-icon="studio" aria-expanded="false" aria-controls="studio" title="造物库：资产 / 造景 / 材质（B）">造物</button>
+      <button type="button" id="history-btn" data-icon="clock" aria-expanded="false" aria-controls="history">历史</button>
+    </div>
+    <form id="say" autocomplete="off">
+      <label for="say-input" class="sr-only">说一句你想要的</label>
+      <div id="say-agent-wrap" class="say-agent-wrap">
+        <button type="button" id="say-agent-btn" class="say-agent-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="say-agent-menu" hidden></button>
+        <div id="say-agent-menu" class="glass say-agent-menu" role="menu" aria-label="选择接单 Agent" hidden>
+          <div class="menu-cap">指定接单 Agent（也可输入 @名字）</div>
+          <div id="say-agent-list"></div>
+        </div>
+      </div>
+      <span id="say-target" class="target" data-icon="target"></span>
+      <input id="say-input" name="say" placeholder="告诉你的 Agent 想在这盖什么，例如：加一个日落棕榈咖啡吧…" maxlength="300" aria-describedby="wish-hint">
+      <span id="wish-hint" role="status" hidden>可即时完成</span>
+      <button type="submit" id="say-send" class="primary" data-icon="send">发送</button>
+    </form>
+    <div class="wing" role="group" aria-label="编辑">
+      <button type="button" id="undo-btn" data-icon="undo" title="撤销（Ctrl+Z）">撤销</button>
+      <button type="button" id="redo-btn" data-icon="redo" title="重做（Ctrl+Shift+Z）">重做</button>
+      <button type="button" id="frame-btn" data-icon="frame" title="全部框进画面（F）">取景</button>
+      <button type="button" id="shot-btn" data-icon="camera" title="存一张截图">截图</button>
+    </div>
+  </div>
+
+  <!-- 登录门禁遮罩 -->
+  <div id="auth-gate" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-title" hidden>
+    <div class="glass auth-card">
+      <header class="auth-head">
+        <h1 id="auth-title">美术台 · 团队协作</h1>
+        <p class="auth-sub">选一个身份并输入团队 Key，同步你的选区与专属 Agent</p>
+      </header>
+      <form id="auth-form" class="auth-form" autocomplete="on">
+        <div id="auth-who-section" class="auth-field">
+          <span class="auth-label" id="auth-who-label">我是谁</span>
+          <div id="auth-member-chips" class="auth-who-grid" role="radiogroup" aria-labelledby="auth-who-label"></div>
+        </div>
+        <div id="auth-userid-field" class="auth-field" hidden>
+          <label for="auth-userid">成员账号</label>
+          <input id="auth-userid" name="username" type="text" autocomplete="username" placeholder="例如 ameng / xiaotian / fangzhou">
+        </div>
+        <div class="auth-field">
+          <label id="auth-password-label" for="auth-password">团队 Key</label>
+          <input id="auth-password" name="password" type="password" autocomplete="current-password" placeholder="输入团队 Key" required>
+        </div>
+        <div id="auth-error" class="auth-error" role="alert" hidden></div>
+        <button type="submit" id="auth-submit" class="primary auth-submit">进入美术台</button>
+      </form>
+      <div id="auth-feishu-wrap" class="auth-feishu" hidden>
+        <div class="auth-divider"><span>或使用团队账号</span></div>
+        <a id="auth-feishu-btn" class="auth-feishu-btn" href="/api/auth/feishu/login">使用飞书一键登录</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Per-User Undo 确认弹窗 -->
+  <div id="confirm-dialog" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+    <div class="glass confirm-card">
+      <h2 id="confirm-title">确认撤销</h2>
+      <div id="confirm-body" class="confirm-body"></div>
+      <footer class="confirm-actions">
+        <button type="button" id="confirm-cancel" class="ghost">取消</button>
+        <button type="button" id="confirm-ok" class="primary">确认连带撤回</button>
+      </footer>
+    </div>
+  </div>
+</main>
+<script type="module" src="./src/desk.js?v=20261211h"></script>
+</body>
+</html>

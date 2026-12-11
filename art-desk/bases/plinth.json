@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "id": "plinth",
+  "name": "空台座",
+  "blurb": "一块空的圆形展示台，许什么长什么",
+  "env": {
+    "sky": "#d8dde3",
+    "ground": "#8a8276",
+    "sun": {
+      "color": "#fff1dc",
+      "intensity": 2.2,
+      "dir": [
+        0.5,
+        1,
+        0.35
+      ]
+    },
+    "ambient": 1,
+    "exposure": 1,
+    "fog": {
+      "color": "#d8dde3",
+      "near": 40,
+      "far": 160
+    }
+  },
+  "camera": {
+    "pos": [
+      0,
+      7,
+      11
+    ],
+    "target": [
+      0,
+      0.4,
+      0
+    ],
+    "fov": 40
+  },
+  "nodes": [
+    {
+      "id": "n_plnth1",
+      "kind": "plinth",
+      "name": "许愿台座",
+      "parent": null,
+      "transform": {
+        "p": [
+          0,
+          0,
+          0
+        ],
+        "r": [
+          0,
+          0,
+          0
+        ],
+        "s": [
+          1,
+          1,
+          1
+        ]
+      },
+      "params": {
+        "radius": 4.5
+      },
+      "overrides": {}
+    }
+  ]
+}

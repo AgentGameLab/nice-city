@@ -1,0 +1,14 @@
+{
+  "id": "kenney-nature",
+  "name": "Kenney Nature Kit (Curated Outdoor Subset)",
+  "license": "CC0",
+  "author": "Kenney",
+  "source": "https://kenney.nl/assets/nature-kit",
+  "creditRequired": false,
+  "unitScale": 1,
+  "applyUnitScale": false,
+  "scaleOverrides": {},
+  "globs": [
+    "*.glb"
+  ]
+}

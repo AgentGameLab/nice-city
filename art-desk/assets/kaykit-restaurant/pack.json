@@ -1,0 +1,11 @@
+{
+  "id": "kaykit-restaurant",
+  "name": "KayKit Restaurant Bits 1.0",
+  "license": "CC0",
+  "author": "Kay Lousberg",
+  "creditRequired": false,
+  "unitScale": 1,
+  "applyUnitScale": false,
+  "scaleOverrides": {},
+  "globs": ["**/*.gltf"]
+}

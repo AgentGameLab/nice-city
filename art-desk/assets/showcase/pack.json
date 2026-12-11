@@ -1,0 +1,11 @@
+{
+  "id": "showcase",
+  "name": "Littlest Tokyo",
+  "license": "CC BY",
+  "author": "Glen Fox",
+  "creditRequired": true,
+  "unitScale": 1,
+  "applyUnitScale": false,
+  "scaleOverrides": {},
+  "globs": ["littlest-tokyo.glb"]
+}

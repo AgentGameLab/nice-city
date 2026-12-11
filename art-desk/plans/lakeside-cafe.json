@@ -1,0 +1,15 @@
+{
+  "seed": "lakeside-cafe",
+  "group": { "name": "湖畔咖啡" },
+  "region": { "shape": "rect", "center": [0, 0, 0], "width": 18, "depth": 14 },
+  "items": [
+    { "ref": "waterside-deck", "kind": "arch", "params": { "preset": "deck", "width": 6, "depth": 4 }, "rel": [["at", [0, 0, -4], 0]] },
+    { "ref": "cafe-table", "asset": "kaykit-restaurant/table_round_A_small", "rel": [["on", "waterside-deck"], ["at", [0, 0.28, -4]]] },
+    { "ref": "west-chair", "asset": "kaykit-restaurant/chair_A", "rel": [["on", "waterside-deck"], ["at", [-2, 0.28, -4]], ["facing_view", [0, -4]]] },
+    { "ref": "east-chair", "asset": "kaykit-restaurant/chair_A", "rel": [["on", "waterside-deck"], ["at", [2, 0.28, -4]], ["facing_view", [0, -4]]] },
+    { "ref": "counter", "kind": "arch", "params": { "preset": "booth", "width": 2.6, "depth": 2.2, "roofStyle": "striped" }, "rel": [["at", [-5.5, 0, -2]], ["facing_view", [0, 8]]] },
+    { "ref": "boardwalk", "kind": "path", "params": { "style": "wood", "width": 1.5, "points": [[-7, 2], [0, 1.5], [7, 2]] }, "rel": [["at", [0, 0, 0], 0]] },
+    { "ref": "cafe-sign", "kind": "sign", "params": { "text": "湖畔咖啡\nLAKESIDE CAFE" }, "rel": [["along", "boardwalk", { "side": "right", "offset": 1.4, "spacing": 3 }], ["facing_view", [1, 9]]] },
+    { "ref": "wildflowers", "kind": "scatter", "params": { "preset": "flowers", "bounds": [12, 2], "count": 80, "avoidPads": false }, "rel": [["at", [0, 0, 5.6], 0]] }
+  ]
+}

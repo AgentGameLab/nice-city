@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "id": "showcase",
+  "name": "小东京（展示）",
+  "env": {
+    "sky": "#bfe3dd",
+    "ground": "#6f7468",
+    "sun": {
+      "color": "#fff1dc",
+      "intensity": 2.4,
+      "dir": [
+        0.5,
+        1,
+        0.35
+      ]
+    },
+    "ambient": 1.1,
+    "exposure": 1,
+    "fog": {
+      "color": "#bfe3dd",
+      "near": 40,
+      "far": 160
+    }
+  },
+  "camera": {
+    "pos": [
+      5,
+      2,
+      8
+    ],
+    "target": [
+      0,
+      0.5,
+      0
+    ],
+    "fov": 40
+  },
+  "nodes": [
+    {
+      "id": "n_tokyo1",
+      "kind": "model",
+      "name": "小东京街角",
+      "parent": null,
+      "transform": {
+        "p": [
+          1,
+          1,
+          0
+        ],
+        "r": [
+          0,
+          0,
+          0
+        ],
+        "s": [
+          0.01,
+          0.01,
+          0.01
+        ]
+      },
+      "params": {
+        "src": "art-desk/assets/showcase/littlest-tokyo.glb"
+      },
+      "overrides": {}
+    }
+  ]
+}

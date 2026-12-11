@@ -1,0 +1,15 @@
+{
+  "seed": "forest-camp",
+  "group": { "name": "林间营地" },
+  "region": { "shape": "rect", "center": [0, 0, 0], "width": 18, "depth": 16 },
+  "items": [
+    { "ref": "trail", "kind": "path", "params": { "style": "stone", "width": 1.2, "points": [[-7, 4], [-2, 2.5], [3, 3], [7, 4]] }, "rel": [["at", [0, 0, 0], 0]] },
+    { "ref": "cabin", "kind": "arch", "params": { "preset": "cabin", "width": 3.6, "depth": 3.2 }, "rel": [["at", [3.5, 0, -2.8]], ["facing_view", [0, 6]]] },
+    { "ref": "east-tent", "asset": "kenney-nature/tent_detailedOpen", "rel": [["at", [-2.7, 0, -3]], ["facing_view", [0, -2]]] },
+    { "ref": "west-tent", "asset": "kenney-nature/tent_detailedClosed", "rel": [["at", [-5, 0, -2]], ["facing_view", [0, -2]]] },
+    { "ref": "fire-ring", "asset": "kenney-nature/campfire_stones", "rel": [["at", [0, 0, -2], 0]] },
+    { "ref": "embers", "kind": "fx", "params": { "preset": "campfire", "radius": 0.45, "height": 1.8, "count": 100 }, "rel": [["at", [0, 0, -2], 0]] },
+    { "ref": "trail-marker", "kind": "sign", "params": { "style": "wood", "text": "营地\nCAMP", "width": 0.9, "emissive": false }, "rel": [["along", "trail", { "side": "left", "offset": 1.2, "spacing": 2 }]] },
+    { "ref": "tree-line", "kind": "scatter", "params": { "preset": "trees", "bounds": [16, 2], "count": 25, "avoidPads": false }, "rel": [["at", [0, 0, -6.6], 0]] }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "id": "open-world",
+  "name": "开放世界",
+  "blurb": "800 米见方的程序化大地：山脊、林地、湖岸、雪线，一句话改地貌",
+  "env": {
+    "sky": "#a9c4dc",
+    "ground": "#7d8a66",
+    "sun": {
+      "color": "#fff1dc",
+      "intensity": 2.4,
+      "dir": [
+        0.55,
+        0.75,
+        0.35
+      ]
+    },
+    "ambient": 0.9,
+    "exposure": 1,
+    "fog": {
+      "color": "#b7cbdd",
+      "near": 700,
+      "far": 3200
+    }
+  },
+  "camera": {
+    "pos": [
+      -330,
+      190,
+      360
+    ],
+    "target": [
+      0,
+      30,
+      0
+    ],
+    "fov": 45
+  },
+  "nodes": [
+    {
+      "id": "n_earth1",
+      "kind": "terrain",
+      "name": "大地",
+      "parent": null,
+      "transform": {
+        "p": [
+          0,
+          0,
+          0
+        ],
+        "r": [
+          0,
+          0,
+          0
+        ],
+        "s": [
+          1,
+          1,
+          1
+        ]
+      },
+      "params": {
+        "noiseScale": 30,
+        "smooth": 0.5,
+        "heightScale": 120
+      },
+      "overrides": {}
+    }
+  ]
+}

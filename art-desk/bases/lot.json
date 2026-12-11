@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "id": "lot",
+  "env": {
+    "sky": "#9fb4c8",
+    "ground": "#6f7468",
+    "sun": {
+      "color": "#fff3e0",
+      "intensity": 2,
+      "dir": [
+        0.4,
+        1,
+        0.3
+      ]
+    },
+    "ambient": 0.4,
+    "exposure": 1,
+    "fog": {
+      "color": "#9fb4c8",
+      "near": 30,
+      "far": 120
+    }
+  },
+  "camera": {
+    "pos": [
+      6,
+      4,
+      8
+    ],
+    "target": [
+      0,
+      0.5,
+      0
+    ],
+    "fov": 45
+  },
+  "nodes": [
+    {
+      "id": "n_ground",
+      "kind": "ground",
+      "name": "空地",
+      "parent": null,
+      "transform": {
+        "p": [
+          0,
+          0,
+          0
+        ],
+        "r": [
+          0,
+          0,
+          0
+        ],
+        "s": [
+          1,
+          1,
+          1
+        ]
+      },
+      "params": {},
+      "overrides": {}
+    },
+    {
+      "id": "n_lamp01",
+      "kind": "lamp",
+      "name": "灯",
+      "parent": null,
+      "transform": {
+        "p": [
+          0,
+          0,
+          0
+        ],
+        "r": [
+          0,
+          0,
+          0
+        ],
+        "s": [
+          1,
+          1,
+          1
+        ]
+      },
+      "params": {},
+      "overrides": {}
+    }
+  ],
+  "name": "空地",
+  "blurb": "一块大空地、一盏路灯"
+}

@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "id": "tokyo",
+  "name": "小东京街角",
+  "blurb": "Littlest Tokyo 微缩街角做开场，旁边一座空台座接愿望",
+  "env": {
+    "sky": "#bfe3dd",
+    "ground": "#8a8276",
+    "sun": {
+      "color": "#fff1dc",
+      "intensity": 2.2,
+      "dir": [
+        0.5,
+        1,
+        0.35
+      ]
+    },
+    "ambient": 1.1,
+    "exposure": 1,
+    "fog": {
+      "color": "#bfe3dd",
+      "near": 40,
+      "far": 160
+    }
+  },
+  "camera": {
+    "pos": [
+      0.5,
+      6,
+      13
+    ],
+    "target": [
+      0.5,
+      1,
+      0
+    ],
+    "fov": 40
+  },
+  "nodes": [
+    {
+      "id": "n_tokyo1",
+      "kind": "model",
+      "name": "小东京街角",
+      "parent": null,
+      "transform": {
+        "p": [
+          -2.53,
+          2.12,
+          0.26
+        ],
+        "r": [
+          0,
+          0,
+          0
+        ],
+        "s": [
+          0.01,
+          0.01,
+          0.01
+        ]
+      },
+      "params": {
+        "src": "art-desk/assets/showcase/littlest-tokyo.glb"
+      },
+      "overrides": {}
+    },
+    {
+      "id": "n_plnth1",
+      "kind": "plinth",
+      "name": "许愿台座",
+      "parent": null,
+      "transform": {
+        "p": [
+          3.8,
+          0,
+          0
+        ],
+        "r": [
+          0,
+          0,
+          0
+        ],
+        "s": [
+          1,
+          1,
+          1
+        ]
+      },
+      "params": {
+        "radius": 3
+      },
+      "overrides": {}
+    }
+  ]
+}

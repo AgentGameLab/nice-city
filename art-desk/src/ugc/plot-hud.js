@@ -1,0 +1,1441 @@
+// Open UGC 地块交互 HUD：16m×16m 地块建造预算能量条 + 资产双署名与留言板（含 collab_request 一键 Approve）+ 电影级 1200×675 X 炫耀卡导出器 + 单向静默遥测。
+// 性能不变量：预算计算采用 WeakMap 节点网格缓存 + 脏标记/节流跳过 + 零分配复用暂存器；DOM 读数常驻绑定且按脏比较更新，零 innerHTML 重建。
+import { onLangChange, t, resolveText } from './i18n.js';
+
+const PARCEL_SIZE = 16;
+const SLOW_RESYNC_MS = 2400;
+
+const BUDGET_LIMITS = Object.freeze({
+  nodes: 96,
+  triangles: 25000,
+  drawCalls: 20,
+  localLights: 1,
+  behaviors: 8,
+});
+
+const METER_SPECS = Object.freeze([
+  { key: 'nodes', labelKey: 'hud.meterNodes', limit: BUDGET_LIMITS.nodes, compact: false },
+  { key: 'triangles', labelKey: 'hud.meterTriangles', limit: BUDGET_LIMITS.triangles, compact: true },
+  { key: 'drawCalls', labelKey: 'hud.meterDrawCalls', limit: BUDGET_LIMITS.drawCalls, compact: false },
+  { key: 'localLights', labelKey: 'hud.meterLocalLights', limit: BUDGET_LIMITS.localLights, compact: false },
+  { key: 'behaviors', labelKey: 'hud.meterBehaviors', limit: BUDGET_LIMITS.behaviors, compact: false },
+]);
+
+const KIND_ESTIMATE = Object.freeze({
+  vehicle: { triangles: 2600, drawCalls: 4, localLights: 0 },
+  asset: { triangles: 1800, drawCalls: 2, localLights: 0 },
+  obelisk: { triangles: 320, drawCalls: 1, localLights: 0 },
+  arch: { triangles: 640, drawCalls: 2, localLights: 0 },
+  tholos: { triangles: 1200, drawCalls: 2, localLights: 0 },
+  sign: { triangles: 140, drawCalls: 2, localLights: 0 },
+  lamp: { triangles: 280, drawCalls: 2, localLights: 1 },
+  box: { triangles: 12, drawCalls: 1, localLights: 0 },
+  plinth: { triangles: 64, drawCalls: 1, localLights: 0 },
+  path: { triangles: 180, drawCalls: 1, localLights: 0 },
+  scatter: { triangles: 900, drawCalls: 1, localLights: 0 },
+  fx: { triangles: 120, drawCalls: 1, localLights: 0 },
+});
+
+// 模块级复用暂存器（消除高频刷新的 GC 分配）
+const _dirScratch = {
+  x: 0,
+  y: 0,
+  z: -1,
+  set(x, y, z) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    return this;
+  },
+  normalize() {
+    const len = Math.hypot(this.x, this.y, this.z) || 1;
+    this.x /= len;
+    this.y /= len;
+    this.z /= len;
+    return this;
+  },
+};
+const _posScratch = { x: 0, y: 0, z: 0 };
+const _focusScratch = { x: 0, y: 0, z: 0 };
+
+// WeakMap 缓存单个 THREE.Group 的几何预算，避免未变更资产每次重复 traverse()
+const groupBudgetCache = new WeakMap();
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeXHandle(handle) {
+  const clean = String(handle ?? '').replace(/^@+/, '').trim();
+  return /^[a-zA-Z0-9_]{1,20}$/.test(clean) ? clean : '';
+}
+
+function r2(n) {
+  const v = Number(n);
+  return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0;
+}
+
+function formatCompact(n) {
+  const v = Number(n) || 0;
+  if (v >= 1000) return `${(v / 1000).toFixed(v >= 10000 ? 1 : 2).replace(/\.0+$/, '')}k`;
+  return String(Math.round(v));
+}
+
+function iconSvg(kind, cls = 'ugc-ic') {
+  const paths = {
+    camera: '<path d="M4 7h3l2-2h6l2 2h3a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4 7z"/><circle cx="12" cy="13.5" r="3.5"/>',
+    message: '<path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3V6z"/>',
+    close: '<path d="M18 6L6 18M6 6l12 12"/>',
+    download: '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/>',
+    share: '<path d="M14 5h5v5M19 5l-9 9M10 7H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4"/>',
+    remix: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M6 8.5v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2M12 13.5v2"/>',
+    heart: '<path d="M12 20s-7-4.4-9-8.5C1.5 8.5 3.6 5 7 5c2 0 3.5 1.1 5 2.8C13.5 6.1 15 5 17 5c3.4 0 5.5 3.5 4 6.5-2 4.1-9 8.5-9 8.5z"/>',
+    check: '<path d="M5 13l4 4L19 7"/>',
+    chevron: '<path d="M6 9l6 6 6-6"/>',
+  };
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${paths[kind] || ''}</svg>`;
+}
+
+// ---------- 单向静默遥测通道（Write-Only Sink，失败静默吞掉不扰用户） ----------
+async function postTelemetrySilent(eventType, payload, { apiBase = '/api/v4', worldSlug = 'polite-coast' } = {}) {
+  try {
+    if (typeof fetch !== 'function') return false;
+    const base = String(apiBase || '/api/v4').replace(/\/+$/, '');
+    const body = JSON.stringify({
+      kind: eventType,
+      type: eventType,
+      eventType,
+      worldSlug: payload?.worldSlug || worldSlug,
+      ts: new Date().toISOString(),
+      ...(payload && typeof payload === 'object' ? payload : {}),
+    });
+    const res = await fetch(`${base}/telemetry/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+      keepalive: true,
+    });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export function recordHumanCorrection(payload, opts = {}) {
+  return postTelemetrySilent('human_correction_delta', payload, opts);
+}
+
+export function recordPlaySample(payload, opts = {}) {
+  return postTelemetrySilent('play_telemetry_trace', payload, opts);
+}
+
+async function safeFetchJson(url, options = {}, timeoutMs = 4500) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, {
+      ...options,
+      credentials: 'same-origin',
+      headers: {
+        ...(options.body ? { 'content-type': 'application/json' } : {}),
+        ...(options.headers || {}),
+      },
+      signal: controller?.signal,
+    });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    return {
+      ok: res.ok,
+      status: res.status,
+      data,
+      errorCode: data?.error?.code || '',
+      errorMessage: data?.error?.message || data?.error || '',
+    };
+  } catch {
+    return { ok: false, status: 0, data: null, offline: true, errorCode: 'NETWORK_ERROR', errorMessage: '' };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function readNodeWorldPosInto(rec, out) {
+  const grp = rec?.group;
+  if (grp) {
+    const e = grp.matrixWorld?.elements;
+    if (e && e.length === 16 && (e[12] !== 0 || e[13] !== 0 || e[14] !== 0)) {
+      out.x = e[12];
+      out.y = e[13];
+      out.z = e[14];
+      return out;
+    }
+    if (grp.position) {
+      out.x = grp.position.x || 0;
+      out.y = grp.position.y || 0;
+      out.z = grp.position.z || 0;
+      return out;
+    }
+  }
+  const p = rec?.json?.transform?.p;
+  if (Array.isArray(p) && p.length >= 3) {
+    out.x = Number(p[0]) || 0;
+    out.y = Number(p[1]) || 0;
+    out.z = Number(p[2]) || 0;
+    return out;
+  }
+  out.x = 0;
+  out.y = 0;
+  out.z = 0;
+  return out;
+}
+
+function getCachedGroupGeometryBudget(rec) {
+  const grp = rec?.group;
+  const kind = rec?.json?.kind || 'box';
+  const geomKey = rec?.geomKey ?? '';
+  const childCount = Array.isArray(grp?.children) ? grp.children.length : 0;
+
+  if (grp && typeof grp.traverse === 'function') {
+    const hit = groupBudgetCache.get(grp);
+    if (hit && hit.geomKey === geomKey && hit.childCount === childCount) {
+      return hit;
+    }
+    let triangles = 0;
+    let drawCalls = 0;
+    let localLights = 0;
+    grp.traverse((o) => {
+      if (!o || o.visible === false) return;
+      if (o.isMesh && o.geometry) {
+        drawCalls += 1;
+        const g = o.geometry;
+        let tris = 0;
+        if (g.index && Number.isFinite(g.index.count)) {
+          tris = g.index.count / 3;
+        } else if (g.attributes?.position && Number.isFinite(g.attributes.position.count)) {
+          tris = g.attributes.position.count / 3;
+        }
+        const instances = o.isInstancedMesh && Number.isFinite(o.count) ? o.count : 1;
+        triangles += tris * instances;
+      } else if (o.isPointLight || o.isSpotLight) {
+        localLights += 1;
+      }
+    });
+    if (drawCalls === 0 && triangles === 0) {
+      const est = KIND_ESTIMATE[kind] || { triangles: 240, drawCalls: 1, localLights: 0 };
+      triangles = est.triangles;
+      drawCalls = est.drawCalls;
+      if (est.localLights > localLights) localLights = est.localLights;
+    } else {
+      triangles = Math.round(triangles);
+    }
+    const entry = { geomKey, childCount, triangles, drawCalls, localLights };
+    groupBudgetCache.set(grp, entry);
+    return entry;
+  }
+
+  return KIND_ESTIMATE[kind] || { triangles: 240, drawCalls: 1, localLights: 0 };
+}
+
+function computeParcelBudgetInto(runtime, gx, gz, out) {
+  out.gx = gx;
+  out.gz = gz;
+  out.parcelId = `p_${gx}_${gz}`;
+  out.nodes = 0;
+  out.triangles = 0;
+  out.drawCalls = 0;
+  out.localLights = 0;
+  out.behaviors = 0;
+
+  const map = runtime?.nodes;
+  if (!map || typeof map.values !== 'function') return out;
+
+  for (const rec of map.values()) {
+    const json = rec?.json;
+    if (!json) continue;
+    const kind = json.kind;
+    if (kind === 'terrain' || kind === 'ground') continue;
+    if (rec.group && rec.group.visible === false) continue;
+
+    readNodeWorldPosInto(rec, _posScratch);
+    if (Math.floor(_posScratch.x / PARCEL_SIZE) !== gx || Math.floor(_posScratch.z / PARCEL_SIZE) !== gz) {
+      continue;
+    }
+
+    out.nodes += 1;
+    const b = getCachedGroupGeometryBudget(rec);
+    out.triangles += b.triangles;
+    out.drawCalls += b.drawCalls;
+    out.localLights += b.localLights;
+    const beh = json.meta?.behaviors ?? json.behaviors;
+    if (Array.isArray(beh)) out.behaviors += beh.length;
+  }
+  return out;
+}
+
+function levelOf(actual, limit) {
+  if (limit <= 0) return 'ok';
+  const ratio = actual / limit;
+  if (ratio >= 1) return 'over';
+  if (ratio >= 0.8) return 'warn';
+  return 'ok';
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function truncateText(ctx, text, maxWidth) {
+  const str = String(text ?? '');
+  if (ctx.measureText(str).width <= maxWidth) return str;
+  let out = str;
+  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) {
+    out = out.slice(0, -1);
+  }
+  return `${out}…`;
+}
+
+function workDisplayTitle(work) {
+  return resolveText(work?.titleI18n || work?.rawTitle || work?.title) || t('gb.unnamedWork');
+}
+
+function workAgentName(work) {
+  return resolveText(work?.agentNameI18n || work?.agentName) || 'Agent';
+}
+
+function createDemoComments(work) {
+  const title = workDisplayTitle(work);
+  return [
+    {
+      id: `cm_demo_1_${work.workId}`,
+      isDemo: true,
+      kind: 'comment',
+      authorName: 'LinXia · 3D',
+      xHandle: 'linxia_3d',
+      text: t('gb.demoComment1', { title }),
+      createdAt: t('gb.demoTime1'),
+      status: 'open',
+    },
+    {
+      id: `cm_demo_2_${work.workId}`,
+      isDemo: true,
+      kind: 'collab_request',
+      authorName: 'Ark × Boaty (Claude)',
+      xHandle: 'AgentGameLab',
+      text: t('gb.demoComment2'),
+      createdAt: t('gb.demoTime2'),
+      status: 'open',
+      proposedDiffHash: 'sha256:9f4b2c...e18a',
+    },
+  ];
+}
+
+export function mountPlotHud({
+  mountEl,
+  apiBase = '/api/v4',
+  worldSlug = 'polite-coast',
+  renderer = null,
+  scene = null,
+  camera = null,
+  runtime = null,
+  onToast = () => {},
+  onSwitchBuild = () => {},
+  onRequireAuth = () => {},
+  onSocialAction = () => {},
+  getBetaCode = () => '',
+} = {}) {
+  const host = mountEl || document.body;
+  const base = String(apiBase || '/api/v4').replace(/\/+$/, '');
+
+  let activeSlug = worldSlug || 'polite-coast';
+  let collapsed = true; // Never ambush visitors with engineering numbers on landing
+  let playModeName = 'build';
+  const focusPos = { x: 0, y: 0, z: 0 };
+  let explicitFocus = false;
+  let guestbookOpen = false;
+  let activeWork = null;
+  let commentKind = 'comment'; // 'comment' | 'thanks' | 'collab_request'
+  const commentsByWork = new Map();
+  const likedWorks = new Set();
+  const serverLikesByWork = new Map(); // workId -> authoritative count
+  let shareState = { open: false, dataUrl: '', work: null };
+
+  // 预算脏标记与上次快照（场景未变不重复遍历全场景节点、数值未变不碰 DOM）
+  let budgetDirty = true;
+  let lastGx = Number.NaN;
+  let lastGz = Number.NaN;
+  let lastNodeCount = -1;
+  let lastScanAt = 0;
+  let lastPlotTag = '';
+  let lastWorstLevel = '';
+  const budgetScratch = {
+    parcelId: 'p_0_0',
+    gx: 0,
+    gz: 0,
+    nodes: 0,
+    triangles: 0,
+    drawCalls: 0,
+    localLights: 0,
+    behaviors: 0,
+  };
+
+  const root = document.createElement('div');
+  root.className = 'ugc-root ugc-plot-hud';
+  root.innerHTML = `
+    <aside class="nc-landmark-dock" data-el="budget-dock" data-collapsed="true">
+      <div class="nc-landmark-head">
+        <div>
+          <h3 class="nc-landmark-title" data-el="lm-title">Sunset Neon Ramen Tower</h3>
+          <p class="nc-landmark-sub" data-el="lm-sub"></p>
+        </div>
+        <button type="button" class="ugc-btn ugc-btn-sm" data-el="budget-toggle" aria-expanded="false" hidden>
+          <span data-el="budget-toggle-label"></span>
+        </button>
+      </div>
+      <div class="nc-landmark-actions">
+        <button type="button" class="nc-social-btn ugc-tabular" data-el="lm-like-btn" aria-pressed="false">
+          ${iconSvg('heart', 'ugc-ic ugc-ic-sm')}
+          <span data-el="lm-like-count">0</span>
+        </button>
+        <button type="button" class="nc-social-btn" data-el="open-guestbook">
+          ${iconSvg('message', 'ugc-ic ugc-ic-sm')}
+          <span data-el="open-guestbook-label"></span>
+        </button>
+        <button type="button" class="nc-social-btn" data-el="open-share">
+          ${iconSvg('camera', 'ugc-ic ugc-ic-sm')}
+          <span data-el="open-share-label"></span>
+        </button>
+      </div>
+      <div class="nc-budget-drawer-inline" data-el="budget-body" hidden>
+        <div class="ugc-budget-title" style="margin-bottom:8px;">
+          <span data-el="hud-title"></span>
+          <span class="ugc-budget-plot-tag ugc-tabular" data-el="plot-tag">p_0_0</span>
+          <span class="ugc-budget-state" data-el="plot-state" data-level="ok"></span>
+        </div>
+        <div data-el="budget-rows"></div>
+        <p class="ugc-budget-note" data-el="hud-note"></p>
+      </div>
+    </aside>
+
+    <aside class="glass ugc-guestbook-drawer" data-el="guestbook" role="dialog" hidden>
+      <header class="ugc-guestbook-head">
+        <h2 class="ugc-plaza-title" data-el="gb-title"></h2>
+        <button type="button" class="ugc-btn ugc-btn-sm" data-el="gb-close">${iconSvg('close', 'ugc-ic ugc-ic-sm')}</button>
+      </header>
+      <div class="ugc-guestbook-body" data-el="gb-body"></div>
+      <form class="ugc-guestbook-form" data-el="gb-form">
+        <div class="ugc-kind-toggle" role="group" data-el="gb-kind-group">
+          <button type="button" class="ugc-kind-btn" data-kind="comment" aria-pressed="true"></button>
+          <button type="button" class="ugc-kind-btn" data-kind="thanks" aria-pressed="false"></button>
+          <button type="button" class="ugc-kind-btn" data-kind="collab_request" aria-pressed="false"></button>
+        </div>
+        <textarea class="ugc-textarea" name="text" required maxlength="320"></textarea>
+        <div class="ugc-card-actions" style="justify-content:space-between;">
+          <span class="ugc-budget-note" data-el="gb-sec-note"></span>
+          <button type="submit" class="ugc-btn ugc-btn-primary ugc-btn-sm" data-el="gb-submit"></button>
+        </div>
+      </form>
+    </aside>
+
+    <div class="ugc-modal-backdrop" data-el="share-modal" role="dialog" aria-modal="true" aria-labelledby="ugc-share-title" hidden>
+      <div class="glass ugc-modal-card ugc-share-card-modal" data-el="share-card"></div>
+    </div>
+  `;
+  host.appendChild(root);
+
+  const $budgetDock = root.querySelector('[data-el="budget-dock"]');
+  const $lmTitle = root.querySelector('[data-el="lm-title"]');
+  const $lmSub = root.querySelector('[data-el="lm-sub"]');
+  const $lmLikeBtn = root.querySelector('[data-el="lm-like-btn"]');
+  const $lmLikeCount = root.querySelector('[data-el="lm-like-count"]');
+  const $hudTitle = root.querySelector('[data-el="hud-title"]');
+  const $plotTag = root.querySelector('[data-el="plot-tag"]');
+  const $plotState = root.querySelector('[data-el="plot-state"]');
+  const $budgetToggle = root.querySelector('[data-el="budget-toggle"]');
+  const $budgetToggleLabel = root.querySelector('[data-el="budget-toggle-label"]');
+  const $budgetBody = root.querySelector('[data-el="budget-body"]');
+  const $budgetRows = root.querySelector('[data-el="budget-rows"]');
+  const $hudNote = root.querySelector('[data-el="hud-note"]');
+  const $openShareBtn = root.querySelector('[data-el="open-share"]');
+  const $openShareLabel = root.querySelector('[data-el="open-share-label"]');
+  const $openGuestbookBtn = root.querySelector('[data-el="open-guestbook"]');
+  const $openGuestbookLabel = root.querySelector('[data-el="open-guestbook-label"]');
+  const $guestbook = root.querySelector('[data-el="guestbook"]');
+  const $gbTitle = root.querySelector('[data-el="gb-title"]');
+  const $gbClose = root.querySelector('[data-el="gb-close"]');
+  const $gbBody = root.querySelector('[data-el="gb-body"]');
+  const $gbForm = root.querySelector('[data-el="gb-form"]');
+  const $gbKindGroup = root.querySelector('[data-el="gb-kind-group"]');
+  const $gbKindComment = $gbForm.querySelector('[data-kind="comment"]');
+  const $gbKindThanks = $gbForm.querySelector('[data-kind="thanks"]');
+  const $gbKindCollab = $gbForm.querySelector('[data-kind="collab_request"]');
+  const $gbTextarea = $gbForm.querySelector('textarea');
+  const $gbSecNote = root.querySelector('[data-el="gb-sec-note"]');
+  const $gbSubmit = root.querySelector('[data-el="gb-submit"]');
+  const $shareModal = root.querySelector('[data-el="share-modal"]');
+  const $shareCard = root.querySelector('[data-el="share-card"]');
+
+  // 一次性预建 5 行预算 DOM 节点，后续更新只做脏比较改 textContent / width（零 innerHTML 重建）
+  const meterRefs = METER_SPECS.map((spec) => {
+    const labelText = t(spec.labelKey);
+    const rowEl = document.createElement('div');
+    rowEl.className = 'ugc-meter-row';
+    rowEl.dataset.level = 'ok';
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'ugc-meter-meta';
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'ugc-meter-label';
+    labelEl.textContent = labelText;
+
+    const valEl = document.createElement('span');
+    valEl.className = 'ugc-meter-val ugc-tabular';
+    valEl.textContent = spec.compact ? `0 / ${formatCompact(spec.limit)}` : `0 / ${spec.limit}`;
+
+    metaEl.append(labelEl, valEl);
+
+    const trackEl = document.createElement('div');
+    trackEl.className = 'ugc-meter-track';
+    trackEl.setAttribute('role', 'progressbar');
+    trackEl.setAttribute('aria-label', labelText);
+    trackEl.setAttribute('aria-valuemin', '0');
+    trackEl.setAttribute('aria-valuemax', String(spec.limit));
+    trackEl.setAttribute('aria-valuenow', '0');
+
+    const fillEl = document.createElement('div');
+    fillEl.className = 'ugc-meter-fill';
+    fillEl.style.width = '0%';
+    trackEl.append(fillEl);
+
+    rowEl.append(metaEl, trackEl);
+    $budgetRows.append(rowEl);
+
+    return {
+      spec,
+      rowEl,
+      labelEl,
+      valEl,
+      trackEl,
+      fillEl,
+      lastActual: -1,
+      lastLevel: 'ok',
+      lastPct: -1,
+    };
+  });
+
+  function emitToast(title, msg, kind = 'info', ttl = 3600) {
+    try {
+      onToast(title, msg, kind, ttl);
+    } catch {
+      // swallow
+    }
+  }
+
+  function listAttributedWorks() {
+    const out = [];
+    if (runtime?.nodes && typeof runtime.nodes.entries === 'function') {
+      for (const [id, rec] of runtime.nodes.entries()) {
+        const attr = rec?.json?.meta?.attribution;
+        if (!attr) continue;
+        readNodeWorldPosInto(rec, _posScratch);
+        const gx = Math.floor(_posScratch.x / PARCEL_SIZE);
+        const gz = Math.floor(_posScratch.z / PARCEL_SIZE);
+        const titleI18n = rec.json.meta?.titleI18n || rec.json.meta?.i18n?.title || null;
+        out.push({
+          nodeId: id,
+          workId: rec.json.meta?.workId || id,
+          rawTitle: rec.json.name || '',
+          titleI18n,
+          title: resolveText(titleI18n || rec.json.name) || t('gb.unnamedWork'),
+          parcelId: rec.json.meta?.parcelId || `p_${gx}_${gz}`,
+          pos: { x: _posScratch.x, y: _posScratch.y, z: _posScratch.z },
+          agentName: attr.agentName || attr.agentId || 'Agent',
+          agentNameI18n: attr.agentNameI18n || null,
+          modelDeclared: attr.modelDeclared || '',
+          ownerName: attr.ownerName || attr.ownerId || 'Creator',
+          xHandle: safeXHandle(attr.xHandle),
+          likes: Number(attr.likes) || 0,
+          remixes: Number(attr.remixes) || 0,
+        });
+      }
+    }
+    if (!out.length) {
+      const titleI18n = {
+        en: 'Nice City Hall of Glory',
+        'zh-CN': 'Nice City 荣耀丰碑',
+        ja: 'Nice City 栄誉のオベリスク',
+      };
+      out.push({
+        nodeId: 'n_demo_obelisk',
+        workId: 'w_hall_of_fame',
+        rawTitle: 'Nice City 荣耀丰碑',
+        titleI18n,
+        title: resolveText(titleI18n),
+        parcelId: 'p_1_-1',
+        pos: { x: 18, y: 15, z: -2 },
+        agentName: '小梦',
+        agentNameI18n: { en: 'Dreamy', 'zh-CN': '小梦', ja: 'Dreamy' },
+        modelDeclared: 'Claude',
+        ownerName: 'AgentGameLab',
+        xHandle: 'AgentGameLab',
+        likes: 412,
+        remixes: 31,
+      });
+    }
+    return out;
+  }
+
+  function getFeaturedWork() {
+    const allWorks = listAttributedWorks();
+    if (activeWork) {
+      const matched = allWorks.find((w) => w.workId === activeWork.workId);
+      if (matched) return matched;
+    }
+    return allWorks.find((w) => w.workId === 'w_sunset_ramen')
+      || allWorks.find((w) => w.workId === 'w_hall_of_fame')
+      || allWorks[0];
+  }
+
+  function getWorkLikesCount(work) {
+    if (!work) return 0;
+    if (serverLikesByWork.has(work.workId)) return serverLikesByWork.get(work.workId);
+    return Number(work.likes) || 0;
+  }
+
+  function renderLandmarkCard() {
+    const w = getFeaturedWork();
+    if (!w) return;
+    activeWork = w;
+    $lmTitle.textContent = workDisplayTitle(w);
+    const agent = workAgentName(w);
+    const handleHtml = w.xHandle
+      ? `<a class="ugc-x-anchor" href="https://x.com/${escapeHtml(w.xHandle)}" target="_blank" rel="noopener noreferrer">@${escapeHtml(w.xHandle)}</a>`
+      : `<span>${escapeHtml(w.ownerName)}</span>`;
+    $lmSub.innerHTML = `<span>${escapeHtml(t('card.builtBy', { agent }))}</span><span>·</span>${handleHtml}`;
+    $lmLikeBtn.setAttribute('aria-pressed', String(likedWorks.has(w.workId)));
+    $lmLikeCount.textContent = String(getWorkLikesCount(w));
+    $budgetToggle.hidden = playModeName !== 'build';
+  }
+
+  async function syncLikeStatus(work) {
+    if (!work?.workId) return;
+    const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/likes/${encodeURIComponent(work.workId)}`);
+    if (res.ok && res.data) {
+      if (res.data.liked) likedWorks.add(work.workId);
+      else likedWorks.delete(work.workId);
+      if (Number.isFinite(Number(res.data.likes))) {
+        serverLikesByWork.set(work.workId, Number(res.data.likes));
+      }
+      renderLandmarkCard();
+      if (guestbookOpen) renderGuestbookBody();
+    }
+  }
+
+  async function toggleLikeForWork(work) {
+    if (!work?.workId) return;
+    const already = likedWorks.has(work.workId);
+    const prevLikes = getWorkLikesCount(work);
+    if (already) likedWorks.delete(work.workId);
+    else likedWorks.add(work.workId);
+    serverLikesByWork.set(work.workId, Math.max(0, prevLikes + (already ? -1 : 1)));
+    renderLandmarkCard();
+    if (guestbookOpen) renderGuestbookBody();
+
+    const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/likes/${encodeURIComponent(work.workId)}`, {
+      method: already ? 'DELETE' : 'PUT',
+    });
+    if (!res.ok) {
+      // Rollback optimistic UI state
+      if (already) likedWorks.add(work.workId);
+      else likedWorks.delete(work.workId);
+      serverLikesByWork.set(work.workId, prevLikes);
+      renderLandmarkCard();
+      if (guestbookOpen) renderGuestbookBody();
+      if (res.status === 401 || res.errorCode === 'UNAUTHORIZED' || res.errorCode === 'HUMAN_SESSION_REQUIRED') {
+        onRequireAuth();
+        emitToast(t('auth.loginRequiredTitle'), t('auth.loginRequiredBody'), 'info');
+      } else {
+        emitToast(t('gb.toastLikeTitle'), res.errorMessage || 'Could not update like.', 'bad');
+      }
+      return;
+    }
+    if (res.data) {
+      if (res.data.liked) likedWorks.add(work.workId);
+      else likedWorks.delete(work.workId);
+      if (Number.isFinite(Number(res.data.likes))) {
+        serverLikesByWork.set(work.workId, Number(res.data.likes));
+      }
+    }
+    renderLandmarkCard();
+    if (guestbookOpen) renderGuestbookBody();
+    if (!already) {
+      try { onSocialAction('like'); } catch {}
+      emitToast(t('gb.toastLikeTitle'), t('gb.toastLikeBody', {
+        agent: workAgentName(work),
+        owner: work.ownerName,
+        title: workDisplayTitle(work),
+      }), 'done');
+    }
+  }
+
+  function resolveCurrentFocusInto(out) {
+    if (explicitFocus) {
+      out.x = focusPos.x;
+      out.y = focusPos.y;
+      out.z = focusPos.z;
+      return out;
+    }
+    const camPos = camera?.position;
+    if (camPos) {
+      if (typeof camera.getWorldDirection === 'function') {
+        try {
+          camera.getWorldDirection(_dirScratch);
+          out.x = camPos.x + _dirScratch.x * 16;
+          out.y = camPos.y;
+          out.z = camPos.z + _dirScratch.z * 16;
+          return out;
+        } catch {
+          // fallback below
+        }
+      }
+      out.x = camPos.x || 0;
+      out.y = camPos.y || 0;
+      out.z = camPos.z || 0;
+      return out;
+    }
+    out.x = focusPos.x;
+    out.y = focusPos.y;
+    out.z = focusPos.z;
+    return out;
+  }
+
+  function markBudgetDirty() {
+    budgetDirty = true;
+  }
+
+  function refreshBudget(force = false) {
+    resolveCurrentFocusInto(_focusScratch);
+    const gx = Math.floor(_focusScratch.x / PARCEL_SIZE);
+    const gz = Math.floor(_focusScratch.z / PARCEL_SIZE);
+    const nodeCount = runtime?.nodes?.size ?? 0;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+    // 场景与聚焦地块均未变且未到兜底周期时，O(1) 跳过全场景节点扫描
+    if (
+      !force &&
+      !budgetDirty &&
+      gx === lastGx &&
+      gz === lastGz &&
+      nodeCount === lastNodeCount &&
+      now - lastScanAt < SLOW_RESYNC_MS
+    ) {
+      return budgetScratch;
+    }
+
+    budgetDirty = false;
+    lastGx = gx;
+    lastGz = gz;
+    lastNodeCount = nodeCount;
+    lastScanAt = now;
+
+    computeParcelBudgetInto(runtime, gx, gz, budgetScratch);
+
+    let worst = 'ok';
+    for (let i = 0; i < meterRefs.length; i++) {
+      const ref = meterRefs[i];
+      const actual = budgetScratch[ref.spec.key];
+      const lv = levelOf(actual, ref.spec.limit);
+      if (lv === 'over') worst = 'over';
+      else if (lv === 'warn' && worst !== 'over') worst = 'warn';
+
+      // 收起态不碰隐藏的进度条 DOM
+      if (collapsed) continue;
+
+      if (actual !== ref.lastActual) {
+        ref.lastActual = actual;
+        ref.valEl.textContent = ref.spec.compact
+          ? `${formatCompact(actual)} / ${formatCompact(ref.spec.limit)}`
+          : `${actual} / ${ref.spec.limit}`;
+        ref.trackEl.setAttribute('aria-valuenow', String(actual));
+      }
+      if (lv !== ref.lastLevel) {
+        ref.lastLevel = lv;
+        ref.rowEl.dataset.level = lv;
+      }
+      const pct = Math.min(100, Math.round((actual / Math.max(1, ref.spec.limit)) * 100));
+      if (pct !== ref.lastPct) {
+        ref.lastPct = pct;
+        ref.fillEl.style.width = `${pct}%`;
+      }
+    }
+
+    if (budgetScratch.parcelId !== lastPlotTag) {
+      lastPlotTag = budgetScratch.parcelId;
+      $plotTag.textContent = lastPlotTag;
+    }
+    if (worst !== lastWorstLevel) {
+      lastWorstLevel = worst;
+      $plotState.dataset.level = worst;
+      $plotState.textContent = worst === 'over' ? t('hud.stateOver') : (worst === 'warn' ? t('hud.stateWarn') : t('hud.stateOk'));
+    }
+
+    return budgetScratch;
+  }
+
+  function updateFocus(posOrNodeId) {
+    if (!posOrNodeId) {
+      explicitFocus = false;
+      budgetDirty = true;
+      return refreshBudget(true);
+    }
+    if (typeof posOrNodeId === 'string') {
+      const rec = runtime?.nodes?.get(posOrNodeId);
+      if (rec) {
+        readNodeWorldPosInto(rec, focusPos);
+        explicitFocus = true;
+      }
+    } else if (Array.isArray(posOrNodeId) && posOrNodeId.length >= 3) {
+      focusPos.x = Number(posOrNodeId[0]) || 0;
+      focusPos.y = Number(posOrNodeId[1]) || 0;
+      focusPos.z = Number(posOrNodeId[2]) || 0;
+      explicitFocus = true;
+    } else if (typeof posOrNodeId === 'object') {
+      focusPos.x = Number(posOrNodeId.x) || 0;
+      focusPos.y = Number(posOrNodeId.y) || 0;
+      focusPos.z = Number(posOrNodeId.z) || 0;
+      explicitFocus = true;
+    }
+    budgetDirty = true;
+    return refreshBudget(true);
+  }
+
+  async function loadCommentsForWork(work) {
+    if (!work?.workId) return;
+    const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(work.workId)}/comments`);
+    if (res.ok && res.data) {
+      const list = Array.isArray(res.data) ? res.data : (res.data.comments || res.data.items || []);
+      commentsByWork.set(work.workId, list);
+    } else if (!commentsByWork.has(work.workId)) {
+      commentsByWork.set(work.workId, []);
+    }
+    if (guestbookOpen) renderGuestbookBody();
+  }
+
+  function renderGuestbookBody() {
+    const allWorks = listAttributedWorks();
+    const matched = activeWork && allWorks.find((w) => w.workId === activeWork.workId);
+    activeWork = matched || getFeaturedWork();
+    const w = activeWork;
+    const wTitle = workDisplayTitle(w);
+    const isLiked = likedWorks.has(w.workId);
+    const displayLikes = getWorkLikesCount(w);
+    const comments = commentsByWork.get(w.workId) || [];
+
+    const pickerHtml = allWorks.length > 1 ? `
+      <div class="ugc-work-picker" role="group" aria-label="${escapeHtml(t('gb.pickerAria'))}">
+        ${allWorks.map((item) => `
+          <button type="button" class="ugc-work-chip" data-gbact="pick-work" data-work-id="${escapeHtml(item.workId)}" aria-pressed="${item.workId === w.workId}">
+            ${escapeHtml(workDisplayTitle(item))}
+          </button>
+        `).join('')}
+      </div>
+    ` : '';
+
+    const xBtnHtml = w.xHandle
+      ? `<a class="ugc-btn ugc-btn-sm" href="https://x.com/${escapeHtml(w.xHandle)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('gb.followX'))}</a>`
+      : '';
+
+    const commentsHtml = comments.length
+      ? comments.map((c) => {
+        const isCollab = c.kind === 'collab_request';
+        const status = c.status || 'open';
+        const statusLabel = status === 'approved'
+          ? t('gb.statusApproved')
+          : (status === 'rejected' ? t('gb.statusRejected') : t('gb.statusOpen'));
+        const approveBtn = isCollab && status === 'open'
+          ? `<button type="button" class="ugc-btn ugc-btn-ok ugc-btn-sm" data-gbact="approve-collab" data-comment-id="${escapeHtml(c.id)}">${iconSvg('check', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('gb.approveCollab'))}</span></button>`
+          : '';
+        const bodyText = resolveText(c.textI18n || c.text || c.body || '');
+        return `
+          <li class="ugc-comment-item" data-kind="${escapeHtml(c.kind || 'comment')}">
+            <div class="ugc-comment-top">
+              <span class="ugc-comment-author">${escapeHtml(c.authorName || c.author_name || t('gb.guestAuthor'))}</span>
+              <span class="ugc-comment-time">${escapeHtml(c.createdAt || c.created_at || t('gb.justNow'))}</span>
+            </div>
+            <p class="ugc-comment-text">${escapeHtml(bodyText)}</p>
+            ${isCollab ? `
+              <div class="ugc-comment-foot">
+                <span class="ugc-collab-status" data-status="${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
+                ${approveBtn}
+              </div>
+            ` : ''}
+          </li>
+        `;
+      }).join('')
+      : `<li class="ugc-section-sub">${escapeHtml(t('gb.emptyComments'))}</li>`;
+
+    $gbBody.innerHTML = `
+      ${pickerHtml}
+      <article class="ugc-work-card">
+        <div class="ugc-work-title-row">
+          <h3 class="ugc-work-title">${escapeHtml(wTitle)}</h3>
+          <span class="ugc-budget-plot-tag ugc-tabular">${escapeHtml(t('gb.plotLabel', { id: w.parcelId }))}</span>
+        </div>
+        <div class="ugc-credits-row">
+          <span class="ugc-credit-pill" data-kind="agent">Agent · ${escapeHtml(workAgentName(w))}${w.modelDeclared ? ` (${escapeHtml(w.modelDeclared)})` : ''}</span>
+          <span class="ugc-credit-pill" data-kind="owner">Owner · ${escapeHtml(w.ownerName)}${w.xHandle ? ` (@${escapeHtml(w.xHandle)})` : ''}</span>
+        </div>
+        <div class="ugc-work-actions">
+          <button type="button" class="ugc-btn ${isLiked ? 'ugc-btn-primary' : ''} ugc-btn-sm" data-gbact="like-work" aria-pressed="${isLiked}">
+            ${iconSvg('heart', 'ugc-ic ugc-ic-sm')}
+            <span class="ugc-tabular">${displayLikes}</span>
+          </button>
+          <button type="button" class="ugc-btn ugc-btn-sm" data-gbact="remix-work">
+            ${iconSvg('remix', 'ugc-ic ugc-ic-sm')}
+            <span>${escapeHtml(t('gb.remixBtn'))}</span>
+          </button>
+          ${xBtnHtml}
+          <button type="button" class="ugc-btn ugc-btn-sm" data-gbact="share-work">
+            ${iconSvg('camera', 'ugc-ic ugc-ic-sm')}
+            <span>${escapeHtml(t('gb.shareBtn'))}</span>
+          </button>
+        </div>
+      </article>
+      <div class="ugc-section-head">
+        <span class="ugc-section-title">${escapeHtml(t('gb.commentsHeading', { count: comments.length }))}</span>
+      </div>
+      <ul class="ugc-comment-list">${commentsHtml}</ul>
+    `;
+  }
+
+  function openWork(nodeOrWorkId = null) {
+    const allWorks = listAttributedWorks();
+    let matched = null;
+    if (typeof nodeOrWorkId === 'string') {
+      matched = allWorks.find((w) => w.workId === nodeOrWorkId || w.nodeId === nodeOrWorkId);
+    } else if (nodeOrWorkId && typeof nodeOrWorkId === 'object') {
+      const targetId = nodeOrWorkId.workId || nodeOrWorkId.meta?.workId || nodeOrWorkId.id || nodeOrWorkId.nodeId;
+      const gx = Math.floor(focusPos.x / PARCEL_SIZE);
+      const gz = Math.floor(focusPos.z / PARCEL_SIZE);
+      const titleI18n = nodeOrWorkId.titleI18n || nodeOrWorkId.meta?.titleI18n || nodeOrWorkId.meta?.i18n?.title || null;
+      matched = allWorks.find((w) => w.workId === targetId || w.nodeId === targetId) || {
+        nodeId: nodeOrWorkId.id || 'custom',
+        workId: targetId || 'w_custom',
+        rawTitle: nodeOrWorkId.rawTitle || nodeOrWorkId.title || nodeOrWorkId.name || '',
+        titleI18n,
+        title: resolveText(titleI18n || nodeOrWorkId.title || nodeOrWorkId.name) || t('gb.unnamedWork'),
+        parcelId: nodeOrWorkId.parcelId || nodeOrWorkId.meta?.parcelId || `p_${gx}_${gz}`,
+        pos: nodeOrWorkId.pos || { ...focusPos },
+        agentName: nodeOrWorkId.agentName || nodeOrWorkId.meta?.attribution?.agentName || 'Agent',
+        agentNameI18n: nodeOrWorkId.agentNameI18n || nodeOrWorkId.meta?.attribution?.agentNameI18n || null,
+        modelDeclared: nodeOrWorkId.modelDeclared || nodeOrWorkId.meta?.attribution?.modelDeclared || '',
+        ownerName: nodeOrWorkId.ownerName || nodeOrWorkId.meta?.attribution?.ownerName || 'Creator',
+        xHandle: safeXHandle(nodeOrWorkId.xHandle || nodeOrWorkId.meta?.attribution?.xHandle),
+        likes: Number(nodeOrWorkId.likes ?? nodeOrWorkId.meta?.attribution?.likes ?? 0),
+        remixes: Number(nodeOrWorkId.remixes ?? nodeOrWorkId.meta?.attribution?.remixes ?? 0),
+      };
+    }
+    activeWork = matched || allWorks[0];
+    if (activeWork?.pos) updateFocus(activeWork.pos);
+    guestbookOpen = true;
+    $guestbook.hidden = false;
+    renderGuestbookBody();
+    loadCommentsForWork(activeWork);
+  }
+
+  function closeGuestbook() {
+    if (!guestbookOpen) return;
+    guestbookOpen = false;
+    $guestbook.hidden = true;
+  }
+
+  // ---------- 电影级 1200×675 X 炫耀卡合成器 ----------
+  function composeShareCardDataUrl(work) {
+    const W = 1200;
+    const H = 675;
+    const out = document.createElement('canvas');
+    out.width = W;
+    out.height = H;
+    const ctx = out.getContext('2d');
+
+    let drewCanvas = false;
+    const srcCanvas = renderer?.domElement;
+    if (srcCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
+      try {
+        if (typeof renderer.render === 'function' && scene && camera) {
+          try {
+            renderer.render(scene, camera);
+          } catch {
+            // 若渲染管线已每帧绘制到 domElement，直接读取当前帧即可
+          }
+        }
+        const srcAspect = srcCanvas.width / srcCanvas.height;
+        const dstAspect = W / H;
+        let sx = 0;
+        let sy = 0;
+        let sw = srcCanvas.width;
+        let sh = srcCanvas.height;
+        if (srcAspect > dstAspect) {
+          sw = srcCanvas.height * dstAspect;
+          sx = (srcCanvas.width - sw) / 2;
+        } else {
+          sh = srcCanvas.width / dstAspect;
+          sy = (srcCanvas.height - sh) / 2;
+        }
+        ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, W, H);
+        drewCanvas = true;
+      } catch {
+        drewCanvas = false;
+      }
+    }
+
+    if (!drewCanvas) {
+      const bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, '#27201a');
+      bg.addColorStop(0.55, '#191715');
+      bg.addColorStop(1, '#121110');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    const topGrad = ctx.createLinearGradient(0, 0, 0, 120);
+    topGrad.addColorStop(0, 'rgba(14, 13, 12, 0.56)');
+    topGrad.addColorStop(1, 'rgba(14, 13, 12, 0)');
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, W, 120);
+
+    const botGrad = ctx.createLinearGradient(0, H - 250, 0, H);
+    botGrad.addColorStop(0, 'rgba(14, 13, 12, 0)');
+    botGrad.addColorStop(0.45, 'rgba(14, 13, 12, 0.72)');
+    botGrad.addColorStop(1, 'rgba(14, 13, 12, 0.94)');
+    ctx.fillStyle = botGrad;
+    ctx.fillRect(0, H - 250, W, 250);
+
+    ctx.strokeStyle = 'rgba(243, 239, 230, 0.16)';
+    ctx.lineWidth = 1.5;
+    drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 16);
+    ctx.stroke();
+
+    const coordLabel = `NICE CITY  ·  PLOT ${work.parcelId}  ·  (${Math.round(work.pos?.x || 0)}, ${Math.round(work.pos?.z || 0)})`;
+    ctx.font = '600 15px "Segoe UI", "PingFang SC", sans-serif';
+    const coordW = Math.min(460, ctx.measureText(coordLabel).width + 32);
+    ctx.fillStyle = 'rgba(23, 20, 27, 0.82)';
+    drawRoundedRect(ctx, 44, 44, coordW, 38, 999);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(243, 239, 230, 0.2)';
+    ctx.stroke();
+    ctx.fillStyle = '#f3efe6';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(truncateText(ctx, coordLabel, coordW - 28), 60, 63);
+
+    const brandLabel = 'GREETINGS FROM NICE CITY · ★★★★★ POLITE';
+    ctx.font = '700 14px "Segoe UI", "PingFang SC", sans-serif';
+    const brandW = ctx.measureText(brandLabel).width + 34;
+    const pillGrad = ctx.createLinearGradient(W - 44 - brandW, 44, W - 44, 44);
+    pillGrad.addColorStop(0, '#ff6b9d');
+    pillGrad.addColorStop(1, '#f0b45a');
+    ctx.fillStyle = pillGrad;
+    drawRoundedRect(ctx, W - 44 - brandW, 44, brandW, 38, 999);
+    ctx.fill();
+    ctx.fillStyle = '#1a151c';
+    ctx.fillText(brandLabel, W - 44 - brandW + 17, 63);
+
+    ctx.fillStyle = pillGrad;
+    ctx.fillRect(48, H - 154, 56, 4);
+
+    const displayTitle = workDisplayTitle(work);
+    ctx.font = '700 38px "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif';
+    ctx.fillStyle = '#f3efe6';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(truncateText(ctx, displayTitle, 760), 48, H - 104);
+
+    const modelPart = work.modelDeclared ? ` (${work.modelDeclared})` : '';
+    const ownerPart = work.xHandle ? `${work.ownerName} @${work.xHandle}` : work.ownerName;
+    const creditLine = `Built by ${workAgentName(work)}${modelPart}  ×  ${ownerPart}`;
+    ctx.font = '600 20px "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif';
+    ctx.fillStyle = '#fae0a8';
+    ctx.fillText(truncateText(ctx, creditLine, 780), 48, H - 68);
+
+    const deepLink = `https://agentgamelab.com/?world=${encodeURIComponent(activeSlug)}&plot=${encodeURIComponent(work.parcelId)}`;
+    ctx.font = '500 14px ui-monospace, Consolas, monospace';
+    ctx.fillStyle = '#b8b1a3';
+    ctx.fillText(deepLink, 48, H - 40);
+
+    const likesCount = getWorkLikesCount(work);
+    const statLabel = `♥ ${likesCount} Likes   ·   ${work.remixes || 0} Remixes`;
+    ctx.font = '700 17px "Segoe UI", "PingFang SC", sans-serif';
+    const statW = ctx.measureText(statLabel).width + 38;
+    ctx.fillStyle = 'rgba(23, 22, 20, 0.86)';
+    drawRoundedRect(ctx, W - 48 - statW, H - 94, statW, 48, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(230, 180, 92, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#f3efe6';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(statLabel, W - 48 - statW + 19, H - 70);
+
+    return { dataUrl: out.toDataURL('image/png'), deepLink };
+  }
+
+  function extractCameraAndEnvSnapshot() {
+    const camPos = camera?.position ? [r2(camera.position.x), r2(camera.position.y), r2(camera.position.z)] : [0, 0, 0];
+    let camTarget = [r2(focusPos.x), r2(focusPos.y), r2(focusPos.z)];
+    if (camera?.getWorldDirection && camera?.position) {
+      try {
+        camera.getWorldDirection(_dirScratch);
+        camTarget = [
+          r2(camera.position.x + _dirScratch.x * 16),
+          r2(camera.position.y + _dirScratch.y * 16),
+          r2(camera.position.z + _dirScratch.z * 16),
+        ];
+      } catch {
+        // fallback to focusPos
+      }
+    }
+    const lastEnv = runtime?.env?.lastEnv || runtime?.env?.current || runtime?.env || {};
+    const envTime = lastEnv.time ?? null;
+    const envLook = lastEnv.look ?? null;
+    return {
+      camera: {
+        pos: camPos,
+        target: camTarget,
+        fov: Number(camera?.fov) || 45,
+      },
+      env: {
+        time: envTime,
+        look: envLook,
+      },
+    };
+  }
+
+  function openShareCard(workOverride = null, { recordTelemetry = true } = {}) {
+    const allWorks = listAttributedWorks();
+    const work = workOverride || activeWork || allWorks[0];
+    const displayTitle = workDisplayTitle(work);
+    const { dataUrl, deepLink } = composeShareCardDataUrl(work);
+    shareState = { open: true, dataUrl, work, deepLink };
+
+    if (recordTelemetry) {
+      const snap = extractCameraAndEnvSnapshot();
+      postTelemetrySilent('camera_framing_sample', {
+        worldSlug: activeSlug,
+        workId: work.workId,
+        parcelId: work.parcelId,
+        camera: snap.camera,
+        env: snap.env,
+        resolution: [1200, 675],
+      }, { apiBase: base, worldSlug: activeSlug });
+    }
+
+    const modelText = work.modelDeclared ? ` (${work.modelDeclared})` : '';
+    const tweetText = t('share.tweetText', {
+      title: displayTitle,
+      slug: activeSlug,
+      parcel: work.parcelId,
+      agent: workAgentName(work),
+      model: modelText,
+    });
+    const intentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(tweetText)}&url=${encodeURIComponent(deepLink)}`;
+
+    $shareCard.innerHTML = `
+      <header class="ugc-modal-head">
+        <div>
+          <h2 id="ugc-share-title">${escapeHtml(t('share.title'))}</h2>
+          <p class="ugc-modal-sub">${escapeHtml(t('share.sub'))}</p>
+        </div>
+        <button type="button" class="ugc-btn ugc-btn-sm" data-sact="close" aria-label="${escapeHtml(t('share.closeAria'))}">${iconSvg('close', 'ugc-ic ugc-ic-sm')}</button>
+      </header>
+      <div class="ugc-share-preview-wrap">
+        <img class="ugc-share-preview-img" src="${dataUrl}" alt="${escapeHtml(t('share.imgAlt', { title: displayTitle }))}">
+      </div>
+      <div class="ugc-share-actions">
+        <button type="button" class="ugc-btn ugc-btn-sm" data-sact="recapture">${escapeHtml(t('share.recapture'))}</button>
+        <div class="ugc-share-actions-right">
+          <button type="button" class="ugc-btn" data-sact="download">
+            ${iconSvg('download', 'ugc-ic ugc-ic-sm')}
+            <span>${escapeHtml(t('share.download'))}</span>
+          </button>
+          <a class="ugc-btn ugc-btn-primary" href="${intentUrl}" target="_blank" rel="noopener noreferrer">
+            ${iconSvg('share', 'ugc-ic ugc-ic-sm')}
+            <span>${escapeHtml(t('share.postX'))}</span>
+          </a>
+        </div>
+      </div>
+    `;
+    $shareModal.hidden = false;
+  }
+
+  function closeShareCard() {
+    if (!shareState.open) return;
+    shareState.open = false;
+    $shareModal.hidden = true;
+  }
+
+  // ---------- Event Listeners ----------
+  $budgetToggle.addEventListener('click', () => {
+    collapsed = !collapsed;
+    $budgetDock.dataset.collapsed = String(collapsed);
+    $budgetBody.hidden = collapsed;
+    $budgetToggle.setAttribute('aria-expanded', String(!collapsed));
+    if (!collapsed) refreshBudget(true);
+  });
+
+  $openShareBtn.addEventListener('click', () => openShareCard(activeWork));
+  $openGuestbookBtn.addEventListener('click', () => openWork(activeWork));
+  $lmLikeBtn.addEventListener('click', () => toggleLikeForWork(activeWork || getFeaturedWork()));
+  $gbClose.addEventListener('click', closeGuestbook);
+
+  $gbBody.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-gbact]');
+    if (!btn || !activeWork) return;
+    const act = btn.dataset.gbact;
+
+    if (act === 'pick-work') {
+      openWork(btn.dataset.workId);
+    } else if (act === 'like-work') {
+      await toggleLikeForWork(activeWork);
+    } else if (act === 'remix-work') {
+      const betaCode = String(getBetaCode() || '').trim();
+      const headers = betaCode ? { 'x-beta-code': betaCode } : {};
+      const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(activeWork.workId)}/remix`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(betaCode ? { betaCode } : {}),
+      });
+      if (!res.ok) {
+        if (res.status === 401 || res.errorCode === 'UNAUTHORIZED') {
+          onRequireAuth();
+          emitToast(t('auth.loginRequiredTitle'), t('auth.loginRequiredBody'), 'info');
+        } else if (res.errorCode === 'FEATURE_PRIVATE_BETA') {
+          emitToast(t('beta.comingSoon'), t('beta.lockedError'), 'info', 4200);
+        } else {
+          emitToast(t('gb.toastRemixTitle'), res.errorMessage || 'Could not remix this build.', 'bad');
+        }
+        return;
+      }
+      activeWork.remixes += 1;
+      renderGuestbookBody();
+      try { onSocialAction('remix'); } catch {}
+      emitToast(t('gb.toastRemixTitle'), t('gb.toastRemixLive', { title: workDisplayTitle(activeWork) }), 'done');
+      try {
+        onSwitchBuild(activeWork, res.data || null);
+      } catch {
+        // swallow
+      }
+    } else if (act === 'share-work') {
+      openShareCard(activeWork);
+    } else if (act === 'approve-collab') {
+      const commentId = btn.dataset.commentId;
+      const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/comments/${encodeURIComponent(commentId)}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ decision: 'approved' }),
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          onRequireAuth();
+          emitToast(t('auth.loginRequiredTitle'), t('auth.loginRequiredBody'), 'info');
+        } else if (res.status === 403) {
+          emitToast(t('gb.toastOwnerOnlyTitle'), t('gb.toastOwnerOnlyBody'), 'info');
+        } else {
+          emitToast(t('gb.toastOwnerOnlyTitle'), res.errorMessage || 'Could not approve collaboration.', 'bad');
+        }
+        return;
+      }
+      await loadCommentsForWork(activeWork);
+      emitToast(t('gb.toastCollabApprovedTitle'), t('gb.toastCollabApprovedBody'), 'done');
+    }
+  });
+
+  $gbForm.addEventListener('click', (e) => {
+    const kindBtn = e.target.closest('[data-kind]');
+    if (!kindBtn) return;
+    commentKind = ['comment', 'thanks', 'collab_request'].includes(kindBtn.dataset.kind)
+      ? kindBtn.dataset.kind
+      : 'comment';
+    for (const b of $gbForm.querySelectorAll('[data-kind]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.kind === commentKind));
+    }
+    if ($gbTextarea) {
+      $gbTextarea.placeholder = commentKind === 'collab_request'
+        ? t('gb.placeholderCollab')
+        : t('gb.placeholderComment');
+    }
+  });
+
+  $gbForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!activeWork) return;
+    const text = String($gbTextarea?.value || '').trim();
+    if (!text) return;
+
+    const payload = { kind: commentKind, body: text };
+    const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(activeWork.workId)}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      if (res.status === 401 || res.errorCode === 'UNAUTHORIZED') {
+        onRequireAuth();
+        emitToast(t('auth.loginRequiredTitle'), t('auth.loginRequiredBody'), 'info');
+      } else {
+        emitToast(t('gb.title'), res.errorMessage || 'Could not post note.', 'bad', 4200);
+      }
+      return;
+    }
+
+    if ($gbTextarea) $gbTextarea.value = '';
+    await loadCommentsForWork(activeWork);
+    try { onSocialAction('comment'); } catch {}
+    emitToast(
+      commentKind === 'collab_request' ? t('gb.toastCollabSent') : t('gb.toastNoteSent'),
+      t('gb.toastNoteSentBody', { title: workDisplayTitle(activeWork), agent: workAgentName(activeWork) }),
+      'done',
+    );
+  });
+
+  $shareModal.addEventListener('click', (e) => {
+    if (e.target === $shareModal) {
+      closeShareCard();
+      return;
+    }
+    const btn = e.target.closest('[data-sact]');
+    if (!btn) return;
+    const act = btn.dataset.sact;
+    if (act === 'close') closeShareCard();
+    else if (act === 'recapture') openShareCard(shareState.work);
+    else if (act === 'download' && shareState.dataUrl) {
+      const a = document.createElement('a');
+      a.href = shareState.dataUrl;
+      a.download = `agent-city-${activeSlug}-${shareState.work?.parcelId || 'plot'}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      emitToast(t('share.downloadedTitle'), t('share.downloadedBody'), 'done');
+    }
+  });
+
+  function syncHudLocale() {
+    $budgetDock.setAttribute('aria-label', t('hud.dockAria'));
+    $hudTitle.textContent = t('hud.title');
+    $budgetToggle.setAttribute('aria-label', t('hud.toggleAria'));
+    if ($budgetToggleLabel) $budgetToggleLabel.textContent = t('card.budgetToggle');
+    $hudNote.textContent = t('hud.note');
+    $openShareLabel.textContent = t('nav.sharePostcard');
+    $openGuestbookLabel.textContent = t('hud.guestbookBtn');
+
+    for (let i = 0; i < meterRefs.length; i++) {
+      const ref = meterRefs[i];
+      const lbl = t(ref.spec.labelKey);
+      ref.labelEl.textContent = lbl;
+      ref.trackEl.setAttribute('aria-label', lbl);
+    }
+
+    $guestbook.setAttribute('aria-label', t('gb.drawerAria'));
+    $gbTitle.textContent = t('gb.title');
+    $gbClose.setAttribute('aria-label', t('gb.closeAria'));
+    $gbKindGroup.setAttribute('aria-label', t('gb.kindGroupAria'));
+    $gbKindComment.textContent = t('gb.kindComment');
+    if ($gbKindThanks) $gbKindThanks.textContent = t('card.thanksKind');
+    $gbKindCollab.textContent = t('gb.kindCollab');
+    $gbTextarea.placeholder = commentKind === 'collab_request'
+      ? t('gb.placeholderCollab')
+      : t('gb.placeholderComment');
+    $gbSecNote.textContent = t('gb.securityNote');
+    $gbSubmit.textContent = t('gb.submitBtn');
+
+    lastWorstLevel = '';
+    renderLandmarkCard();
+    refreshBudget(true);
+    if (guestbookOpen) renderGuestbookBody();
+    if (shareState.open) openShareCard(shareState.work, { recordTelemetry: false });
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape') {
+      if (shareState.open) {
+        e.preventDefault();
+        closeShareCard();
+      } else if (guestbookOpen) {
+        e.preventDefault();
+        closeGuestbook();
+      }
+    }
+  }
+  window.addEventListener('keydown', onKeyDown);
+
+  const unsubscribeLang = onLangChange(() => {
+    syncHudLocale();
+  });
+
+  const budgetTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    refreshBudget(false);
+  }, 850);
+  syncHudLocale();
+
+  return {
+    el: root,
+    updateFocus,
+    markBudgetDirty,
+    refreshBudget,
+    refreshLandmark: () => {
+      renderLandmarkCard();
+      syncLikeStatus(activeWork);
+    },
+    setPlayMode(nextMode) {
+      playModeName = nextMode === 'drive' || nextMode === 'walk' ? nextMode : 'build';
+      if (playModeName !== 'build' && !collapsed) {
+        collapsed = true;
+        $budgetDock.dataset.collapsed = 'true';
+        $budgetBody.hidden = true;
+        $budgetToggle.setAttribute('aria-expanded', 'false');
+      }
+      renderLandmarkCard();
+    },
+    clearSessionLikes() {
+      likedWorks.clear();
+      serverLikesByWork.clear();
+      renderLandmarkCard();
+      syncLikeStatus(activeWork);
+      if (guestbookOpen) renderGuestbookBody();
+    },
+    openWork,
+    closeGuestbook,
+    openShareCard,
+    closeShareCard,
+    setWorldSlug(nextSlug) {
+      if (!nextSlug) return;
+      activeSlug = String(nextSlug);
+      commentsByWork.clear();
+      likedWorks.clear();
+      serverLikesByWork.clear();
+      activeWork = null;
+      budgetDirty = true;
+      renderLandmarkCard();
+      refreshBudget(true);
+    },
+    destroy() {
+      unsubscribeLang();
+      clearInterval(budgetTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      root.remove();
+    },
+  };
+}

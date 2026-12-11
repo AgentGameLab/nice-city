@@ -1,0 +1,1729 @@
+// 美术台编辑层：点选、拖拽、通用参数、一句话工单、撤销。接口见 ../CONTRACT.md。
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { SceneRuntime, Environment, partKeyOf } from './runtime.js';
+import { QualityManager } from './render/quality.js';
+import { createRenderPipeline } from './render/pipeline.js';
+import { captureContactSheet as buildContactSheet, computePixelTelemetry, findHeroBox, projectBoxCoverage } from './render/contact-sheet.js';
+import { createLightPool } from './render/light-pool.js';
+import { createBuildShow } from './render/build-show.js';
+import { WEATHER_UNIFORMS } from './render/weather-uniforms.js';
+import { api, newNodeId, getClientSessionId, setUnauthorizedHandler } from './api.js?v=20261211h';
+import { createView, viewModes } from './kit/view/views.js';
+import { compileWish } from './wish/compiler.js';
+import { mountKitControls } from './kit-controls.js';
+import { mountStudioDrawer } from './ui/studio-drawer.js';
+import { createInspector } from './ui/inspector.js';
+import { createCollabStage } from './collab/collab-stage.js';
+import { createCollabUI } from './ui/auth-gate.js?v=20261211h';
+import { createPlayMode } from './play/play-mode.js';
+import { mountWorldShell } from './ugc/world-shell.js';
+import { mountPlotHud, recordHumanCorrection, recordPlaySample } from './ugc/plot-hud.js';
+import { createLivePulseStage } from './ugc/live-pulse-stage.js';
+
+const URL_PARAMS = new URLSearchParams(location.search);
+const SCENE_ID = URL_PARAMS.get('scene') || URL_PARAMS.get('world') || 'polite-coast';
+const FORCE_WEBGL = URL_PARAMS.get('renderer') === 'webgl' || URL_PARAMS.get('forceWebGL') === '1';
+const CLIENT_SESSION_ID = getClientSessionId();
+const $ = (id) => document.getElementById(id);
+let collabStage = null;
+let collabUI = null;
+let playMode = null;
+let worldShell = null;
+let plotHud = null;
+let livePulse = null;
+let playSampleAccum = 0;
+const r2 = (v) => Math.round(v * 1000) / 1000;
+const rad2deg = THREE.MathUtils.radToDeg;
+
+// ---------- 渲染底座（WebGPU，无 WebGPU 或 ?renderer=webgl 时安全退 WebGL2） ----------
+const canvas = $('view');
+const renderer = new THREE.WebGPURenderer({
+  canvas,
+  antialias: true,
+  forceWebGL: FORCE_WEBGL,
+  powerPreference: 'high-performance',
+});
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.shadowMap.enabled = true;
+await renderer.init();
+const isWebGPU = !!renderer.backend?.isWebGPUBackend;
+
+// 跨机型低/中/高三档画质配置（CONTRACT.md §11）
+const quality = new QualityManager();
+await quality.init(renderer);
+renderer.setPixelRatio(quality.getEffectiveDpr());
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
+let pipeline = null;
+let lightPool = null;
+let lastLightBudget = { active: 0, shadowCasters: 0, totalCandidates: 0, nightLitSockets: 0 };
+const env = new Environment(scene, renderer, {
+  onLookChange: (look) => pipeline?.setLook(look),
+  onApply: () => {
+    if (lightPool) lastLightBudget = lightPool.update(runtime, camera.position, quality.preset, WEATHER_UNIFORMS.uNightFactor.value);
+  },
+});
+env.applyQuality(quality.preset);
+const world = new THREE.Group();
+scene.add(world);
+const runtime = new SceneRuntime(world, {
+  env,
+  size: Number(URL_PARAMS.get('tex')),
+  onFallback: message => showBanner(message, true),
+  onMaterialReady: id => { if (id === selected && !$('tune').hidden) renderInspector(); },
+});
+runtime.setQuality(quality.preset);
+
+let lastSceneRadius = 0;
+function markShadowsDirty() {
+  if (env?.sun?.shadow) {
+    env.sun.shadow.autoUpdate = false;
+    env.sun.shadow.needsUpdate = true;
+  }
+}
+pipeline = createRenderPipeline(renderer, scene, camera, quality.preset);
+pipeline.configureShadows(env.sun, quality.preset, { sceneRadius: lastSceneRadius });
+markShadowsDirty();
+lightPool = createLightPool(scene);
+function syncQualityUI() {
+  const q = quality.getQuality();
+  const tierLabel = q.preset.label;
+  const btn = $('quality-btn');
+  if (btn) {
+    btn.textContent = q.requested === 'auto' ? `自动·${tierLabel}` : tierLabel;
+    btn.title = `画质：${q.requested === 'auto' ? '自动' : '手动'}（当前 ${tierLabel} / ${q.backend.toUpperCase()}）· ${q.reason}`;
+  }
+  for (const b of document.querySelectorAll('#quality-menu [data-quality]')) {
+    b.setAttribute('aria-checked', String(b.dataset.quality === q.requested));
+  }
+  $('backend').textContent = `${isWebGPU ? 'WebGPU' : 'WebGL2 兜底'} · 画质 ${tierLabel}（${q.requested}）`;
+}
+syncQualityUI();
+
+function applyQualityTier(preset) {
+  renderer.setPixelRatio(quality.getEffectiveDpr());
+  env.applyQuality(preset);
+  runtime.setQuality(preset);
+  pipeline.configureShadows(env.sun, preset, { sceneRadius: lastSceneRadius });
+  pipeline.rebuild(preset, current?.env?.look);
+  markShadowsDirty();
+  resize();
+  lastLightBudget = lightPool.update(runtime, camera.position, preset, WEATHER_UNIFORMS.uNightFactor.value);
+  syncQualityUI();
+}
+quality.addEventListener('qualitychange', (e) => {
+  applyQualityTier(e.detail.preset);
+  if (e.detail.mode === 'auto' && String(e.detail.reason || '').startsWith('auto:fps-downgrade')) {
+    showToast('画质保护', `已自动切至${e.detail.preset.label}画质保流畅`, 'info', 5500);
+  }
+});
+
+const orbit = new OrbitControls(camera, canvas);
+orbit.maxPolarAngle = Math.PI * 0.495; // 不翻到地平线以下
+orbit.enableDamping = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const gizmo = new TransformControls(camera, canvas);
+scene.add(gizmo.getHelper());
+
+// 落点标记：点地面时出现的贴地圆环
+const marker = new THREE.Mesh(
+  new THREE.RingGeometry(0.22, 0.3, 48),
+  new THREE.MeshBasicMaterial({ color: '#e3b15c', side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.95 }),
+);
+marker.renderOrder = 10;
+marker.visible = false;
+scene.add(marker);
+
+// 选中描边：用包围盒线框（与渲染后端无关，WebGPU 下可用）
+const selBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#e3b15c'));
+selBox.visible = false;
+scene.add(selBox);
+const views = createView({ THREE, renderer, scene, camera, world, renderFinal: pipeline.render,
+  hide: () => [env.sky.dome, env.precip, gizmo.getHelper(), selBox, marker, collabStage?.root].filter(Boolean) });
+
+let framed = false;            // 首次载入后自动取景一次
+let cameraTouched = false;     // 人动过镜头后不再自动取景
+let hasAuthoredCamera = false; // 场景 JSON 显式带了 camera 时尊重作者构图，不被首次取景覆盖
+let capturingSheet = false;    // 拍 2x2 联系表期间暂停主循环，杜绝 WebGPU swapchain 争抢
+function resize() {
+  const { clientWidth: w, clientHeight: h } = canvas;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / Math.max(h, 1);
+  camera.updateProjectionMatrix();
+  pipeline?.onResize(Math.round(w * quality.getEffectiveDpr()), Math.round(h * quality.getEffectiveDpr()));
+  // 窗口尺寸变了而人还没动过镜头且场景没写死作者机位：重新取景，免得开场画面被裁
+  if (framed && !cameraTouched && !hasAuthoredCamera) frameHero();
+}
+orbit.addEventListener('start', () => { cameraTouched = true; placeStep = 0; });
+new ResizeObserver(resize).observe(canvas);
+resize();
+
+function renderFrame() {
+  views.render();
+}
+
+const buildShow = createBuildShow({
+  runtime,
+  onDirtyShadow: markShadowsDirty,
+  onStateChange: (running) => {
+    const btn = $('build-show-btn');
+    if (btn) {
+      btn.textContent = running ? '停止演示' : '盖房演示';
+      btn.dataset.active = String(running);
+    }
+  },
+});
+$('build-show-btn')?.addEventListener('click', () => buildShow.start());
+
+const clock = new THREE.Timer();
+let lastFrameStamp = performance.now();
+let budgetTick = 0;
+renderer.setAnimationLoop(() => {
+  if (capturingSheet) return;
+  const now = performance.now();
+  const rawFrameMs = now - lastFrameStamp;
+  lastFrameStamp = now;
+  quality.recordFrame(rawFrameMs, now);
+  clock.update(now);
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (playMode?.isPlaying()) {
+    playMode.update(dt, runtime.elapsed, WEATHER_UNIFORMS.uNightFactor.value);
+  } else {
+    orbit.update();
+    keepAboveTerrain();
+    playMode?.update(dt, runtime.elapsed, WEATHER_UNIFORMS.uNightFactor.value);
+  }
+  // 远近裁面跟着镜头距离走：凑近摆小物件不被裁，拉远看整片开放世界也不被切
+  const camDist = camera.position.distanceTo(orbit.target);
+  const near = Math.min(Math.max(camDist / 400, 0.05), 2), far = Math.max(camDist * 20, 4000);
+  if (Math.abs(camera.near - near) > near * 0.1 || camera.far !== far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
+  env.follow(orbit.target, camDist); // 阴影框跟着看的地方与视距走
+  env.tick(dt, camera.position, orbit.target); // 天穹跟镜头、GPU 降水、雾随距离放宽
+  if (marker.visible) marker.scale.setScalar(Math.max(1, camera.position.distanceTo(marker.position) / 25)); // 远看也看得见落点
+  runtime.tick(dt);
+  buildShow.update(dt);
+  collabStage?.tick(dt);
+  livePulse?.tick(dt);
+  if (playMode?.isPlaying()) {
+    playSampleAccum += dt;
+    if (playSampleAccum >= 3.0) {
+      playSampleAccum = 0;
+      const st = playMode.getState();
+      recordPlaySample({
+        world_slug: SCENE_ID,
+        mode: st.mode,
+        parcel_id: st.parcelId,
+        pos: [r2(st.x), r2(st.y), r2(st.z)],
+        speed: r2(st.speed),
+        checkpoints: st.checkpoints,
+      });
+    }
+  }
+  if ((budgetTick++ & 15) === 0) lastLightBudget = lightPool.update(runtime, camera.position, quality.preset, WEATHER_UNIFORMS.uNightFactor.value);
+  if (selected && runtime.nodes.get(selected)) selBox.box.setFromObject(partMesh() || runtime.nodes.get(selected).group);
+  placeObjbar();
+  renderFrame();
+});
+
+// ---------- 场景状态 ----------
+let rev = -1;
+let current = null;      // 当前场景 JSON（与服务端同步）
+let selected = null;     // 选中节点 id
+let draggingNodeId = null; // 当前本地正在拖拽的节点 id（用于软锁上报）
+const FIXED_KINDS = new Set(['ground', 'terrain']); // 只当落点、不挂拖拽手柄的大地
+let hit = null;          // 最近一次点击的落点 { point, normal, nodeId, part }
+let selectedPart = null; // 选中物体里点中的那个部件（网格）
+let cameraInited = false;
+
+// 取景：沿当前机位方向退到刚好把目标框进画面（窄屏也不裁掉）；不传目标＝全场
+function frameAll(target = world) {
+  const box = new THREE.Box3().setFromObject(target);
+  if (box.isEmpty()) return;
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const dir = camera.position.clone().sub(orbit.target);
+  if (dir.lengthSq() < 1e-4) dir.set(0.65, 0.34, 0.68);
+  dir.normalize();
+  const vfov = THREE.MathUtils.degToRad(camera.fov);
+  const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
+  const dist = sphere.radius / Math.sin(Math.min(vfov, hfov) / 2) * 0.96;
+  orbit.target.copy(sphere.center);
+  camera.position.copy(sphere.center).addScaledVector(dir, dist);
+  camera.near = Math.min(Math.max(dist / 400, 0.05), 2);
+  camera.far = Math.max(dist * 20, 4000);
+  camera.updateProjectionMatrix();
+}
+
+// 电影级自动取景：主体占画幅 30%–60% 且保留地平线与天穹；
+// 在有地形的场景上探测 8 个方位并做视线遮挡射线检测，绝不把镜头停在松树后面！
+const _probeRay = new THREE.Raycaster();
+const _probePos = new THREE.Vector3();
+const _probeDir = new THREE.Vector3();
+const AZIMUTH_OFFSETS = [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI];
+
+function isUnderTarget(obj, target) {
+  if (!target) return false;
+  for (let o = obj; o; o = o.parent) if (o === target) return true;
+  return false;
+}
+
+function frameHero(target = null) {
+  const box = target ? new THREE.Box3().setFromObject(target) : findHeroBox(runtime, world, selected);
+  if (box.isEmpty()) { frameAll(world); return; }
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const size = box.getSize(new THREE.Vector3());
+  const dir = camera.position.clone().sub(orbit.target);
+  if (dir.lengthSq() < 1e-4) dir.set(0.65, 0.34, 0.68);
+  dir.normalize();
+
+  const horiz = Math.hypot(dir.x, dir.z);
+  const elev = Math.asin(THREE.MathUtils.clamp(dir.y, -0.99, 0.99));
+  const targetElev = THREE.MathUtils.clamp(elev, THREE.MathUtils.degToRad(14), THREE.MathUtils.degToRad(28));
+  const baseYaw = horiz > 1e-3 ? Math.atan2(dir.x, dir.z) : Math.PI * 0.22;
+
+  const vfov = THREE.MathUtils.degToRad(camera.fov);
+  const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
+  const r = Math.max(sphere.radius, 0.6);
+  const dist = (r / Math.sin(Math.min(vfov, hfov) / 2)) * 1.18;
+  const aim = sphere.center.clone();
+  aim.y += Math.min(size.y * 0.08, r * 0.12);
+
+  // 检查地形树木/山石是否挡在镜头与主角之间，优先选视线完全通透的方位
+  const hasTerrain = [...runtime.nodes.values()].some((rec) => !!rec.content?.userData.heightAt);
+  let bestPos = null;
+  let bestClearance = -1;
+
+  for (const dYaw of (hasTerrain ? AZIMUTH_OFFSETS : [0])) {
+    const yaw = baseYaw + dYaw;
+    const candDir = new THREE.Vector3(
+      Math.sin(yaw) * Math.cos(targetElev),
+      Math.sin(targetElev),
+      Math.cos(yaw) * Math.cos(targetElev),
+    ).normalize();
+    _probePos.copy(aim).addScaledVector(candDir, dist);
+    const gy = groundY(_probePos.x, _probePos.z);
+    if (gy !== null && _probePos.y < gy + 2.2) _probePos.y = gy + 2.2;
+
+    if (!hasTerrain) { bestPos = _probePos.clone(); break; }
+
+    _probeDir.copy(aim).sub(_probePos);
+    const segLen = _probeDir.length();
+    if (segLen < 0.1) continue;
+    _probeDir.divideScalar(segLen);
+    _probeRay.set(_probePos, _probeDir);
+    _probeRay.near = 0.2;
+    _probeRay.far = segLen * 0.78;
+    const blockers = _probeRay.intersectObject(world, true).filter((h) => {
+      if (!h.object.visible) return false;
+      if (target && isUnderTarget(h.object, target)) return false;
+      const nid = SceneRuntime.nodeIdOf(h.object);
+      const kind = nid ? runtime.nodes.get(nid)?.json?.kind : null;
+      return kind === 'terrain';
+    });
+    if (!blockers.length) {
+      bestPos = _probePos.clone();
+      break;
+    }
+    const clearance = blockers[0].distance;
+    if (clearance > bestClearance) {
+      bestClearance = clearance;
+      bestPos = _probePos.clone();
+    }
+  }
+
+  orbit.target.copy(aim);
+  camera.position.copy(bestPos || aim.clone().add(new THREE.Vector3(dist * 0.65, dist * 0.35, dist * 0.68)));
+  keepAboveTerrain();
+  camera.near = Math.min(Math.max(dist / 400, 0.05), 2);
+  camera.far = Math.max(dist * 20, 4000);
+  camera.updateProjectionMatrix();
+}
+
+async function pull() {
+  const res = await api.scene(SCENE_ID);
+  if (res.status === 422) {
+    const d = res.data || {};
+    showBanner(`场景文件坏了：${d.error || '无法解析'}（第 ${d.line ?? '?'} 行，第 ${d.column ?? '?'} 列）。画面保留上一次可用的场景，修好文件后自动恢复。`, true);
+    if (!current) {
+      const lg = await api.scene(SCENE_ID, true);
+      if (lg.ok) await adopt(lg.data);
+    }
+    return;
+  }
+  if (!res.ok) { showBanner(`读不到场景（HTTP ${res.status}）。本地服务没起？`); return; }
+  hideBanner();
+  await adopt(res.data);
+}
+
+function showCredits() {
+  const list = [...new Set([...runtime.nodes.values()].map((rec) => rec.content?.userData.credit).filter(Boolean))];
+  $('credits').hidden = !list.length;
+  $('credits').textContent = list.join(' ｜ ');
+}
+
+async function adopt({ rev: r, scene: s }) {
+  // 许愿长出来的整组（顶层 group）是新的：载入后飞过去，开放世界里一眼看到结果
+  const before = current ? new Set(current.nodes.map((n) => n.id)) : null;
+  const grown = before ? s.nodes.filter((n) => n.kind === 'group' && !n.parent && !before.has(n.id)).map((n) => n.id) : [];
+  current = s;
+  rev = r;
+  $('rev').textContent = `rev ${rev}`;
+  $('sm-title').textContent = `换底子 · 现在是「${s.name || s.id}」`;
+  env.apply(s.env);
+  if (Number.isFinite(s.env?.wind)) WEATHER_UNIFORMS.uWindStrength.value = s.env.wind;
+  if (!cameraInited && s.camera?.pos && s.camera?.target) {
+    camera.position.set(...s.camera.pos);
+    orbit.target.set(...s.camera.target);
+    camera.fov = s.camera.fov || 45;
+    camera.lookAt(orbit.target);
+    camera.updateProjectionMatrix();
+    cameraInited = true;
+    hasAuthoredCamera = true;
+  }
+  await runtime.apply(s);
+  {
+    const sb = new THREE.Box3().setFromObject(world);
+    if (!sb.isEmpty()) {
+      const sp = new THREE.Sphere();
+      sb.getBoundingSphere(sp);
+      lastSceneRadius = sp.radius;
+      pipeline.configureShadows(env.sun, quality.preset, { sceneRadius: lastSceneRadius });
+    }
+  }
+  markShadowsDirty();
+  lastLightBudget = lightPool.update(runtime, camera.position, quality.preset, WEATHER_UNIFORMS.uNightFactor.value);
+  if (!framed) { framed = true; if (!cameraTouched && !hasAuthoredCamera) frameHero(); }
+  else if (grown.length) { const rec = runtime.nodes.get(grown.at(-1)); if (rec) { frameHero(rec.group); cameraTouched = true; } }
+  showCredits();
+  if (selected && !runtime.nodes.has(selected)) select(null);
+  else { renderInspector(); studio?.syncSelection(); }
+  if (!$('history').hidden) refreshHistory();
+}
+
+// 发一批操作；结构化 409 友好提示冲突对象与队友，普通 baseRev 过期拉新重放
+function formatConflictMessage(data) {
+  const namesById = new Map((current?.nodes || []).map((n) => [n.id, n.name || n.kind || n.id]));
+  const authors = Array.isArray(data?.byAuthor) ? data.byAuthor : [];
+  if (authors.length) {
+    const parts = authors.map((a) => {
+      const who = a.authorName || a.authorId || '队友';
+      const nodes = (a.nodes || []).slice(0, 3).map((id) => namesById.get(id) || id).join('、');
+      return `${who} 刚改过${nodes ? `「${nodes}」` : '相关物体'}${a.rev != null ? `（rev ${a.rev}）` : ''}`;
+    });
+    return `编辑冲突未写入：${parts.join('；')}。已同步最新画面，请确认后再试。`;
+  }
+  const ids = Array.isArray(data?.conflictNodes) ? data.conflictNodes : [];
+  if (ids.length) {
+    const nodes = ids.slice(0, 3).map((id) => namesById.get(id) || id).join('、');
+    return `编辑冲突未写入：「${nodes}」刚被队友修改，已同步最新画面，请确认后再试。`;
+  }
+  return '场景刚刚被其他人更新，已同步最新画面，请重试。';
+}
+
+async function send(label, ops) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await api.ops({ sceneId: SCENE_ID, baseRev: rev, label, source: 'desk', ops });
+    if (res.ok) { rev = res.data.rev; $('rev').textContent = `rev ${rev}`; await pull(); return res.data; }
+    if (res.status === 409) {
+      const hasStructuredConflict = Boolean(res.data?.conflictNodes?.length || res.data?.byAuthor?.length);
+      if (hasStructuredConflict) {
+        const msg = formatConflictMessage(res.data);
+        await pull();
+        showBanner(msg);
+        return false;
+      }
+      await pull();
+      continue;
+    }
+    showBanner(`操作被拒：${res.data?.error || res.status}`);
+    await pull();
+    return false;
+  }
+  showBanner('连续冲突，操作未写入，请重试。');
+  return false;
+}
+
+// ---------- 点选 ----------
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+let downAt = null;
+canvas.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', (e) => {
+  if (!downAt || gizmo.dragging) return;
+  const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]);
+  downAt = null;
+  if (moved > 4) return; // 那是在转镜头
+  const rect = canvas.getBoundingClientRect();
+  ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  // 骨骼动画网格的包围球停在绑定姿势，不重算就点不中（例：小东京屋顶招财猫）
+  world.traverse((o) => { if (o.isSkinnedMesh) { o.computeBoundingSphere(); o.computeBoundingBox(); } });
+  const hits = ray.intersectObject(world, true).filter((h) => h.object.visible);
+  if (!hits.length) { select(null); hit = null; marker.visible = false; return; }
+  const h = hits[0];
+  const id = SceneRuntime.nodeIdOf(h.object);
+  const normal = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
+  const part = partKeyOf(h.object);
+  hit = { point: h.point.toArray().map(r2), normal: normal.toArray().map(r2), nodeId: id, part };
+  placeStep = 0;
+  // 任何朝上的面都能当落点（地面、桌面、屋顶）
+  const isSurface = normal.y > 0.7;
+  marker.visible = isSurface;
+  if (isSurface) {
+    marker.position.copy(h.point).addScaledVector(normal, 0.01);
+    marker.lookAt(h.point.clone().add(normal));
+  }
+  select(id, part);
+});
+
+// 选中的部件网格：线框只框它，让人看清点中的是哪一块
+function partMesh() {
+  if (!selectedPart) return null;
+  let found = null;
+  runtime.nodes.get(selected)?.content?.traverse((o) => { if (!found && o.userData.partKey === selectedPart) found = o; });
+  return found;
+}
+const partLabel = (key) => `部件 #${/^p(\d+)_/.exec(key || '')?.[1] ?? '?'}`;
+
+function syncGizmoForSelection({ notify = false } = {}) {
+  const rec = selected && runtime.nodes.get(selected);
+  const kind = rec?.json.kind;
+  if (!rec || FIXED_KINDS.has(kind)) {
+    gizmo.detach();
+    return;
+  }
+  const lockOwner = collabStage?.getLockOwner(selected);
+  if (lockOwner) {
+    if (!gizmo.dragging) gizmo.detach();
+    if (notify) {
+      showToast('队友拖拽中', `${lockOwner.name || lockOwner.userId} 正在拖拽「${rec.json.name || kind}」，请稍候再拖`, 'info', 4000);
+    }
+  } else {
+    gizmo.attach(rec.group);
+  }
+}
+
+function select(id, part = null) {
+  selected = id;
+  selectedPart = id ? part : null;
+  const rec = id && runtime.nodes.get(id);
+  const kind = rec?.json.kind;
+  // 地面只当落点用，不挂拖拽手柄；被队友软锁的物体防双人抢拖
+  syncGizmoForSelection({ notify: !!rec });
+  selBox.visible = !!rec && !FIXED_KINDS.has(kind);
+  setTargetText(rec
+    ? `${rec.json.name || kind}${selectedPart && !FIXED_KINDS.has(kind) ? ` · ${partLabel(selectedPart)}` : ''}${hit && marker.visible ? ' · 落点' : ''}`
+    : '整个场景');
+  // 大地类（地面、地形）只留「细调」，浮条贴着落点出现
+  const fixed = !!rec && FIXED_KINDS.has(kind);
+  $('objbar').classList.toggle('fixed', fixed);
+  $('objbar').hidden = !rec || (fixed && !(hit && marker.visible));
+  renderInspector();
+  studio?.syncSelection();
+  updateWishHint();
+  collabStage?.notifySelectionChange();
+  playMode?.showAttributionCard(rec?.json || null, rec?.group?.position || null);
+  plotHud?.updateFocus(selected || null);
+}
+
+// 地表高度（世界坐标）：场景里有地形就查它，没有返回 null
+function groundY(x, z) {
+  for (const rec of runtime.nodes.values()) {
+    const hAt = rec.content?.userData.heightAt;
+    if (!hAt) continue;
+    _local.set(x, 0, z); rec.group.worldToLocal(_local);
+    const size = rec.json?.params?.size ?? 800;
+    if (Math.abs(_local.x) > size / 2 || Math.abs(_local.z) > size / 2) continue;
+    _local.y = hAt(_local.x, _local.z);
+    return rec.group.localToWorld(_local).y;
+  }
+  return null;
+}
+// 贴地拖动：开拖时物件在地面上，水平拖（X / Z / XZ）就一路贴着地表走；拖 Y 轴照旧能抬高
+let dragOnGround = false;
+const _wp = new THREE.Vector3();
+gizmo.addEventListener('objectChange', () => {
+  if (!dragOnGround || gizmo.mode !== 'translate' || !gizmo.axis || gizmo.axis.includes('Y')) return;
+  const g = gizmo.object;
+  g.getWorldPosition(_wp);
+  const y = groundY(_wp.x, _wp.z);
+  if (y === null) return;
+  _wp.y = y - 0.03;
+  g.position.copy(g.parent.worldToLocal(_wp));
+});
+
+// 拖拽：松手时一批写回（一次拖拽＝一次撤销），同时上报软锁防双人抢拖
+gizmo.addEventListener('dragging-changed', async (e) => {
+  orbit.enabled = !e.value;
+  if (e.value && selected) {
+    const lockOwner = collabStage?.getLockOwner(selected);
+    if (lockOwner) {
+      gizmo.detach();
+      orbit.enabled = true;
+      showToast('队友拖拽中', `${lockOwner.name || lockOwner.userId} 正在拖拽此物体，暂不能同时拖动`, 'info', 4000);
+      return;
+    }
+    draggingNodeId = selected;
+    collabStage?.notifyDragChange();
+  }
+  if (e.value && gizmo.object) {
+    gizmo.object.getWorldPosition(_wp);
+    const y = groundY(_wp.x, _wp.z);
+    dragOnGround = y !== null && Math.abs(_wp.y - y) < 0.3;
+  }
+  if (e.value) return;
+  draggingNodeId = null;
+  collabStage?.notifyDragChange();
+  if (!selected || !runtime.nodes.get(selected)) return;
+  const rec = runtime.nodes.get(selected);
+  const g = rec.group;
+  const beforeTransform = structuredClone(rec.json?.transform || null);
+  const afterTransform = {
+    p: g.position.toArray().map(r2),
+    r: [g.rotation.x, g.rotation.y, g.rotation.z].map((v) => r2(rad2deg(v))),
+    s: g.scale.toArray().map(r2),
+  };
+  const name = rec.json.name || '物体';
+  await send(`调整 ${name}`, [
+    { op: 'set', id: selected, path: 'transform.p', value: afterTransform.p },
+    { op: 'set', id: selected, path: 'transform.r', value: afterTransform.r },
+    { op: 'set', id: selected, path: 'transform.s', value: afterTransform.s },
+  ]);
+  if (beforeTransform) {
+    recordHumanCorrection({
+      world_slug: SCENE_ID,
+      node_id: selected,
+      work_id: rec.json?.meta?.workId || null,
+      ai_state: { transform: beforeTransform },
+      human_refined_state: { transform: afterTransform },
+      correction_kind: gizmo.mode || 'translate',
+    });
+  }
+  plotHud?.refreshBudget();
+});
+
+// ---------- 键盘 ----------
+addEventListener('keydown', async (e) => {
+  if (playMode?.handleKeyDown(e)) return;
+  if (e.key === 'Escape' && collabUI?.closeMenus()) { e.preventDefault(); return; }
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.target.isContentEditable;
+  if (e.key === '/' && !typing) { e.preventDefault(); $('say-input').focus(); return; }
+  if (typing) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); await undoRedo(e.shiftKey); return; }
+  if (mod && e.key.toLowerCase() === 'd' && selected) { e.preventDefault(); await duplicate(selected); return; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selected) { await removeSelected(); return; }
+  if (!mod && !e.altKey && e.key.toLowerCase() === 'v') { controls.setView(viewModes[(viewModes.indexOf(views.mode)+1)%viewModes.length]); return; }
+  if (!mod && !e.altKey && e.key.toLowerCase() === 'b') { studio.toggle(); return; }
+  if (!mod && !e.altKey && e.key.toLowerCase() === 'm') { studio.toggle('materials'); return; }
+  if (e.key === 'Escape') { if (closeTopPanel()) return; select(null); marker.visible = false; hit = null; return; }
+  if (e.key === 'f') { frameHero(frameTarget()); return; }
+  if (e.key === 'w') setGizmoMode('translate');
+  if (e.key === 'e') setGizmoMode('rotate');
+  if (e.key === 'r') setGizmoMode('scale');
+});
+
+async function duplicate(id) {
+  const src = current.nodes.find((n) => n.id === id);
+  if (!src) return;
+  const copy = structuredClone(src);
+  copy.id = newNodeId();
+  copy.name = `${src.name || src.kind} 副本`;
+  // 往旁边挪一个自身宽度再留 0.2 米，否则副本和原件叠在一起看不出复制了
+  const targetRec = runtime.nodes.get(id);
+  const size = targetRec ? new THREE.Box3().setFromObject(targetRec.group).getSize(new THREE.Vector3()) : new THREE.Vector3(0.5, 0.5, 0.5);
+  copy.transform.p = [src.transform.p[0] + Math.max(size.x, 0.3) + 0.2, src.transform.p[1], src.transform.p[2]];
+  await send(`复制 ${src.name || src.kind}`, [{ op: 'add', node: copy }]);
+  select(copy.id);
+}
+
+// ---------- 参数面板（委托给 src/ui/inspector.js） ----------
+let placeStep = 0;
+const PLACE_SPIRAL = [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2], [1.2, 1.2], [-1.2, -1.2], [1.2, -1.2], [-1.2, 1.2]];
+function getPlacementPoint() {
+  if (hit && marker.visible) return [...hit.point];
+  const [ox, oz] = PLACE_SPIRAL[placeStep++ % PLACE_SPIRAL.length];
+  const x = orbit.target.x + ox;
+  const z = orbit.target.z + oz;
+  const gy = groundY(x, z);
+  return [r2(x), r2(gy ?? 0), r2(z)];
+}
+
+async function stampAtHit(node, mode, radius, amount) {
+  if (!hit || !marker.visible) return;
+  const rec = runtime.nodes.get(node.id);
+  const local = rec.group.worldToLocal(new THREE.Vector3(...hit.point));
+  const value = mode === 'flat' ? local.y : amount;
+  const stamps = [...(node.params.stamps || []), [mode, r2(local.x), r2(local.z), radius, r2(value)]];
+  await send({ raise: '抬高地形', lower: '压低地形', flat: '整平地形' }[mode], [{ op: 'set', id: node.id, path: 'params.stamps', value: stamps }]);
+}
+
+async function addAtHit(kind, name) {
+  const p = getPlacementPoint();
+  const node = { id: newNodeId(), kind, name, parent: null, transform: { p, r: [0, 0, 0], s: [1, 1, 1] }, params: {}, overrides: {} };
+  await send(`放 ${name}`, [{ op: 'add', node }]);
+  select(node.id);
+}
+
+let studio = null;
+const inspector = createInspector({
+  runtime,
+  env,
+  quality,
+  fixedKinds: FIXED_KINDS,
+  getCurrent: () => current,
+  getSelected: () => selected,
+  getSelectedPart: () => selectedPart,
+  getHit: () => hit,
+  isMarkerVisible: () => marker.visible,
+  partLabel,
+  send,
+  addAtHit,
+  stampAtHit,
+  openStudio: (tab) => studio?.open(tab),
+  showBanner,
+  onWishSchema: (schema) => { wishSchema = schema; updateWishHint(); },
+});
+function renderInspector() { return inspector.render(); }
+
+// ---------- 一句话工单 ----------
+let wishSchema;
+function wishObstacles() {
+  const box = new THREE.Box3();
+  const obstacles = [];
+  for (const { json, content } of runtime.nodes.values()) {
+    if (!content || !content.visible || FIXED_KINDS.has(json.kind)) continue;
+    box.setFromObject(content);
+    if (!box.isEmpty()) obstacles.push({ min: box.min.toArray(), max: box.max.toArray() });
+  }
+  return obstacles;
+}
+
+function localWish(text) {
+  // 显式 @他人 Agent、跨人派单或手动切到非默认 Agent 时，走工单派给目标 Agent，不截胡到本地快捷执行
+  const eff = collabUI?.getEffectiveAgent();
+  const me = collabUI?.getUser();
+  if (eff?.fromMention) return null;
+  if (eff && me?.userId && eff.ownerUserId && eff.ownerUserId !== me.userId) return null;
+  if (eff?.manual && me?.defaultAgentId && eff.agentId !== me.defaultAgentId) return null;
+  const selection = current?.nodes.find(node=>node.id===selected);
+  const focus=orbit.target.toArray();focus[1]=groundY(focus[0],focus[2])??0;
+  return compileWish(text, { selected:selection, params:wishSchema?.id===selected?wishSchema?.params:undefined, ids:current?.nodes.map(node=>node.id), hit:marker.visible?hit:null, focus, groundY, getObstacles:wishObstacles });
+}
+function updateWishHint() { $('wish-hint').hidden = !localWish($('say-input').value); }
+$('say-input').addEventListener('input', (e) => {
+  collabUI?.syncMentionFromInput(e.target.value);
+  updateWishHint();
+});
+$('say').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('say-input');
+  const say = input.value.trim();
+  if (!say) return;
+  $('say-send').disabled = true;
+  try {
+    collabUI?.syncMentionFromInput(say);
+    const local=localWish(say);
+    if (local) {
+      const result=local.ops?await send(local.label,local.ops):local.action?await undoRedo(local.action==='redo'):{rev};
+      if (local.view) controls.setView(local.view);
+      if (!result) return;
+      input.value='';collabUI?.syncMentionFromInput('');updateWishHint();
+      try {
+        const history=await api.ticket({sceneId:SCENE_ID,say,local:true,reply:local.reply??'已即时完成',rev:result.rev,clientSessionId:CLIENT_SESSION_ID});
+        if (!history.ok) throw Error(history.data?.error??history.status);
+        await refreshTickets();
+      } catch (error) { showBanner(`已即时完成，但历史未保存：${error.message}`); }
+      return;
+    }
+    const effAgent = collabUI?.getEffectiveAgent();
+    const shot = await captureShot();
+    const payload = {
+      sceneId: SCENE_ID,
+      say,
+      clientSessionId: CLIENT_SESSION_ID,
+      target: { ids: selected ? [selected] : [], part: selectedPart, hit: hit && { ...hit }, region: null },
+      layout: layoutSnapshot(),
+      camera: { pos: camera.position.toArray().map(r2), target: orbit.target.toArray().map(r2), fov: camera.fov },
+      shot,
+    };
+    if (effAgent?.agentId && !effAgent.fromMention) {
+      payload.targetAgentId = effAgent.agentId;
+    }
+    const res = await api.ticket(payload);
+    if (!res.ok) { showBanner(`工单没发出去：${res.data?.error || res.status}`); return; }
+    input.value = '';
+    collabUI?.syncMentionFromInput('');
+    updateWishHint();
+    lastReceipt = null;
+    if (res.data?.targetAgentOnline === false) {
+      const agentLabel = res.data.targetAgentName || effAgent?.name || '目标 Agent';
+      showToast('已入队', `${agentLabel} 离线，上线后自动接手`, 'info', 5200);
+    }
+    await refreshTickets();
+  } finally {
+    $('say-send').disabled = false;
+  }
+});
+
+// 当前画面＋落点红圈，给会话看「指的是哪」
+async function captureShot(maxWidth = 1280) {
+  renderFrame();
+  const src = renderer.domElement;
+  const w = Math.min(Math.max(1, Math.floor(maxWidth) || 1280), src.width);
+  const h = Math.round((src.height / src.width) * w);
+  const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const g = c.getContext('2d');
+  g.drawImage(src, 0, 0, w, h);
+  if (hit) {
+    const v = new THREE.Vector3(...hit.point).project(camera);
+    const x = ((v.x + 1) / 2) * w;
+    const y = ((1 - v.y) / 2) * h;
+    g.strokeStyle = '#ff3b30';
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(x, y, 26, 0, Math.PI * 2);
+    g.stroke();
+  }
+  return c.toDataURL('image/png');
+}
+
+const STATUS_TEXT = { queued: '排队中', claimed: '处理中', done: '已完成', failed: '没做成' };
+async function refreshTickets() {
+  const res = await api.tickets(SCENE_ID);
+  if (!res.ok) return;
+  const list = $('tk-list');
+  list.replaceChildren();
+  const items = res.data.tickets || res.data || [];
+  for (const t of items.slice(0, 20)) {
+    const li = document.createElement('li');
+    const say = Object.assign(document.createElement('span'), { className: 'say', textContent: `「${t.say}」` });
+    const meta = document.createElement('div');
+    meta.className = 'tk-meta';
+    const st = Object.assign(document.createElement('span'), { className: `st ${t.status}`, textContent: STATUS_TEXT[t.status] || t.status });
+    if (t.status === 'queued' || t.status === 'claimed') st.classList.add('pulse');
+    meta.append(st);
+    const route = [t.authorName || t.authorId, t.targetAgentName || t.targetAgentId].filter(Boolean).join(' → ');
+    if (route) meta.append(Object.assign(document.createElement('span'), { textContent: route }));
+    li.append(say, meta);
+    if (t.progressText && (t.status === 'queued' || t.status === 'claimed')) {
+      li.append(Object.assign(document.createElement('span'), { className: 'tk-progress', textContent: t.progressText }));
+    }
+    const replyText = t.reply || t.reason;
+    if (replyText) li.append(Object.assign(document.createElement('span'), { className: 'reply', textContent: replyText }));
+    list.append(li);
+  }
+  if (!list.children.length) list.append(Object.assign(document.createElement('li'), { className: 'empty', textContent: '还没许过愿。在下面说一句试试，比如「台子上开个咖啡馆」。' }));
+  showReceipt(items[0]);
+}
+
+// ---------- 会话在线与推送 ----------
+function updateAgentSessionDot(agents, sessionAlive = false) {
+  const list = Array.isArray(agents) ? agents : [];
+  const online = list.filter((a) => a?.online);
+  if (online.length > 0) {
+    const names = online.slice(0, 2).map((a) => a.name || a.agentId).join('、');
+    const label = online.length <= 2 ? `${names} 在线` : `${names} 等 ${online.length} 个在线`;
+    const fullNames = online.map((a) => (a.ownerName ? `${a.ownerName}·${a.name || a.agentId}` : (a.name || a.agentId))).join('、');
+    setDot(label, 'ok', `当前在线：${fullNames}（点击查看或复制接入指令）`);
+    return;
+  }
+  if (sessionAlive) {
+    setDot('本地会话在线', 'ok', '本地 CLI 会话在线（点击查看或复制接入指令）');
+    return;
+  }
+  setDot('Agent 离线 · 点击接入', 'bad', 'Agent 当前离线：愿望会先排队，点击一键复制指令让 Agent 接入');
+}
+
+let liveSessionAlive = false;
+async function refreshStatus() {
+  const res = await api.status();
+  if (!res.ok) { setDot('服务未连接 · 点击接入', 'bad', '点击查看或复制 Agent 接入指令'); return; }
+  liveSessionAlive = Boolean(res.data?.sessionAlive);
+  if (Array.isArray(res.data?.agents)) {
+    collabUI?.setAgentsStatus(res.data.agents);
+  }
+  updateAgentSessionDot(res.data?.agents, liveSessionAlive);
+}
+
+let pendingPull = Promise.resolve();
+const queuePull = () => {
+  pendingPull = pendingPull.then(() => pull(), () => pull());
+  return pendingPull;
+};
+
+let sseHandle = null;
+let statusTimer = null;
+
+function handleSSEEvent(ev) {
+  if (!ev || !ev.type) return;
+  if (ev.type === 'scene' && ev.sceneId === SCENE_ID && (ev.external || ev.rev !== rev)) {
+    queuePull();
+  }
+  if (ev.type === 'ticket') refreshTickets();
+  if (ev.type === 'status') refreshStatus();
+  if (ev.type === 'agent_status' && Array.isArray(ev.agents)) {
+    collabUI?.setAgentsStatus(ev.agents);
+    updateAgentSessionDot(ev.agents, liveSessionAlive);
+  }
+  if (ev.type === 'presence' && (!ev.sceneId || ev.sceneId === SCENE_ID)) {
+    if (Array.isArray(ev.users)) collabStage?.setUsers(ev.users);
+  }
+  if (ev.type === 'workzone' && (!ev.sceneId || ev.sceneId === SCENE_ID)) {
+    collabStage?.upsertWorkzone(ev);
+  }
+  if (ev.type === 'file') {
+    const m = /objects\/([a-z][a-z0-9-]*)\.js$/.exec(ev.path || '');
+    if (m) runtime.reloadKind(m[1]).then(() => renderInspector());
+  }
+  if (ev.type === 'shot_request' && ev.sceneId === SCENE_ID && ev.requestId) {
+    // 定向截图隔离：只响应发给本 Tab 的 shot_request，绝不劫持队友镜头
+    if (ev.targetClientSessionId && ev.targetClientSessionId !== CLIENT_SESSION_ID) return;
+    handleShotRequest(ev);
+  }
+}
+
+async function handleShotRequest(ev) {
+  try {
+    await pendingPull;
+    await queuePull();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    if (ev.contactSheet) {
+      const res = await window.artDesk.captureContactSheet();
+      await api.shotResult({ requestId: ev.requestId, dataUrl: res.dataUrl, telemetry: res.telemetry });
+    } else {
+      const prev = setHelpersVisible(false);
+      capturingSheet = true;
+      let dataUrl = '';
+      let telemetry = null;
+      try {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        renderFrame();
+        const src = renderer.domElement;
+        const w = Math.min(1280, src.width || 1280);
+        const h = Math.max(1, Math.round(((src.height || 720) / Math.max(1, src.width || 1280)) * w));
+        const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(src, 0, 0, w, h);
+        dataUrl = c.toDataURL('image/png');
+        const img = g.getImageData(0, 0, w, h);
+        const q = quality.getQuality();
+        telemetry = computePixelTelemetry(img.data, w, h, {
+          heroCoverage: projectBoxCoverage(findHeroBox(runtime, world, selected), camera),
+          qualityTier: q.active,
+          backend: q.backend,
+        });
+      } finally {
+        setHelpersVisible(prev);
+        capturingSheet = false;
+        renderFrame();
+      }
+      await api.shotResult({ requestId: ev.requestId, dataUrl, telemetry });
+    }
+  } catch (err) {
+    console.warn('[art-desk] shot_request handler failed:', err);
+  }
+}
+
+function setDot(text, cls, title) {
+  const el = $('session');
+  if (!el) return;
+  el.className = `dot dot-btn ${cls || ''}`.trim();
+  el.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot-text', textContent: text }));
+  el.title = title || text;
+}
+// sticky：场景文件坏了这类要一直挂着，直到修好
+function showBanner(text, sticky = false) { const b = $('banner'); b.textContent = text; b.hidden = false; clearTimeout(showBanner.t); if (!sticky) showBanner.t = setTimeout(hideBanner, 8000); }
+function hideBanner() { $('banner').hidden = true; }
+
+window.__desk = { runtime, get scene() { return current; }, get rev() { return rev; }, select, renderer, camera };
+
+// 工单附带布局快照：每个物体的世界包围盒（米），会话据此判断「放哪儿、多大、挨着谁」
+function layoutSnapshot() {
+  const box = new THREE.Box3();
+  return [...runtime.nodes.entries()].map(([id, rec]) => {
+    box.setFromObject(rec.group);
+    if (box.isEmpty()) return { id, kind: rec.json.kind, name: rec.json.name || rec.json.kind, min: null, max: null };
+    return { id, kind: rec.json.kind, name: rec.json.name || rec.json.kind, min: box.min.toArray().map((v) => Math.round(v * 100) / 100), max: box.max.toArray().map((v) => Math.round(v * 100) / 100) };
+  });
+}
+
+// ---------- 界面：方向 B（场景铺满；对话框两翼；物体浮条） ----------
+const ICONS = {
+  layers: '<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+  frame: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="2.5"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4Z"/><circle cx="12" cy="13" r="3.5"/>',
+  send: '<path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4 18-7Z"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  move: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
+  rotate: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>',
+  scale: '<path d="M4 9V4h5M20 15v5h-5M4 4l7 7M20 20l-7-7"/><rect x="10" y="10" width="0" height="0"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>',
+  studio: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M17 13.5v7M13.5 17h7"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.2v.1"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+};
+for (const el of document.querySelectorAll('[data-icon]')) {
+  el.insertAdjacentHTML('afterbegin', `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[el.dataset.icon] || ''}</svg>`);
+}
+function setTargetText(t) {
+  const el = $('say-target');
+  el.querySelector('.tt')?.remove();
+  el.append(Object.assign(document.createElement('span'), { className: 'tt', textContent: t }));
+}
+setTargetText('整个场景');
+
+// 性能读数：仅在画质菜单打开时每 500ms 刷新，零常驻开销
+let qualityStatsTimer = null;
+function formatTris(n) {
+  if (!Number.isFinite(n)) return '—';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(Math.round(n));
+}
+function updateQualityStats() {
+  const el = $('quality-stats');
+  if (!el) return;
+  const s = getStats();
+  el.replaceChildren(
+    Object.assign(document.createElement('span'), { textContent: `${Math.round(s.fps)} fps` }),
+    Object.assign(document.createElement('span'), { textContent: `${s.drawCalls} dc` }),
+    Object.assign(document.createElement('span'), { textContent: `${formatTris(s.triangles)} tris` }),
+    Object.assign(document.createElement('span'), { className: 'qs-backend', textContent: s.backend === 'webgpu' ? 'WebGPU' : 'WebGL2' }),
+  );
+}
+function setQualityStatsActive(active) {
+  clearInterval(qualityStatsTimer);
+  qualityStatsTimer = null;
+  if (active) {
+    updateQualityStats();
+    qualityStatsTimer = setInterval(updateQualityStats, 500);
+  }
+}
+
+// 面板：同一位置的弹层只开一个；Esc 先关最上面的面板
+const PANELS = {
+  history: 'history-btn',
+  'scene-menu': 'scene-btn',
+  help: 'help-btn',
+  'quality-menu': 'quality-btn',
+  'view-menu': 'view-btn',
+  studio: 'studio-btn',
+  tune: null,
+};
+function setPanel(id, open) {
+  const el = $(id);
+  if (!el) return;
+  el.hidden = !open;
+  if (PANELS[id] && $(PANELS[id])) $(PANELS[id]).setAttribute('aria-expanded', String(open));
+  if (id === 'tune') document.querySelector('#objbar [data-act=tune]')?.setAttribute('aria-expanded', String(open));
+  if (id === 'quality-menu') setQualityStatsActive(open);
+  if (open && el.classList.contains('pop')) for (const other of ['history', 'scene-menu']) if (other !== id) setPanel(other, false);
+  if (open && (id === 'view-menu' || id === 'quality-menu')) {
+    const other = id === 'view-menu' ? 'quality-menu' : 'view-menu';
+    setPanel(other, false);
+  }
+}
+function togglePanel(id) {
+  const open = $(id).hidden;
+  setPanel(id, open);
+  if (open) $(id).querySelector('button, [tabindex]')?.focus();
+  return open;
+}
+function closeTopPanel() {
+  if (collabUI?.closeMenus()) return true;
+  for (const id of ['view-menu', 'quality-menu', 'scene-menu', 'history', 'help', 'studio', 'tune']) {
+    if (!$(id).hidden) {
+      if (id === 'studio') studio.close();
+      else setPanel(id, false);
+      if (PANELS[id] && $(PANELS[id])) $(PANELS[id]).focus();
+      return true;
+    }
+  }
+  return false;
+}
+for (const b of document.querySelectorAll('[data-close]')) {
+  b.addEventListener('click', () => {
+    if (b.dataset.close === 'studio') studio.close();
+    else setPanel(b.dataset.close, false);
+  });
+}
+$('history-btn').addEventListener('click', () => {
+  if (togglePanel('history')) {
+    refreshHistory();
+    refreshTickets();
+  }
+});
+$('help-btn').addEventListener('click', () => togglePanel('help'));
+$('view-btn').addEventListener('click', () => togglePanel('view-menu'));
+$('view-modes').addEventListener('click', (e) => {
+  if (e.target.closest('[role="radio"]')) setPanel('view-menu', false);
+});
+$('quality-btn').addEventListener('click', () => togglePanel('quality-menu'));
+$('quality-menu').addEventListener('click', (e) => {
+  const tier = e.target.closest('[data-quality]')?.dataset.quality;
+  if (!tier) return;
+  quality.setQuality(tier, { persist: true, reason: 'hud' });
+  setPanel('quality-menu', false);
+  $('quality-btn').focus();
+});
+$('env-btn').addEventListener('click', () => { select(null); setPanel('tune', true); $('tune').querySelector('button, input')?.focus(); });
+addEventListener('pointerdown', (e) => {
+  for (const id of ['view-menu', 'quality-menu', 'scene-menu', 'history', 'help']) {
+    const el = $(id);
+    if (!el.hidden && !el.contains(e.target) && !$(PANELS[id]).contains(e.target)) setPanel(id, false);
+  }
+});
+
+// 历史面板双 Tab（操作版本 / 许过的愿）
+const historyTabs = [...document.querySelectorAll('#history-tabs [role="tab"]')];
+function setHistoryTab(tab, focusTab = false) {
+  for (const btn of historyTabs) {
+    const active = btn.dataset.htab === tab;
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
+    if (active && focusTab) btn.focus();
+  }
+  $('history-pane-revs').hidden = tab !== 'revs';
+  $('history-pane-wishes').hidden = tab !== 'wishes';
+}
+for (const [idx, btn] of historyTabs.entries()) {
+  btn.addEventListener('click', () => setHistoryTab(btn.dataset.htab));
+  btn.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + historyTabs.length) % historyTabs.length;
+    setHistoryTab(historyTabs[next].dataset.htab, true);
+  });
+}
+
+function formatRevTime(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+async function refreshHistory() {
+  const list = $('rev-list');
+  if (!list) return;
+  try {
+    const res = await api.history(SCENE_ID);
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    const entries = res.data?.entries || [];
+    const activeRev = res.data?.rev ?? rev;
+    list.replaceChildren();
+    if (!entries.length) {
+      list.append(Object.assign(document.createElement('li'), { className: 'empty', textContent: '暂无操作版本记录。做出任何改动后都会自动存档。' }));
+      return;
+    }
+    for (const entry of entries) {
+      const isCur = entry.rev === activeRev;
+      const li = document.createElement('li');
+      const main = document.createElement('div');
+      main.className = 'rev-main';
+      const top = document.createElement('div');
+      top.className = 'rev-top';
+      const badge = document.createElement('span');
+      badge.className = `rev-badge${isCur ? ' current' : ''}`;
+      badge.textContent = isCur ? `rev ${entry.rev} · 当前` : `rev ${entry.rev}`;
+      const sum = document.createElement('span');
+      sum.className = 'rev-summary';
+      sum.textContent = entry.summary || '场景更新';
+      top.append(badge, sum);
+      const meta = document.createElement('span');
+      meta.className = 'rev-meta';
+      const parts = [formatRevTime(entry.time)];
+      if (Number.isFinite(entry.touchedCount)) {
+        parts.push(entry.touchedCount > 0 ? `${entry.touchedCount} 项变更` : '环境变更');
+      }
+      meta.textContent = parts.filter(Boolean).join(' · ');
+      main.append(top, meta);
+      li.append(main);
+      if (!isCur) {
+        const rb = document.createElement('button');
+        rb.type = 'button';
+        rb.className = 'rev-rollback';
+        rb.textContent = '回到这版';
+        rb.addEventListener('click', async () => {
+          rb.disabled = true;
+          rb.textContent = '恢复中…';
+          try {
+            const out = await api.rollback(SCENE_ID, entry.rev);
+            if (!out.ok) { showBanner(`回滚失败：${out.data?.error || out.status}`); return; }
+            await pull();
+            await refreshHistory();
+            showToast('已回到旧版', `已恢复至 rev ${entry.rev}（Ctrl+Z 可撤回）`, 'done');
+          } finally {
+            rb.disabled = false;
+            rb.textContent = '回到这版';
+          }
+        });
+        li.append(rb);
+      }
+      list.append(li);
+    }
+  } catch (err) {
+    list.replaceChildren(Object.assign(document.createElement('li'), { className: 'empty', textContent: `版本历史暂不可用（${err.message}）` }));
+  }
+}
+
+// 撤销/重做/取景/截图（支持 Per-User Undo 与冲突确认弹窗）
+async function undoRedo(redo) {
+  if (redo) {
+    const res = await api.redo(SCENE_ID);
+    if (!res.ok) showBanner(res.data?.error || '没有可重做的操作');
+    await pull();
+    return res.ok ? res.data : null;
+  }
+  const res = await api.undo(SCENE_ID);
+  if (res.ok && res.data?.needsConfirm) {
+    const confirmed = await collabUI.confirmUndo(res.data);
+    if (!confirmed) return null;
+    const forced = await api.undo(SCENE_ID, true);
+    if (!forced.ok) showBanner(forced.data?.error || '撤销失败');
+    else showToast('已撤销', `已连带撤回「${res.data.targetLabel || `rev ${res.data.targetRev}`}」`, 'done', 4000);
+    await pull();
+    return forced.ok ? forced.data : null;
+  }
+  if (!res.ok) showBanner(res.data?.error || '没有可撤销的操作');
+  await pull();
+  return res.ok ? res.data : null;
+}
+$('undo-btn').addEventListener('click', () => undoRedo(false));
+$('redo-btn').addEventListener('click', () => undoRedo(true));
+// 选中了物件就框它（开放世界里一眼找到刚搭的东西），否则由 frameHero 智能取主景
+function frameTarget() {
+  const rec = selected && runtime.nodes.get(selected);
+  return rec && !FIXED_KINDS.has(rec.json?.kind) ? rec.group : null;
+}
+$('frame-btn').addEventListener('click', () => frameHero(frameTarget()));
+$('shot-btn').addEventListener('click', () => {
+  const keep = setHelpersVisible(false);
+  renderFrame();
+  renderer.domElement.toBlob((blob) => {
+    setHelpersVisible(keep);
+    if (!blob) { showBanner('截图失败'); return; }
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `美术台-${current?.name || SCENE_ID}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.png` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }, 'image/png');
+});
+
+// 物体浮条
+function setGizmoMode(mode) {
+  gizmo.setMode(mode);
+  for (const b of document.querySelectorAll('#objbar [data-act]')) if (['translate', 'rotate', 'scale'].includes(b.dataset.act)) b.setAttribute('aria-pressed', String(b.dataset.act === mode));
+}
+async function removeSelected() {
+  const rec = runtime.nodes.get(selected);
+  if (!rec) return;
+  const id = selected;
+  select(null);
+  await send(`删除 ${rec.json.name || rec.json.kind}`, [{ op: 'remove', id }]);
+}
+$('objbar').addEventListener('click', async (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (!act || !selected) return;
+  if (['translate', 'rotate', 'scale'].includes(act)) setGizmoMode(act);
+  else if (act === 'dup') await duplicate(selected);
+  else if (act === 'del') await removeSelected();
+  else if (act === 'tune') togglePanel('tune');
+});
+// 镜头别钻进地形：有 heightAt 的物件（地形）下方 2 米内不让镜头进去，焦点也抬到地表上
+const _local = new THREE.Vector3();
+function keepAboveTerrain() {
+  for (const rec of runtime.nodes.values()) {
+    const hAt = rec.content?.userData.heightAt;
+    if (!hAt) continue;
+    for (const [v, gap] of [[camera.position, 2], [orbit.target, 0]]) {
+      _local.copy(v); rec.group.worldToLocal(_local);
+      const floor = hAt(_local.x, _local.z) + gap;
+      if (_local.y < floor) { _local.y = floor; v.copy(rec.group.localToWorld(_local)); }
+    }
+  }
+}
+
+// 每帧把浮条放到选中物体正上方（太靠顶就放到下方），屏幕内夹紧
+const _corner = new THREE.Vector3();
+function placeObjbar() {
+  const bar = $('objbar');
+  if (bar.hidden) return;
+  if (bar.classList.contains('fixed')) {
+    _corner.copy(marker.position).project(camera);
+    bar.style.visibility = _corner.z > 1 ? 'hidden' : 'visible';
+    const px = (_corner.x + 1) / 2 * canvas.clientWidth, py = (1 - _corner.y) / 2 * canvas.clientHeight;
+    const w = bar.offsetWidth, h = bar.offsetHeight;
+    const x = Math.max(8, Math.min(canvas.clientWidth - w - 8, px - w / 2)), y = Math.max(56, Math.min(canvas.clientHeight - h - 110, py - h - 18));
+    bar.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    return;
+  }
+  if (!selBox.visible) return;
+  const b = selBox.box;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, behind = false;
+  for (let i = 0; i < 8; i++) {
+    _corner.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).project(camera);
+    if (_corner.z > 1) behind = true;
+    const x = (_corner.x + 1) / 2 * canvas.clientWidth, y = (1 - _corner.y) / 2 * canvas.clientHeight;
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  }
+  bar.style.visibility = behind ? 'hidden' : 'visible';
+  const w = bar.offsetWidth, h = bar.offsetHeight;
+  let y = minY - h - 14;
+  if (y < 56) y = Math.min(maxY + 14, canvas.clientHeight - h - 110);
+  const x = Math.max(8, Math.min(canvas.clientWidth - w - 8, (minX + maxX) / 2 - w / 2));
+  bar.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+
+// 回执 / 轻提示气泡
+function showToast(badge, text, status = 'info', ms = 4800) {
+  const el = $('receipt');
+  if (!el) return;
+  const st = Object.assign(document.createElement('span'), { className: `st ${status}`, textContent: badge });
+  const txt = Object.assign(document.createElement('span'), { className: 'txt', textContent: text });
+  el.replaceChildren(st, txt);
+  el.hidden = false;
+  el.classList.remove('fade');
+  clearTimeout(showReceipt.t);
+  if (ms > 0) showReceipt.t = setTimeout(() => {
+    el.classList.add('fade');
+    showReceipt.t = setTimeout(() => { el.hidden = true; }, 380);
+  }, ms);
+}
+
+let lastReceipt = 'init';
+function showReceipt(t) {
+  const el = $('receipt');
+  if (!t) return;
+  const key = `${t.id}:${t.status}`;
+  if (lastReceipt === 'init') { lastReceipt = key; return; } // 刚打开页面不翻旧账
+  if (key === lastReceipt) return;
+  lastReceipt = key;
+  const working = t.status === 'queued' || t.status === 'claimed';
+  const st = Object.assign(document.createElement('span'), { className: `st ${t.status}${working ? ' pulse' : ''}`, textContent: STATUS_TEXT[t.status] || t.status });
+  const tail = t.reply || t.reason;
+  const txt = Object.assign(document.createElement('span'), { className: 'txt', textContent: `「${t.say}」${tail ? ` · ${tail}` : ''}${t.status === 'done' ? ' · Ctrl+Z 可撤回' : ''}` });
+  el.replaceChildren(st, txt);
+  el.hidden = false; el.classList.remove('fade');
+  $('dock').classList.toggle('busy', working);
+  clearTimeout(showReceipt.t);
+  if (!working) showReceipt.t = setTimeout(() => {
+    el.classList.add('fade');
+    showReceipt.t = setTimeout(() => { el.hidden = true; }, 380);
+  }, 7000);
+}
+
+// ---------- 场景与底子 ----------
+function menuItem(title, blurb, onClick, isCurrent = false) {
+  const li = document.createElement('li');
+  const b = document.createElement('button');
+  b.type = 'button';
+  if (isCurrent) b.setAttribute('aria-current', 'true');
+  b.append(Object.assign(document.createElement('span'), { textContent: title }));
+  if (blurb) b.append(Object.assign(document.createElement('span'), { className: 'blurb', textContent: blurb }));
+  b.addEventListener('click', onClick);
+  li.append(b);
+  return li;
+}
+async function openSceneMenu() {
+  if (!togglePanel('scene-menu')) return;
+  const res = await api.scenes();
+  if (!res.ok) { showBanner('读不到场景列表'); return; }
+  $('scene-list').replaceChildren(...res.data.scenes.map((sc) => menuItem(sc.name, sc.id === SCENE_ID ? '正在看' : sc.blurb, () => goScene(sc.id), sc.id === SCENE_ID)));
+  $('base-list').replaceChildren(...res.data.bases.map((b) => menuItem(b.name, b.blurb, async () => {
+    const made = await api.newScene(b.id);
+    if (made.ok) goScene(made.data.id); else showBanner(made.data?.error || '新建失败');
+  })));
+  $('scene-list').querySelector('button')?.focus();
+}
+function goScene(id) { const u = new URL(location.href); u.searchParams.set('scene', id); location.href = u.href; }
+$('scene-btn').addEventListener('click', openSceneMenu);
+
+const controls = mountKitControls({
+  views,
+  getLibrary: () => runtime.kit.pbr,
+  onChoose: async (id) => {
+    if (!selected) { showToast('提示', '先点中场景里的物体，再点材质即可替换', 'info', 3500); return; }
+    await send(`应用材质 ${id}`, [{ op: 'set', id: selected, path: 'overrides.pbrRecipe', value: id }]);
+  },
+  onSize: async (size) => { runtime.kit.pbr.size = size; if (current) await runtime.apply(current); renderInspector(); },
+  onViewChange: (mode, label) => {
+    const btn = $('view-btn');
+    if (!btn) return;
+    const lbl = btn.querySelector('.pill-label');
+    if (lbl) lbl.textContent = mode === 'final' ? '视图' : `视图·${label}`;
+    btn.dataset.active = String(mode !== 'final');
+  },
+});
+
+studio = mountStudioDrawer({
+  api,
+  sceneId: SCENE_ID,
+  newNodeId,
+  getPlacementPoint,
+  send,
+  pull,
+  select,
+  frameHero,
+  openInspector: () => setPanel('tune', true),
+  openMaterialsLibrary: () => controls.openLibrary(),
+  getSelectedNode: () => (selected ? current?.nodes.find((n) => n.id === selected) : null),
+  showToast,
+  showBanner,
+  onOpenChange: (open) => { $('studio-btn')?.setAttribute('aria-expanded', String(open)); },
+});
+$('studio-btn').addEventListener('click', () => studio.toggle());
+// ---------- 实时协作画布与登录门禁初始化 ----------
+let pendingAgentArrival = null;
+function flushAgentArrival() {
+  if (!pendingAgentArrival || document.hidden || !document.hasFocus()) return;
+  const toast = pendingAgentArrival;
+  pendingAgentArrival = null;
+  showToast(...toast);
+}
+
+function showAgentArrival(badge, text, status, duration) {
+  pendingAgentArrival = [badge, text, status, duration];
+  flushAgentArrival();
+}
+
+window.addEventListener('focus', flushAgentArrival);
+document.addEventListener('visibilitychange', flushAgentArrival);
+
+collabUI = createCollabUI({
+  api,
+  sceneId: SCENE_ID,
+  clientSessionId: CLIENT_SESSION_ID,
+  onAuthenticated: async () => {
+    await startAuthenticatedSession();
+  },
+  onLoggedOut: () => {
+    stopAuthenticatedSession();
+  },
+  onFollowToggle: (targetSessionId) => {
+    if (!collabStage) return;
+    if (collabStage.getFollowingId() === targetSessionId) collabStage.stopFollowing();
+    else collabStage.followUser(targetSessionId);
+  },
+  onStopFollow: () => collabStage?.stopFollowing(),
+  onAgentRouteChange: () => updateWishHint(),
+  onAgentPresenceChange: ({ entered, left, isInitial, effectiveAgent }) => {
+    if (isInitial) {
+      if (effectiveAgent?.online && effectiveAgent.isOwn && $('receipt')?.hidden) {
+        showAgentArrival('已就绪', `${effectiveAgent.name} 已在场待命，可直接许愿`, 'done', 4200);
+      }
+      return;
+    }
+    if (entered.length) {
+      const own = entered.filter((a) => a.isOwn);
+      if (own.length) {
+        if (collabUI.closeConnectMenu()) $('say-input')?.focus();
+        const names = own.map((a) => a.name).join('、');
+        const targetTip = effectiveAgent?.agentId === own[0].agentId ? ` · 愿望将发给 ${effectiveAgent.name}` : '';
+        showAgentArrival('已入场', `${names} 已接入画布${targetTip}`, 'done', 5200);
+      } else {
+        const names = entered.map((a) => (a.ownerName ? `${a.ownerName}·${a.name}` : a.name)).join('、');
+        showAgentArrival('Agent 入场', `${names} 已上线（输入 @${entered[0].name} 可派单）`, 'info', 4600);
+      }
+      return;
+    }
+    if (left.length) {
+      const names = left.map((a) => (a.isOwn ? a.name : (a.ownerName ? `${a.ownerName}·${a.name}` : a.name))).join('、');
+      showToast('已离场', `${names} 已断开连接`, 'info', 3800);
+    }
+  },
+});
+
+collabStage = createCollabStage({
+  scene,
+  camera,
+  orbit,
+  canvas,
+  runtime,
+  overlayEl: $('collab-overlay'),
+  api,
+  sceneId: SCENE_ID,
+  clientSessionId: CLIENT_SESSION_ID,
+  groundY,
+  getLocalState: () => ({
+    selectedNodeIds: selected ? [selected] : [],
+    draggingNodeId,
+  }),
+  onUsersChange: (allUsers, followingId) => collabUI.renderPeers(allUsers, followingId),
+  onFollowChange: (targetUser) => collabUI.renderFollowBanner(targetUser),
+  onLockChange: () => syncGizmoForSelection({ notify: false }),
+});
+
+playMode = createPlayMode({
+  scene,
+  camera,
+  orbit,
+  runtime,
+  groundY,
+  overlayEl: $('collab-overlay'),
+  onToast: (title, msg, kind, ttl) => showToast(title, msg, kind, ttl),
+  onModeChange: (nextMode) => {
+    for (const btn of document.querySelectorAll('#play-mode-switch [data-play-mode]')) {
+      btn.setAttribute('aria-checked', String(btn.dataset.playMode === nextMode));
+    }
+    worldShell?.setPlayMode?.(nextMode);
+    plotHud?.setPlayMode?.(nextMode);
+    const playing = nextMode !== 'build';
+    const dock = $('dock');
+    if (dock) dock.hidden = playing;
+    if (playing) {
+      select(null);
+      marker.visible = false;
+      gizmo.getHelper().visible = false;
+      const studioEl = $('studio');
+      if (studioEl) studioEl.hidden = true;
+      const tuneEl = $('tune');
+      if (tuneEl) tuneEl.hidden = true;
+    } else {
+      gizmo.getHelper().visible = true;
+    }
+  },
+});
+
+for (const btn of document.querySelectorAll('#play-mode-switch [data-play-mode]')) {
+  btn.addEventListener('click', () => playMode.setMode(btn.dataset.playMode));
+}
+$('parcel-grid-btn')?.addEventListener('click', (e) => {
+  const next = playMode.setParcelGridVisible(!playMode.isParcelGridVisible());
+  e.currentTarget.setAttribute('aria-pressed', String(next));
+});
+
+worldShell = mountWorldShell({
+  mountEl: $('stage'),
+  currentWorldSlug: SCENE_ID,
+  onSwitchWorld: (slug) => {
+    if (slug && slug !== SCENE_ID) {
+      const nextUrl = new URL(location.href);
+      nextUrl.searchParams.set('scene', slug);
+      location.href = nextUrl.href;
+    }
+  },
+  onOpenStudio: (w) => {
+    showToast('Private Studio', `${w?.title || w?.slug || 'Private Studio'}`, 'done', 3200);
+  },
+  onModeSelect: (nextMode) => {
+    playMode?.setMode(nextMode);
+  },
+  onMoreAction: (act) => {
+    if (act === 'walk') playMode?.setMode('walk');
+    else if (act === 'parcel-grid') {
+      const next = playMode.setParcelGridVisible(!playMode.isParcelGridVisible());
+      $('parcel-grid-btn')?.setAttribute('aria-pressed', String(next));
+    } else if (act === 'build-show') buildShow.start();
+    else if (act === 'quality') $('quality-btn')?.click();
+    else if (act === 'view-mode') $('view-btn')?.click();
+    else if (act === 'lighting') $('env-btn')?.click();
+    else if (act === 'help') $('help-btn')?.click();
+  },
+  onOpenPostcard: () => plotHud?.openShareCard?.(),
+  onAuthChange: () => plotHud?.clearSessionLikes?.(),
+  onToast: (title, msg, kind, ttl) => showToast(title, msg, kind, ttl),
+});
+
+plotHud = mountPlotHud({
+  mountEl: $('stage'),
+  worldSlug: SCENE_ID,
+  renderer,
+  scene,
+  camera,
+  runtime,
+  onToast: (title, msg, kind, ttl) => showToast(title, msg, kind, ttl),
+  onSwitchBuild: () => playMode?.setMode('build'),
+  onRequireAuth: () => worldShell?.openWelcomeModal?.({ focusAuth: true }),
+  onSocialAction: () => worldShell?.earnPoliteStar?.(),
+  getBetaCode: () => worldShell?.getFeatureState?.()?.betaCode || '',
+});
+
+livePulse = createLivePulseStage({
+  scene,
+  camera,
+  overlayEl: $('collab-overlay'),
+  worldSlug: SCENE_ID,
+  onPulseUpdate: (pulse) => {
+    worldShell?.updateOnlineAgents?.(pulse?.onlineAgents ?? 0);
+  },
+  onNewBuildCommit: () => {
+    if (!playMode?.isPlaying()) buildShow.start();
+  },
+});
+livePulse.start();
+
+async function loadPublicStaticScene(slug = SCENE_ID) {
+  const safeSlug = /^[a-z0-9][a-z0-9-]{0,40}$/i.test(slug) ? slug : 'polite-coast';
+  try {
+    const res = await fetch(`./scenes/${encodeURIComponent(safeSlug)}.json`, { cache: 'no-cache' });
+    if (res.ok) {
+      const s = await res.json();
+      hideBanner();
+      await adopt({ rev: Number(s?.version) || 1, scene: s });
+      plotHud?.refreshLandmark?.();
+      worldShell?.markSceneReady?.();
+      return true;
+    }
+  } catch {
+    // handled by caller
+  }
+  return false;
+}
+
+function stopAuthenticatedSession() {
+  pendingAgentArrival = null;
+  if (sseHandle) { sseHandle.close(); sseHandle = null; }
+  clearInterval(statusTimer);
+  statusTimer = null;
+  collabStage.stop();
+}
+
+async function startAuthenticatedSession() {
+  stopAuthenticatedSession();
+  sseHandle = api.events({
+    sceneId: SCENE_ID,
+    clientSessionId: CLIENT_SESSION_ID,
+    onEvent: handleSSEEvent,
+    onState: (connected) => {
+      if (!connected) setDot('服务断开，重连中', 'bad');
+      else refreshStatus();
+    },
+    onUnauthorized: (meData) => {
+      stopAuthenticatedSession();
+      if (!meData?.publicMode) collabUI.showLogin(meData, '登录已过期，请重新进入');
+    },
+  });
+  await Promise.all([pull(), refreshTickets(), refreshStatus(), collabStage.start()]);
+  plotHud?.refreshLandmark?.();
+  worldShell?.markSceneReady?.();
+  statusTimer = setInterval(refreshStatus, 10000);
+}
+
+setUnauthorizedHandler(async () => {
+  stopAuthenticatedSession();
+  const me = await api.authMe();
+  if (me.ok && me.data?.publicMode) return;
+  collabUI.showLogin(me.ok ? me.data : null, '请先登录美术台');
+});
+
+// 启动先判 v4 公网模式：公网游客直接无感载入公开场景，严禁弹出旧版内部登录墙
+let publicBoot = false;
+try {
+  const featRes = await fetch('/api/v4/public/features', { cache: 'no-cache' });
+  if (featRes.ok) {
+    const featData = await featRes.json();
+    publicBoot = Boolean(featData?.publicMode);
+  }
+} catch {
+  // ignore
+}
+
+if (publicBoot) {
+  await loadPublicStaticScene(SCENE_ID);
+  const dockEl = $('dock');
+  if (dockEl) dockEl.hidden = true;
+} else {
+  const initialAuth = await api.authMe();
+  if (initialAuth.ok && initialAuth.data?.publicMode) {
+    await loadPublicStaticScene(SCENE_ID);
+    const dockEl = $('dock');
+    if (dockEl) dockEl.hidden = true;
+  } else if (initialAuth.ok && initialAuth.data && (initialAuth.data.authenticated || initialAuth.data.authDisabled)) {
+    collabUI.applyAuthState(initialAuth.data);
+    await startAuthenticatedSession();
+  } else {
+    const loadedStatic = await loadPublicStaticScene(SCENE_ID);
+    if (!loadedStatic) collabUI.showLogin(initialAuth.ok ? initialAuth.data : null);
+  }
+}
+
+function setHelpersVisible(state) {
+  const prev = [selBox.visible, marker.visible, gizmo.getHelper().visible, collabStage ? collabStage.root.visible : true];
+  if (typeof state === 'boolean') {
+    selBox.visible = state;
+    marker.visible = state;
+    gizmo.getHelper().visible = state;
+    collabStage?.setOverlayVisible(state);
+  } else if (Array.isArray(state)) {
+    [selBox.visible, marker.visible] = state;
+    gizmo.getHelper().visible = !!state[2];
+    collabStage?.setOverlayVisible(state[3] !== false);
+  }
+  return prev;
+}
+
+function getStats() {
+  const frame = quality.getFrameStats();
+  const q = quality.getQuality();
+  const ri = renderer.info || {};
+  const render = ri.render || {};
+  const memory = ri.memory || {};
+  const drawCalls = render.drawCalls ?? render.calls ?? 0;
+  const triangles = render.triangles ?? 0;
+  const geometries = memory.geometries ?? 0;
+  const textures = memory.textures ?? 0;
+  return {
+    sceneId: SCENE_ID,
+    rev,
+    backend: q.backend,
+    requestedQuality: q.requested,
+    quality: q.active,
+    qualityTier: q.active,
+    dpr: Number(quality.getEffectiveDpr().toFixed(2)),
+    viewport: [canvas.clientWidth, canvas.clientHeight],
+    fps: frame.fps,
+    frameMs: frame.frameMs,
+    medianFrameMs: frame.medianFrameMs,
+    drawCalls,
+    triangles,
+    geometries,
+    textures,
+    nodeCount: runtime.nodes.size,
+    render: { calls: drawCalls, drawCalls, triangles, geometries, textures },
+    lights: lastLightBudget,
+    precip: env.precipSystem.getStats(),
+    pipeline: pipeline.getInfo(),
+  };
+}
+
+// 测试与代理接口：自动化验收、agent 试玩直接拿内部对象，不靠像素坐标点画布
+window.artDesk = {
+  playBuildShow: () => buildShow.start(),
+  stopBuildShow: () => buildShow.stop(),
+  THREE, scene, camera, orbit, gizmo, runtime, env, world, pipeline, quality, lightPool,
+  collab: collabStage,
+  playMode,
+  worldShell,
+  plotHud,
+  livePulse,
+  clientSessionId: CLIENT_SESSION_ID,
+  select, frameAll, frameHero, groundY, renderFrame, views, setView: controls.setView,
+  get kit() { return runtime.kit; },
+  get selected() { return selected; },
+  setQuality(tier) { return quality.setQuality(tier, { persist: false, reason: 'api' }); },
+  getQuality() { return quality.getQuality(); },
+  stats: getStats,
+  async captureContactSheet(opts) {
+    return buildContactSheet({
+      camera, orbit, renderer, runtime, world, env, renderFrame: pipeline.render, setHelpersVisible,
+      setCapturing: (flag) => { capturingSheet = !!flag; },
+      get selected() { return selected; },
+      getQuality: () => quality.getQuality(),
+    }, opts);
+  },
+  // 把当前画面存到服务端 .state/shots/<name>.png（agent 验收用，不经工单）
+  async shot(name, { maxWidth = 1280 } = {}) { const r = await fetch('/api/shot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, data: await captureShot(maxWidth) }) }); return r.json(); },
+};

@@ -1,0 +1,133 @@
+import './isolate-state.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createServer } from '../server.mjs';
+import { auditOssHygiene } from '../../tools/oss-hygiene-check.mjs';
+import { shouldExcludeRelPath } from '../../tools/export-oss-repo.mjs';
+
+async function startServer(t, options) {
+  const server = await createServer({ ...options, ugcSnapshotPath: '' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const address = `http://127.0.0.1:${server.address().port}`;
+  return (route, init) => fetch(address + route, { redirect: 'manual', ...init });
+}
+
+test('public mode exposes v4 and the static whitelist while closing legacy routes', async (t) => {
+  const request = await startServer(t, { publicMode: true, allowDemoLogin: false, xOAuth: { clientId: '' } });
+  assert.deepEqual(await (await request('/api/auth/me')).json(), {
+    authenticated: false, publicMode: true, feishuEnabled: false, members: [],
+  });
+  const legacy = [
+    '/api/auth/feishu/login', '/api/auth/feishu/callback', '/api/auth/agent-connect',
+    '/api/auth/login', '/api/ops', '/api/undo', '/api/redo', '/api/plans',
+    '/api/plans/apply', '/api/scenes', '/api/history', '/api/rollback',
+    '/api/scene?id=tokyo', '/api/tickets', '/api/gai/wishdesk/polite-coast/state',
+  ];
+  for (const route of legacy) {
+    for (const method of ['GET', 'POST']) {
+      assert.equal((await request(route, { method })).status, 404, `${method} ${route}`);
+    }
+  }
+  assert.equal((await request('/api/v4/public/world/polite-coast/head.json')).status, 200);
+  const me = await (await request('/api/v4/auth/me')).json();
+  assert.deepEqual(me.providers, { xOAuth: false, demoLogin: false });
+  const demo = await request('/api/v4/auth/demo-login', { method: 'POST', body: 'invalid-json' });
+  assert.equal(demo.status, 403);
+  assert.equal((await demo.json()).error.code, 'DEMO_LOGIN_DISABLED');
+  const login = await request('/api/v4/auth/x/login');
+  assert.equal(login.status, 503);
+  assert.equal((await login.json()).error.code, 'X_OAUTH_NOT_CONFIGURED');
+
+  const prefix = '/art-desk/';
+  for (const file of ['desk.css', 'assets/catalog.json', 'scenes/polite-coast.json', 'vendor/three/build/three.webgpu.js']) {
+    assert.equal((await request(prefix + file)).status, 200, file);
+  }
+  for (const file of [
+    'docs/open-ugc-v4-contracts.md', 'deploy/example.conf', 'pipelines/example.json', 'server/server.mjs',
+    'skills/example.js', 'tools/export-oss-repo.mjs', 'plans/example.json', '.env.local', 'CLAUDE.md',
+    'assets/polyfork/model.glb', 'assets/showcase/teardown-vault/model.glb', 'assets/showcase/mama-secret.glb',
+    'scenes/tokyo.json', ['scenes/mama', 'house.json'].join('-'), 'src/objects/mama-prop.js',
+    'src/objects/%2emetadata.js', 'src%5cdesk.js', 'assets/showcase/%2e%2e%2f..%2fserver/server.mjs',
+    'dist/desk.bundle.js.map', 'dist/.git/config.js', 'vendor/three/types.d.ts', 'bases/mama-level.json',
+  ]) {
+    assert.equal((await request(prefix + file)).status, 404, file);
+  }
+  for (const route of ['/README.md', '/art-desk/no-such-file', '/not-an-entry.html']) {
+    assert.equal((await request(route)).status, 404, route);
+  }
+
+  const built = await fs.stat(new URL('../../dist/index.html', import.meta.url)).then((info) => info.isFile(), () => false);
+  for (const route of ['/', '/art-desk/index.html']) {
+    const res = await request(route);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /type="importmap"/);
+    assert.match(html, built ? /\.\/dist\/desk\.bundle\.js/ : /\.\/src\/desk\.js/);
+    assert.match(html, built ? /\.\/dist\/app\.bundle\.css/ : /\.\/desk\.css/);
+  }
+  assert.equal((await request(prefix + 'src/desk.js')).status, built ? 404 : 200);
+  if (built) {
+    const bundle = await request(prefix + 'dist/desk.bundle.js');
+    assert.equal(bundle.status, 200);
+    const source = await bundle.text();
+    assert.doesNotMatch(source, /sourceMappingURL|\.\/objects\/|mama-char-parts/);
+    assert.match(source, /\.\.\/vendor\/three\/addons\/libs\/draco/);
+    assert.equal((await request(prefix + 'dist/app.bundle.css', { method: 'HEAD' })).status, 200);
+  }
+});
+
+test('local development still serves ordinary source files and scenes', async (t) => {
+  const request = await startServer(t, { publicMode: false, privateBetaLock: false });
+  assert.equal((await request('/art-desk/src/desk.js')).status, 200);
+  assert.equal((await request('/art-desk/scenes/showcase.json')).status, 200);
+  assert.equal((await request('/art-desk/src/objects/mama-prop.js')).status, 404);
+  const features = await (await request('/api/v4/public/features')).json();
+  assert.deepEqual(features.features, { privateStudio: 'open', teamRooms: 'open', createOpenWorld: 'open' });
+});
+
+test('OSS audit rejects internal paths and embedded references', async (t) => {
+  const splitTerms = [
+    ['ai-model-data-demand', 'research'], ['open-ugc-platform', 'plan'],
+    ['LAUNCH', 'RUNBOOK'], ['nginx', 'agentgamelab'], ['mama', 'house'],
+    ['character', 'blueprint'], ['wish', 'ledger'],
+  ];
+  const keywords = [...splitTerms.map((parts) => parts.join('-')), 'GOAL' + '.md', ['毛', '祺', '晟'].join('')];
+  const internalPaths = [
+    ...[0, 1, 5, 6].map((index) => `art-desk/docs/${keywords[index]}${index === 5 ? '-pipeline' : ''}.md`),
+    `art-desk/docs/${keywords[7]}`, 'art-desk/docs/nano3-art-desk-pipeline.md',
+    'art-desk/docs/legal/CREATOR-DEVELOPER-AGREEMENT-DRAFT.md',
+    ...['deploy', 'pipelines', 'skills', 'dist'].map((dir) => `art-desk/${dir}/example.js`),
+    ...[keywords[4], 'tokyo', 'open-world', 'open-world-2'].map((scene) => `art-desk/scenes/${scene}.json`),
+  ];
+  assert.equal(shouldExcludeRelPath('art-desk/scenes/polite-coast.json'), false);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-desk-oss-check-'));
+  const files = [];
+  const folders = new Set();
+  t.after(async () => {
+    for (const file of files) await fs.rm(file, { force: true });
+    for (const folder of [...folders].sort((a, b) => b.length - a.length)) await fs.rmdir(folder);
+    await fs.rmdir(dir);
+  });
+  for (const relative of internalPaths) {
+    assert.equal(shouldExcludeRelPath(relative), true, relative);
+    const file = path.join(dir, relative);
+    const folder = path.dirname(file);
+    await fs.mkdir(folder, { recursive: true });
+    for (let current = folder; current !== dir; current = path.dirname(current)) folders.add(current);
+    files.push(file);
+    await fs.writeFile(file, 'test', 'utf8');
+  }
+  for (const [index, word] of keywords.entries()) {
+    const file = path.join(dir, `reference-${index}.txt`);
+    files.push(file);
+    await fs.writeFile(file, `Internal reference: ${word}`, 'utf8');
+  }
+  const audit = await auditOssHygiene(dir);
+  assert.equal(audit.ok, false);
+  assert.equal(audit.findings.filter(({ rule }) => rule === 'internal-open-core-content').length, keywords.length);
+  assert.ok(audit.findings.some(({ rule }) => rule === 'internal-open-core-path'));
+});

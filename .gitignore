@@ -1,0 +1,8 @@
+.env
+.env.*
+node_modules/
+art-desk/.state/
+art-desk/dist/
+.tmp/
+.tmp-*/
+*.log

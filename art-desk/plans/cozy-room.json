@@ -1,0 +1,14 @@
+{
+  "seed": "cozy-room",
+  "group": { "name": "暖灯阅读角" },
+  "region": { "shape": "rect", "center": [0, 0, 0], "width": 10, "depth": 8 },
+  "items": [
+    { "ref": "sofa", "asset": "kaykit-furniture/couch_pillows", "rel": [["against_edge", "back"]] },
+    { "ref": "rug", "asset": "kaykit-furniture/rug_oval_A", "rel": [["at", [0, 0, 1.85], 0]] },
+    { "ref": "low-table", "asset": "kaykit-furniture/table_low", "rel": [["on", "rug"]] },
+    { "ref": "open-reading-stack", "asset": "kaykit-furniture/book_set", "rel": [["on", "low-table"]] },
+    { "ref": "armchair", "asset": "kaykit-furniture/armchair_pillows", "rel": [["at", [3.6, 0, 1.5]], ["facing_view", [0, 0]]] },
+    { "ref": "reading-lamp", "asset": "kaykit-furniture/lamp_standing", "rel": [["at", [-3.1, 0, -2.6], 0]] },
+    { "ref": "reading-nook-sign", "kind": "sign", "params": { "style": "wood", "text": "阅读角", "width": 1.2, "postHeight": 0.8 }, "rel": [["at", [-3.4, 0, 2]], ["facing_view", [0, 3, 7]]] }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "kaykit-characters",
+  "name": "KayKit Character Pack: Adventurers 1.0 (Hero Rigged GLBs)",
+  "license": "CC0",
+  "author": "Kay Lousberg",
+  "source": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+  "creditRequired": false,
+  "unitScale": 1,
+  "applyUnitScale": false,
+  "scaleOverrides": {},
+  "globs": [
+    "*.glb"
+  ]
+}

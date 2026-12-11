@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.mp3 binary
+*.wav binary
+*.mp4 binary
+*.pdf binary
+
+# 第三方原样文件（three.js 构建产物、资产包及其许可原文）不做空白检查，保持与上游逐字节一致
+art-desk/vendor/** -whitespace
+art-desk/assets/** -whitespace
