@@ -210,7 +210,7 @@ function sails(T,h,surface) {
         const joint=((fore?rows+1:0)+j+b)*(steps+1)+i+a;
         (seams[joint]??=[]).push(weight.length);
         colors.push(...stripe.map(x=>x*shade));
-        weight.push(flutter*(fore?.081:.118));
+        weight.push(flutter*(fore?.137:.212));
         phase.push(3*u+4*v+(fore?1.75:0));
       }
       index.push(start,start+1,start+2,start,start+2,start+3);
@@ -245,7 +245,9 @@ function sails(T,h,surface) {
     const p=g.attributes.position;
     for(let i=0;i<p.count;i++) {
       const gust=.78*Math.sin(1.85*t+phase[i])+.22*Math.sin(3.43*t+2.72*phase[i]);
-      p.setX(i,xyz[3*i]+weight[i]*gust);
+      const ripple=.19*Math.sin(5.31*t-3.5*phase[i]);
+      p.setX(i,xyz[3*i]+weight[i]*(gust+ripple));
+      p.setY(i,xyz[3*i+1]+weight[i]*ripple*.71);
     }
     p.needsUpdate=true;
     smooth();
@@ -300,7 +302,7 @@ function wash(T) {
       position.setX(i,x+s*offset*taper);
       position.setY(i,.013+(k===1?.012:0)+.009*swell+.006*foam);
       const crest=Math.max(0,.28+.21*swell+.363*foam);
-      const bright=row===0?.098+crest*.706:crest*(.637-.135*row);
+      const bright=row===0?.041+crest*.42:crest*(.491-.099*row);
       color.setW(i,k===1?Math.min(.818,bright)*Math.sqrt(taper):0);
     }
     position.needsUpdate=true;

@@ -64,7 +64,8 @@ test('harbor: both banks join the bridge and the shore cutouts cannot be walked'
 });
 
 test('harbor: server visual signals affect only their bound work and are reversible',()=>{
-  const r=buildRelic(T,{kind:'relic',tint:'#61faff',seed:16},surface).userData;
+  const root=buildRelic(T,{kind:'relic',tint:'#61faff',seed:16},surface);
+  const r=root.userData;
   let t=0;
   const set=(key)=>{
     r.react('a',new Set([key]));
@@ -73,6 +74,18 @@ test('harbor: server visual signals affect only their bound work and are reversi
   };
   assert.equal(set('b/gold'),'61faff');
   assert.equal(set('a/gold'),'ffc344');
+  // Check the complete swing against the innermost gold ring at full bloom.
+  const corolla=root.getObjectByName('relic-corolla').children[0];
+  const pos=corolla.geometry.attributes.position;
+  const center=new T.Vector3(0,1.36,0), v=new T.Vector3();
+  let reach=0;
+  for(let i=0;i<180;i++){
+    r.havenTick(t+=1/24);
+    corolla.updateWorldMatrix(true,false);
+    for(let j=0;j<pos.count;j++)reach=Math.max(reach,
+      v.fromBufferAttribute(pos,j).applyMatrix4(corolla.matrixWorld).distanceTo(center));
+  }
+  assert.ok(reach>.32 && reach<.46,String(reach));
   assert.equal(set('a/blue'),'6c93ff');
   assert.equal(set('a/seed'),'61faff');
 });

@@ -33,8 +33,9 @@ export function buildBridge(T,h,surface) {
   const deck=Array.from({length:33},(_,i)=>i*.5-8);
   for(let i=0;i<deck.length-1;i++){
     const a=deck[i],b=deck[i+1],u=top(a),v=top(b);
-    for(const x of [-2.58,-1.5,-.38,.38,1.5]){
-      const x2=x===-2.58?-1.5:x===-1.5?-.38:x===-.38?.38:x===.38?1.5:2.58;
+    const borders=[-2.58,-1.5,-.38,.38,1.5,2.58];
+    for(let k=1;k<borders.length;k++){
+      const x=borders[k-1],x2=borders[k];
       const wear=x=>.72+.39*Math.sin((x+2.58)*Math.PI/5.16)+.046*Math.cos(x*6.1+a);
       face('cobble',1,[ [x,u,a],[x,v,b],[x2,v,b],[x2,u,a] ],
         [wear(x),wear(x),wear(x2),wear(x2)],0,([x,,z])=>[z*.93,x*.94]);
@@ -54,6 +55,19 @@ export function buildBridge(T,h,surface) {
         };
         const trim=i===16?.74:rand(.5,.56);
         const front=2.547+rand(0,.033)+(i===16?.074:0);
+        // Short radial blocks line the intrados. Unwrap along the span,
+        // independent of the wedge height on the outer face of the arch.
+        const point=(u,z)=>{
+          const [x,y]=p(u,-.096);
+          return [x,y,z*side];
+        };
+        for(let j=0;j<4;j++){
+          const lo=j*.625,hi=lo+.619;
+          const shape=[point(.006,lo),point(.006,hi),point(.994,hi),point(.994,lo)];
+          if(side===-1)shape.reverse();
+          const phase=rand(0,5);
+          face('grit',rand(.57,.86),shape,[.8,.93,1,.85],phase);
+        }
         slab('stone',.53,[p(0,-.02),p(0,trim),p(1,trim),p(1,-.02)],2.535*side,.154,.54,rand(1,8));
         slab('grit',rand(.88,1.31),[p(.012,-.041),p(.012,trim),p(.988,trim),p(.988,-.041)],front*side,.228,.61,rand(.1,5));
         slab('stone',rand(.89,1.3),[p(.009,trim),p(.009,trim+.074),p(.991,trim+.074),p(.991,trim)],2.566*side,.29,.64,rand(0,4));
@@ -220,13 +234,13 @@ export function buildRelic(T,h,surface) {
     const theta=i*2.39996323, r=.54-i*.009, k=i/20;
     const x=Math.cos(theta),z=Math.sin(theta);
     for(let j=0;j<=6;j++){
-      const v=j/6,f=Math.sin(v*Math.PI)**.68;
+      const v=j/6,f=Math.sin(v*Math.PI)**.48;
       for(let l=0;l<5;l++){
         const side=(l-2)*f*(.049+.019*v);
         const y=(.59*k-.29)*v+.143*f+.155*v**4+side*side*2.17+Math.sin(theta)*side*.44;
-        const a=xyz.length/3,q=.24+v*.96;
+        const a=xyz.length/3,q=.21+v*.77+.064*Math.cos(i*1.72+l*3.3);
         xyz.push(x*v*r-z*side,y,z*v*r+x*side);
-        rgb.push(q*(l===2?1:.87),q*(.43+.63*v),q*(.55+.49*v));
+        rgb.push(q*(l===2?1:.87),q*(.29+.75*v),q*(.55+.49*v));
         if(l>0&&j>0)indices.push(a-6,a-5,a,a-6,a,a-1);
       }
     }
@@ -237,6 +251,7 @@ export function buildRelic(T,h,surface) {
   const leaves=new T.Mesh(petal,new T.MeshStandardMaterial({
     vertexColors:true,side:T.DoubleSide,roughness:.46,emissiveIntensity:.26,
   }));
+  flower.name='relic-corolla';
   flower.add(leaves);
   const motes=new T.InstancedMesh(new T.OctahedronGeometry(.0065),new T.MeshBasicMaterial(),43);
   motes.frustumCulled=false;
@@ -268,7 +283,7 @@ export function buildRelic(T,h,surface) {
     heart.rotation.y=-gem.rotation.y;
     gears.rotation.y=t*.108+growth*.9;
     flower.visible=growth>.005;
-    flower.scale.setScalar(growth);
+    flower.scale.setScalar(growth * .692);
     flower.rotation.y=-t*.18+growth*1.03;
     flower.rotation.x=.23*Math.cos(t*.76);
     flower.position.y=1.35+y;

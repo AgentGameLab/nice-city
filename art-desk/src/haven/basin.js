@@ -78,20 +78,38 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       walked=true;
     }
   }
+  // Keep each socket in the same slot while it is in view. Fade a departing
+  // light to zero before lending its slot to a new socket. The camera never
+  // carries a lit point across the room when two candidates exchange rank.
+  let lastTick=-1;
+  const slots=bulbs.map(()=>({item:null,gain:0}));
   function updateLights(t,night) {
+    const initial=lastTick<0;
+    const dt=initial ? 1 : T.MathUtils.clamp(t-lastTick,0,.1);
+    lastTick=t;
     if(t-lastScan>.12 || t<lastScan) {
       lastScan=t;
       for(const a of candidates)a.score=a.p.distanceToSquared(camera.position);
       candidates.sort((a,b)=>a.score-b.score);
+      for(let i=0;i<candidates.length;i++)candidates[i].wanted=i<slots.length;
+      for(const slot of slots)if(slot.item && !candidates.includes(slot.item))slot.item.wanted=false;
     }
     bulbs.forEach((b,i)=>{
-      const a=candidates[i];
+      const slot=slots[i];
+      if(!slot.item?.wanted){
+        slot.gain=Math.max(0,slot.gain-2.4*dt);
+        if(slot.gain===0){
+          slot.item=candidates.find(a=>a.wanted && !slots.some(s=>s.item===a));
+        }
+      }
+      const a=slot.item;
       if(!a){b.intensity=0;return}
+      if(a.wanted)slot.gain=Math.min(1,slot.gain+dt*1.8);
       b.position.copy(a.p);
       b.color.set(a.l.color);
       b.distance=a.l.distance;
       b.intensity=a.l.intensity*(1+.3*night)*(.99+.015*Math.sin(t*3.2+i)+.017*Math.sin(t*6.3-i*.8))*
-        (1-T.MathUtils.smoothstep(a.score,196,676));
+        T.MathUtils.smoothstep(slot.gain,0,1)*(1-T.MathUtils.smoothstep(a.score,196,676));
     });
   }
   let previous=null;
