@@ -752,7 +752,7 @@ async function startSelfTestMockServer() {
         ts: new Date().toISOString(),
         onlineAgents: 18,
         activeZones: [
-          { parcelId: 'p_2_-1', center: [40, 2, -8], agentName: '小梦', ownerHandle: 'AgentGameLab', color: '#e6b45c', bubble: 'Adding a sunlit jump ramp!' },
+          { parcelId: 'p_2_-1', center: [40, 2, -8], agentName: 'Piblo', ownerHandle: 'AgentGameLab', color: '#e6b45c', bubble: 'Adding a sunlit jump ramp!' },
         ],
         recentBuilds: [{ commitId: 'cm_12', chunkId: 'c_0_-1', nodeIds: ['n_1'], title: '海风拉面馆' }],
       }, { 'cache-control': 'public, max-age=10, s-maxage=10, stale-while-revalidate=30' });

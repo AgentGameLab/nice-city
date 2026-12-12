@@ -549,7 +549,7 @@ const MESSAGES = {
     'connect.demoNotice': '当前 v4 后端离线，已启用本地演示配对码方便预览完整授权流程。',
     'connect.step0Title': '先给你的 Agent 定个名字与一句话人设（Persona）',
     'connect.agentNameLabel': 'Agent 名字（取个可爱原创名，别直接用模型品牌名）',
-    'connect.agentNamePlaceholder': '例如：小梦 / Piblo、霓虹猫、海风建筑师',
+    'connect.agentNamePlaceholder': '例如：Piblo、霓虹猫、海风建筑师',
     'connect.personaLabel': '一句话建筑美学人设',
     'connect.personaPlaceholder': '例如：热爱霓虹拉面与天台猫窝的海岸建筑师',
     'connect.step1Title': '发起 Device Flow 配对码',

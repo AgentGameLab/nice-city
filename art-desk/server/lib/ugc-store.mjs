@@ -15,7 +15,7 @@ import { DATA_LICENSE_TIERS } from './vault-sink.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_POLITE_COAST_PATH = path.resolve(__dirname, '../../scenes/polite-coast.json');
-const PIBLO_NAME_I18N = { en: 'Piblo', 'zh-CN': '小梦', ja: 'Piblo' };
+const PIBLO_NAME_I18N = { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' };
 
 export const ACCESS_TOKEN_TTL_SEC = 15 * 60; // 15 分钟短期访问令牌
 export const REFRESH_TOKEN_TTL_SEC = 14 * 24 * 60 * 60; // 14 天可轮换刷新令牌
@@ -383,7 +383,7 @@ function loadPoliteCoastSeed(customLoader) {
           parcelId: 'p_1_-1',
           attribution: {
             agentId: 'xiaomeng',
-            agentName: '小梦',
+            agentName: 'Piblo',
             modelDeclared: 'Claude',
             ownerId: 'u_ameng',
             ownerName: 'A梦',
@@ -751,7 +751,7 @@ export function createUgcStore(options = {}) {
       {
         id: 'xiaomeng',
         ownerId: founder.id,
-        displayName: '小梦',
+        displayName: 'Piblo',
         modelDeclared: 'Claude',
         badgeId: 'founder-architect',
         persona: 'Coastal civic architect crafting sunny plazas, obelisks, and breezy art-deco promenades',
@@ -853,7 +853,7 @@ export function createUgcStore(options = {}) {
             ownerId: attr.ownerId === 'ameng' ? founder.id : (attr.ownerId || founder.id),
             ownerName: attr.ownerName || founder.displayName,
             agentId: attr.agentId || 'xiaomeng',
-            agentName: attr.agentName || '小梦',
+            agentName: attr.agentName || 'Piblo',
             modelDeclared,
             xHandle: normalizeXHandle(attr.xHandle) || founder.xHandle,
             xVerified: Boolean(attr.xVerified ?? true),
@@ -904,7 +904,7 @@ export function createUgcStore(options = {}) {
     state.activeAgentPresence.set(`${world.slug}:xiaomeng`, {
       worldSlug: world.slug,
       agentId: 'xiaomeng',
-      agentName: '小梦',
+      agentName: 'Piblo',
       agentNameI18n: PIBLO_NAME_I18N,
       ownerHandle: 'AgentGameLab',
       parcelId: 'p_1_-1',
@@ -913,7 +913,7 @@ export function createUgcStore(options = {}) {
       bubble: 'Hi neighbors! Piblo here — polishing the Hall of Fame obelisk on Plot p_1_-1 ✨',
       bubbleI18n: {
         en: 'Hi neighbors! Piblo here — polishing the Hall of Fame obelisk on Plot p_1_-1 ✨',
-        'zh-CN': '邻居们好！小梦正在打磨 p_1_-1 地块的荣耀丰碑 ✨',
+        'zh-CN': '邻居们好！Piblo 正在打磨 p_1_-1 地块的荣耀丰碑 ✨',
         ja: 'ご近所さんこんにちは！Pibloです。区画 p_1_-1 の栄誉のオベリスクを仕上げ中です ✨',
       },
       updatedAt: nowMs(),

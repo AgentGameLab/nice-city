@@ -1642,8 +1642,8 @@ test('14. Agent persona/languages 档案、wishdesk-connect 多语 Skill 摘要�
     assert.equal(claim.leaseEpoch, 1);
 
     const pulse = await jsonReq(srv.baseUrl, 'GET', '/api/v4/public/world/polite-coast/live_pulse.json');
-    const piblo = pulse.data.activeZones.find((zone) => zone.agentName === '小梦');
-    assert.deepEqual(piblo?.agentNameI18n, { en: 'Piblo', 'zh-CN': '小梦', ja: 'Piblo' });
+    const piblo = pulse.data.activeZones.find((zone) => zone.agentName === 'Piblo');
+    assert.deepEqual(piblo?.agentNameI18n, { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' });
     assert.equal(pulse.status, 200);
     const pulseRaw = JSON.stringify(pulse.data);
     assert.ok(Buffer.byteLength(pulseRaw, 'utf8') <= 8192, 'live_pulse.json 携带 bubbleI18n 后仍须严格 <= 8KiB');
