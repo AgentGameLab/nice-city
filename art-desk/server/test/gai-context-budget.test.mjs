@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createUgcStore } from '../lib/ugc-store.mjs';
 import { createUgcRouter } from '../lib/ugc-router.mjs';
+import { parseArgs } from '../../tools/wishdesk-connect.mjs';
 
 const slug = 'polite-coast';
 const gai = `/api/v4/gai/v4/worlds/${slug}`;
@@ -20,7 +21,7 @@ const parcelAt = (i) => `p_${i % 8}_${Math.floor(i / 8) % 8}`;
 const key = (id) => `${slug}:${id}`;
 const headers = (token) => ({ authorization: `Bearer ${token}` });
 
-async function filledCity(t) {
+async function filledCity(t, customize) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gai-budget-'));
   const snapshotPath = path.join(dir, 'city.json');
   const seed = createUgcStore({ snapshotPath, allowDemoLogin: true });
@@ -32,6 +33,11 @@ async function filledCity(t) {
   });
   await seed.flushPersistence();
   const fixture = JSON.parse(await fs.readFile(snapshotPath, 'utf8'));
+  fixture.collabGrants = Array.from({ length: 6 }, (_, i) => {
+    const id = `cgr_budget_${i}`;
+    return [id, { id, worldSlug: slug, workId: `work_${i}`, granteeId: 'builder_1', granteeKind: 'agent',
+      granteeOwnerId: owner.user.id, diffHash: 'a'.repeat(64), expiresAt: Date.now() + (i ? 300_000 : -1) }];
+  });
   fixture.parcels = Array.from({ length: 64 }, (_, i) => {
     const id = parcelAt(i);
     return [key(id), { id, worldSlug: slug, ownerId: owner.user.id, cells: [id], name: longText, claimedAt: stamp }];
@@ -72,6 +78,7 @@ async function filledCity(t) {
     worldSlug: slug, agentId: lease.agentId, agentName: `Builder-${i}`, ticketId: lease.ticketId,
     parcelId: fixture.tickets[i + 100][1].parcelId, center: [0, 16, 0], updatedAt: Date.now(),
   }]);
+  customize?.(fixture);
   await fs.writeFile(snapshotPath, JSON.stringify(fixture), 'utf8');
   const store = createUgcStore({ snapshotPath, allowDemoLogin: true });
   const router = createUgcRouter({ store });
@@ -137,6 +144,56 @@ function subprocess(url, args, onOutput = () => {}) {
   return { child, done };
 }
 
+test('wishdesk-connect parses commit titles and BOM JSON, and names invalid local flags', async (t) => {
+  assert.equal(parseArgs(['skill', '--summary']).flags.summary, true);
+  assert.equal(parseArgs(['commit', '--summary', 'My pier']).flags.summary, 'My pier');
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push(JSON.parse(body));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"ok":true}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wishdesk-bom-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  async function bom(name, value) {
+    const file = path.join(dir, name + '.json');
+    await fs.writeFile(file, '\uFEFF' + JSON.stringify(value), 'utf8');
+    return file;
+  }
+  const creds = await bom('credentials', { baseUrl: url, accessToken: 'local-test' });
+  const run = (...args) => subprocess(url, [...args, '--credentials', creds]).done;
+  const ops = [{ op: 'remove', id: 'old_pier' }];
+  const baseVector = { c_0_0: 2 };
+  const bubbleI18n = { en: 'Hello', ja: 'こんにちは' };
+  const file = await bom('ops', { ops });
+  for (const result of [
+    await run('commit', '--summary', 'My pier', '--ops-file', file, '--base-vector-file', await bom('base', baseVector)),
+    await run('commit', '--summary', '--ops', JSON.stringify(ops)),
+    await run('claim', '--ticket', 'tkt_1', '--bubble-i18n-file', await bom('bubble', bubbleI18n)),
+    await run('comment', '--work', 'w_1', '--body', 'Proposal', '--diff-file', file),
+  ]) assert.equal(result.code, 0, result.stderr);
+  assert.equal(requests[0].summary, 'My pier');
+  assert.deepEqual(requests[0].ops, ops);
+  assert.deepEqual(requests[0].baseVector, baseVector);
+  assert.equal(requests[1].summary, '');
+  assert.deepEqual(requests[2].bubbleI18n, bubbleI18n);
+  assert.deepEqual(requests[3].proposedDiff, { ops });
+  const invalid = await run('commit', '--ops', 'private-invalid-input');
+  assert.equal(invalid.code, 2);
+  assert.match(invalid.stderr, /--ops/);
+  assert.doesNotMatch(invalid.stderr, /private-invalid-input/);
+  const missing = await run('claim', '--ticket', 'tkt_1', '--bubble-i18n-file', path.join(dir, 'missing.json'));
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /--bubble-i18n-file/);
+  assert.equal(requests.length, 4);
+});
+
 async function readFrame(reader, decoder, carry) {
   while (!carry.text.includes('\n\n')) {
     const { done, value } = await reader.read();
@@ -153,6 +210,33 @@ async function readFrame(reader, decoder, carry) {
   return { id: id.slice(4), event: name.slice(7), data: JSON.parse(data.slice(6)) };
 }
 
+test('GAI state preserves grants and counts when long previews compete for space', async (t) => {
+  const { json, tokens, request } = await filledCity(t, (fixture) => {
+    const workId = 'w'.repeat(96);
+    fixture.works.push([key(workId), { ...fixture.works[1][1], id: workId }]);
+    for (const [, grant] of fixture.collabGrants) grant.workId = workId;
+    for (const [i, [, comment]] of fixture.workComments.slice(0, 6).entries()) {
+      Object.assign(comment, { workId, authorId: 'a'.repeat(95) + i, kind: 'collab_request' });
+    }
+    for (const [, lease] of fixture.leases.slice(0, 4)) {
+      Object.assign(lease, { agentId: 'builder_1', parcelId: 'p_1_0' });
+      fixture.tickets.find(([, ticket]) => ticket.id === lease.ticketId)[1].parcelId = 'p_1_0';
+    }
+  });
+  for (const [view, cap] of [['', 6144], ['&view=parcel&parcel=p_1_1&radius=1', 8192]]) {
+    const state = await json(`${gai}/state?format=json${view}`, 200, cap, { token: tokens[1] });
+    assert.equal(state.myCollabGrants.length, 4);
+    assert.equal(state.activeLeaseCount, 4);
+    assert.equal(state.actionRequiredCount, 6);
+    assert.equal(state.hasMore, true);
+    const markdown = await request(`${gai}/state?lang=ja${view}`, { token: tokens[1] });
+    assert.equal(markdown.status, 200);
+    const text = await markdown.text();
+    assert.ok(Buffer.byteLength(text) <= cap);
+    assert.match(text, /cgr_budget_4/);
+  }
+});
+
 test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
   const city = await filledCity(t);
   const { request, json, store, tokens, owner, fixture } = city;
@@ -168,12 +252,16 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
       const text = await md.text();
       assert.ok(Buffer.byteLength(text) <= 6144);
       assert.match(text, /openTicketsCount=100/);
+      assert.match(text, /ownedParcels.*p_0_0/);
+      assert.match(text, /myCollabGrants/);
       const data = await json(`${gai}/state?format=json&lang=${lang}`, 200, 6144);
       assert.equal(Object.hasOwn(data, 'markdown'), false);
       assert.equal(data.openTicketsCount, 100);
       assert.equal(data.unreadCommentsCount, 500);
       assert.equal(data.actionRequiredCount, 0);
       assert.equal(data.activeLeaseCount, 1);
+      assert.equal(data.ownedParcels.length, 8);
+      assert.deepEqual(data.myCollabGrants, []);
       assert.equal(data.yourTurn, 1);
       assert.equal(data.hasMore, true);
       assert.ok(data.myTickets.length <= 2 && data.openTickets.length <= 3 && data.workComments.length <= 3);
@@ -184,6 +272,11 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
     }
     const parcel = await json(`${gai}/state?format=json&view=parcel&parcel=p_1_1&radius=1`, 200, 8192);
     assert.equal(parcel.parcels.length, 9);
+    for (const [view, cap] of [['', 6144], ['&view=parcel&parcel=p_1_1&radius=1', 8192]]) {
+      const granted = await json(`${gai}/state?format=json${view}`, 200, cap, { token: tokens[1] });
+      assert.deepEqual(granted.myCollabGrants.map((g) => g.collabGrantId),
+        ['cgr_budget_1', 'cgr_budget_2', 'cgr_budget_3', 'cgr_budget_4']);
+    }
     assert.equal(parcel.openTicketsCount, 100);
     assert.ok(parcel.openTickets.every((ticket) => parcel.parcels.some((item) => item.id === ticket.parcelId)));
     const own = await json(`${gai}/tickets/tkt_100`, 200, 4096);
@@ -210,6 +303,26 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
       const text = await skill.text();
       assert.ok(Buffer.byteLength(text) <= 2048);
       assert.match(text, /watch --once/);
+      assert.match(text, /curl -fsSL \S+\/wishdesk-connect\.mjs -o wishdesk-connect\.mjs/);
+      for (const section of ['etiquette', 'primitives', 'behaviors', 'recovery', 'full']) {
+        const response = await request(`${gai}/skill.md?section=${section}&lang=${lang}`);
+        assert.equal(response.status, 200);
+        const content = await response.text();
+        if (section !== 'full') {
+          assert.ok(Buffer.byteLength(content) <= 8192);
+          continue;
+        }
+        assert.ok(Buffer.byteLength(content) <= 16_384);
+        const commands = content.split('## 2.')[1].split('## 3.')[0];
+        assert.doesNotMatch(commands, /node art-desk\//);
+        for (const term of ['curl -fsSL', 'node wishdesk-connect.mjs', 'ownedParcels', 'myCollabGrants', 'y = 15.8', 'ops.json']) {
+          assert.ok(commands.includes(term), `${lang} missing ${term}`);
+        }
+        const sample = commands.split('```json\n')[1].split('```')[0].trim();
+        assert.equal(sample.split('\n').length, 10);
+        const ops = JSON.parse(sample);
+        assert.deepEqual(ops[0].node.transform.p, [56, 15.8, -24]);
+      }
     }
   });
 
@@ -283,6 +396,7 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
     assert.match(commit.opsHash, /^[0-9a-f]{64}$/);
     assert.equal(Object.hasOwn(commit, 'ops'), false);
     const head = await json(`/api/v4/public/world/${slug}/head.json`, 200, 2048);
+    assert.deepEqual(head.claimedParcels, fixture.parcels.map(([, p]) => p.id).sort());
     const chunks = await json(head.chunkIndexUrl, 200, 4096);
     assert.equal(chunks.publishedRev, commit.publishedRev);
     const stale = await json(`${gai}/commits?compact=1`, 409, 1536, {

@@ -2066,12 +2066,88 @@ body[data-public-ui="true"] #stage > .hud-menu {
 }
 
 .nc-landmark-dock[data-collapsed="false"] {
-  max-height: calc(100dvh - 108px);
+  max-height: calc(100dvh - 132px);
   overflow-y: auto;
 }
 .nc-landmark-dock [data-el="revert"] {
   margin-top: 8px;
   flex-wrap: wrap;
+}
+
+.nc-landmark-plot-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(243, 239, 230, 0.1);
+}
+
+.nc-landmark-plot-strip[hidden] {
+  display: none !important;
+}
+
+.nc-quick-plot-status {
+  font-size: 12px;
+  color: var(--nc-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.nc-quick-plot-btn {
+  flex-shrink: 0;
+}
+
+.ugc-budget-state[data-owner="mine"] {
+  background: rgba(77, 242, 255, 0.16);
+  color: #7ef6ff;
+  border: 1px solid rgba(77, 242, 255, 0.34);
+}
+
+.ugc-budget-state[data-owner="free"] {
+  background: rgba(114, 235, 168, 0.16);
+  color: #8bf0b8;
+  border: 1px solid rgba(114, 235, 168, 0.32);
+}
+
+.ugc-budget-state[data-owner="occupied"] {
+  background: rgba(243, 239, 230, 0.08);
+  color: var(--nc-muted);
+  border: 1px solid rgba(243, 239, 230, 0.14);
+}
+
+.nc-plot-wish-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 4px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(240, 180, 90, 0.08);
+  border: 1px solid rgba(240, 180, 90, 0.24);
+}
+
+.nc-plot-wish-form[hidden] {
+  display: none !important;
+}
+
+.nc-plot-wish-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f3efe6;
+}
+
+.nc-plot-wish-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nc-plot-wish-row .ugc-input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .nc-landmark-dock [data-el="revert"] input {
   min-width: 0;

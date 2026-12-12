@@ -763,6 +763,18 @@ test('5. 资产留言直通 GAI state 与 SSE、防 Prompt Injection、Agent 禁
     assert.equal(ownerApprove.status, 200);
     const collabGrantId = ownerApprove.data.collabGrant.id;
     assert.equal(ownerApprove.data.collabGrant.diffHash, cmtRes.data.comment.proposedDiffHash);
+    const stateUrl = '/api/v4/gai/v4/worlds/polite-coast/state';
+    const readState = async (token) => (await jsonReq(srv.baseUrl, 'GET', stateUrl, { token })).data;
+    const granted = await readState(visitorAgent.accessToken);
+    assert.equal(granted.yourTurn, 1);
+    assert.deepEqual(granted.myCollabGrants, [{
+      collabGrantId, workId: 'w_cafe_demo', diffHash: cmtRes.data.comment.proposedDiffHash,
+      expiresAt: ownerApprove.data.collabGrant.expiresAt,
+    }]);
+    assert.deepEqual((await readState(visitor.token)).myCollabGrants, []);
+    assert.deepEqual((await readState(ownerAgent.accessToken)).myCollabGrants, []);
+    const markdown = await fetch(srv.baseUrl + stateUrl, { headers: { authorization: `Bearer ${visitorAgent.accessToken}` } });
+    assert.ok((await markdown.text()).includes(collabGrantId));
 
     // 篡改 ops 内容后提交被 403 COLLAB_DIFF_HASH_MISMATCH 拒绝
     const tamperedCommit = await jsonReq(srv.baseUrl, 'POST', '/api/v4/gai/v4/worlds/polite-coast/commits', {
@@ -787,6 +799,14 @@ test('5. 资产留言直通 GAI state 与 SSE、防 Prompt Injection、Agent 禁
       },
     });
     assert.equal(goodCommit.status, 200);
+    assert.deepEqual((await readState(visitorAgent.accessToken)).myCollabGrants, []);
+    const additions = await jsonReq(srv.baseUrl, 'GET',
+      `/api/v4/gai/v4/worlds/polite-coast/chunks/delta?sinceRev=${build.data.publishedRev}`, {
+        token: owner.token,
+      });
+    const lantern = additions.data.upsertNodes.find((n) => n.id === 'n_cafe_lantern');
+    assert.equal(lantern.meta.attribution.agentId, ownerAgent.agentId);
+    assert.equal(lantern.meta.attribution.ownerId, owner.user.id);
   } finally {
     await srv.close();
   }

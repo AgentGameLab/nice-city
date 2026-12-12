@@ -109,7 +109,8 @@ function iconSvg(kind, cls = 'ugc-ic') {
     remix: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M6 8.5v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2M12 13.5v2"/>',
     heart: '<path d="M12 20s-7-4.4-9-8.5C1.5 8.5 3.6 5 7 5c2 0 3.5 1.1 5 2.8C13.5 6.1 15 5 17 5c3.4 0 5.5 3.5 4 6.5-2 4.1-9 8.5-9 8.5z"/>',
     check: '<path d="M5 13l4 4L19 7"/>',
-    chevron: '<path d="M6 9l6 6 6-6"/>',
+    pin: '<path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
+    spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>',
   };
   return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${paths[kind] || ''}</svg>`;
 }
@@ -314,6 +315,8 @@ export function mountPlotHud({
   onSocialAction = () => {},
   onOpenDrawer = () => {},
   getBetaCode = () => '',
+  getClaimedParcels = () => [],
+  onFlyToParcel = () => {},
 } = {}) {
   const host = mountEl || document.body;
   const base = String(apiBase || '/api/v4').replace(/\/+$/, '');
@@ -378,15 +381,30 @@ export function mountPlotHud({
         </button>
         <a class="nc-social-btn" data-el="share-claim-x" target="_blank" rel="noopener noreferrer" hidden></a>
       </div>
+      <div class="nc-landmark-plot-strip" data-el="quick-plot-strip">
+        <span class="nc-quick-plot-status ugc-tabular" data-el="quick-plot-status">p_0_0</span>
+        <button type="button" class="ugc-btn ugc-btn-primary ugc-btn-sm nc-quick-plot-btn" data-el="quick-plot-btn"></button>
+      </div>
       <div class="nc-budget-drawer-inline" data-el="budget-body" hidden>
         <div class="ugc-budget-title" style="margin-bottom:8px;">
           <span data-el="hud-title"></span>
           <span class="ugc-budget-plot-tag ugc-tabular" data-el="plot-tag">p_0_0</span>
+          <span class="ugc-budget-state" data-el="plot-owner-badge" data-owner="free"></span>
           <span class="ugc-budget-state" data-el="plot-state" data-level="ok"></span>
         </div>
         <div data-el="budget-rows"></div>
         <p class="ugc-budget-note" data-el="hud-note"></p>
-        <button type="button" class="ugc-btn ugc-btn-sm" data-el="claim"></button>
+        <div class="ugc-card-actions" data-el="claim-actions">
+          <button type="button" class="ugc-btn ugc-btn-primary ugc-btn-sm" data-el="claim"></button>
+          <button type="button" class="ugc-btn ugc-btn-sm" data-el="find-free-plot" hidden></button>
+        </div>
+        <form data-el="plot-wish-form" class="nc-plot-wish-form" hidden>
+          <label class="nc-plot-wish-label" data-el="plot-wish-label"></label>
+          <div class="nc-plot-wish-row">
+            <input class="ugc-input" name="wishBody" maxlength="240" required data-el="plot-wish-input">
+            <button class="ugc-btn ugc-btn-primary ugc-btn-sm" type="submit" data-el="plot-wish-submit"></button>
+          </div>
+        </form>
         <form data-el="revert" class="ugc-card-actions">
           <input class="ugc-input" name="commit" maxlength="96" required aria-label="Commit ID" placeholder="Commit ID">
           <button class="ugc-btn ugc-btn-sm" type="submit"></button>
@@ -428,7 +446,16 @@ export function mountPlotHud({
   const $lmLikeCount = root.querySelector('[data-el="lm-like-count"]');
   const $hudTitle = root.querySelector('[data-el="hud-title"]');
   const $plotTag = root.querySelector('[data-el="plot-tag"]');
+  const $plotOwnerBadge = root.querySelector('[data-el="plot-owner-badge"]');
   const $plotState = root.querySelector('[data-el="plot-state"]');
+  const $quickPlotStrip = root.querySelector('[data-el="quick-plot-strip"]');
+  const $quickPlotStatus = root.querySelector('[data-el="quick-plot-status"]');
+  const $quickPlotBtn = root.querySelector('[data-el="quick-plot-btn"]');
+  const $findFreePlotBtn = root.querySelector('[data-el="find-free-plot"]');
+  const $plotWishForm = root.querySelector('[data-el="plot-wish-form"]');
+  const $plotWishLabel = root.querySelector('[data-el="plot-wish-label"]');
+  const $plotWishInput = root.querySelector('[data-el="plot-wish-input"]');
+  const $plotWishSubmit = root.querySelector('[data-el="plot-wish-submit"]');
   const $budgetToggle = root.querySelector('[data-el="budget-toggle"]');
   const $budgetToggleLabel = root.querySelector('[data-el="budget-toggle-label"]');
   const $budgetBody = root.querySelector('[data-el="budget-body"]');
@@ -515,9 +542,9 @@ export function mountPlotHud({
     const seen = new Set();
     if (runtime?.nodes && typeof runtime.nodes.entries === 'function') {
       for (const [id, rec] of runtime.nodes.entries()) {
-        const attr = rec?.json?.meta?.attribution;
         const workId = rec?.json?.meta?.workId;
-        if (!attr || !workId || seen.has(workId)) continue;
+        if (!workId || seen.has(workId)) continue;
+        const attr = rec?.json?.meta?.attribution || {};
         seen.add(workId);
         readNodeWorldPosInto(rec, _posScratch);
         const gx = Math.floor(_posScratch.x / PARCEL_SIZE);
@@ -565,6 +592,7 @@ export function mountPlotHud({
     const w = getFeaturedWork();
     activeWork = w;
     $budgetToggle.hidden = playModeName !== 'build';
+    if ($quickPlotStrip) $quickPlotStrip.hidden = playModeName !== 'build';
     $openShareBtn.hidden = !canShare();
     if ($openShareBtn.hidden) closeShareCard();
     renderClaimShare();
@@ -713,6 +741,16 @@ export function mountPlotHud({
     lastScanAt = now;
 
     computeParcelBudgetInto(runtime, gx, gz, budgetScratch);
+    const parcelChanged = budgetScratch.parcelId !== lastPlotTag;
+    if ((parcelChanged || force) && !guestbookOpen && !shareState.open) {
+      const works = listAttributedWorks();
+      const onParcel = works.find((w) => w.parcelId === budgetScratch.parcelId);
+      if (onParcel && activeWork?.workId !== onParcel.workId) {
+        activeWork = onParcel;
+        renderLandmarkCard();
+        syncLikeStatus(onParcel);
+      }
+    }
     renderClaimShare();
 
     let worst = 'ok';
@@ -1186,15 +1224,103 @@ export function mountPlotHud({
   let claimSession = 0;
   let parcelRequest = 0;
 
+  function collectOccupiedParcels() {
+    const set = new Set();
+    const fromHead = getClaimedParcels();
+    if (Array.isArray(fromHead)) {
+      for (const pid of fromHead) if (typeof pid === 'string' && pid) set.add(pid);
+    }
+    for (const pid of ownedParcelIds) set.add(pid);
+    const works = listAttributedWorks();
+    for (const w of works) if (w.parcelId) set.add(w.parcelId);
+    return set;
+  }
+
+  function findNearestFreeCoastalParcel(originGx = 0, originGz = 0) {
+    const occupied = collectOccupiedParcels();
+    const candidates = [];
+    for (let gz = -2; gz <= 3; gz++) {
+      for (let gx = -4; gx <= 4; gx++) {
+        const id = `p_${gx}_${gz}`;
+        if (occupied.has(id)) continue;
+        const dist = Math.hypot(gx - originGx, gz - originGz) + Math.hypot(gx, gz) * 0.15;
+        candidates.push({ gx, gz, id, dist });
+      }
+    }
+    candidates.sort((a, b) => a.dist - b.dist);
+    return candidates[0] || { gx: 3, gz: -2, id: 'p_3_-2' };
+  }
+
+  function expandBudgetDrawer() {
+    if (!collapsed) return;
+    collapsed = false;
+    $budgetDock.dataset.collapsed = 'false';
+    $budgetBody.hidden = false;
+    $budgetToggle.setAttribute('aria-expanded', 'true');
+    refreshBudget(true);
+  }
+
   function renderClaimShare() {
-    const parcelId = budgetScratch.parcelId;
-    const shareable = canShare() && isAuthenticated() && ownedParcelIds.has(parcelId);
+    const parcelId = budgetScratch.parcelId || 'p_0_0';
+    const isMine = isAuthenticated() && ownedParcelIds.has(parcelId);
+    const occupied = collectOccupiedParcels();
+    const isOccupied = !isMine && occupied.has(parcelId);
+    const myFirstPlot = isAuthenticated() && ownedParcelIds.size > 0 ? [...ownedParcelIds][0] : '';
+
+    const shareable = canShare() && isMine;
     claimShare.hidden = !shareable;
     if (shareable) {
       const href = plotXIntent(activeSlug, parcelId);
       if (claimShare.href !== href) claimShare.href = href;
     } else {
       claimShare.removeAttribute('href');
+    }
+
+    if ($plotOwnerBadge) {
+      const stateKey = isMine ? 'mine' : (isOccupied ? 'occupied' : 'free');
+      $plotOwnerBadge.dataset.owner = stateKey;
+      $plotOwnerBadge.textContent = isMine
+        ? t('hud.plotMine')
+        : (isOccupied ? t('hud.plotOccupied') : t('hud.plotFree'));
+    }
+
+    if (isMine) {
+      claim.disabled = true;
+      claim.textContent = t('hud.claimedBadge', { id: parcelId });
+      if ($findFreePlotBtn) $findFreePlotBtn.hidden = true;
+    } else if (isOccupied) {
+      claim.disabled = true;
+      claim.textContent = t('hud.occupiedBtn', { id: parcelId });
+      if ($findFreePlotBtn) {
+        $findFreePlotBtn.hidden = false;
+        $findFreePlotBtn.textContent = t('hud.findFreePlot');
+      }
+    } else {
+      claim.disabled = false;
+      claim.textContent = t('hud.claimThisPlot', { id: parcelId });
+      if ($findFreePlotBtn) $findFreePlotBtn.hidden = true;
+    }
+
+    if ($plotWishForm) {
+      $plotWishForm.hidden = !isMine;
+    }
+
+    if ($quickPlotStatus && $quickPlotBtn) {
+      const statusText = isMine
+        ? `${parcelId} · ${t('hud.plotMine')}`
+        : (isOccupied ? `${parcelId} · ${t('hud.plotOccupied')}` : `${parcelId} · ${t('hud.plotFree')}`);
+      $quickPlotStatus.textContent = statusText;
+      if (myFirstPlot) {
+        $quickPlotBtn.dataset.qact = 'my-plot';
+        $quickPlotBtn.dataset.parcel = myFirstPlot;
+        $quickPlotBtn.textContent = t('hud.quickMyPlot', { id: myFirstPlot });
+      } else if (isOccupied) {
+        $quickPlotBtn.dataset.qact = 'find-free';
+        $quickPlotBtn.textContent = t('hud.findFreePlot');
+      } else {
+        $quickPlotBtn.dataset.qact = 'claim-here';
+        $quickPlotBtn.textContent = t('hud.claimThisPlot', { id: parcelId });
+      }
     }
   }
 
@@ -1230,10 +1356,69 @@ export function mountPlotHud({
     if (!result.ok) return emitToast(t('hud.claim'), result.errorMessage || 'Network error', 'bad');
     const parcelId = result.data.parcel.id;
     ownedParcelIds.add(parcelId);
+    expandBudgetDrawer();
     renderClaimShare();
     refreshOwnedParcels();
     emitToast(t('hud.claim'), parcelId, 'done');
     onClaim();
+  });
+
+  $findFreePlotBtn?.addEventListener('click', () => {
+    const target = findNearestFreeCoastalParcel(Number.isFinite(lastGx) ? lastGx : 0, Number.isFinite(lastGz) ? lastGz : 0);
+    onFlyToParcel(target.id);
+    updateFocus([target.gx * PARCEL_SIZE + 8, 15.8, target.gz * PARCEL_SIZE + 8]);
+    expandBudgetDrawer();
+    emitToast(t('hud.findFreePlot'), t('hud.flewToFreePlot', { id: target.id }), 'info');
+  });
+
+  $quickPlotBtn?.addEventListener('click', () => {
+    const qact = $quickPlotBtn.dataset.qact;
+    if (qact === 'my-plot') {
+      const pid = $quickPlotBtn.dataset.parcel;
+      const m = /^p_(-?\d+)_(-?\d+)$/.exec(pid || '');
+      if (pid) onFlyToParcel(pid);
+      if (m) updateFocus([Number(m[1]) * PARCEL_SIZE + 8, 15.8, Number(m[2]) * PARCEL_SIZE + 8]);
+      expandBudgetDrawer();
+      $plotWishInput?.focus();
+      emitToast(t('hud.plotMine'), t('hud.flewToMyPlot', { id: pid }), 'info');
+      return;
+    }
+    if (qact === 'find-free') {
+      $findFreePlotBtn?.click();
+      return;
+    }
+    if (!isAuthenticated()) {
+      onRequireAuth();
+      return;
+    }
+    expandBudgetDrawer();
+    claim.click();
+  });
+
+  $plotWishForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isAuthenticated()) return onRequireAuth();
+    const body = String($plotWishInput?.value || '').trim();
+    if (!body || $plotWishSubmit.disabled) return;
+    const parcelId = budgetScratch.parcelId;
+    const gx = Number.isFinite(lastGx) ? lastGx : 0;
+    const gz = Number.isFinite(lastGz) ? lastGz : 0;
+    $plotWishSubmit.disabled = true;
+    const res = await safeFetchJson(`${base}/gai/v4/worlds/${encodeURIComponent(activeSlug)}/wishes`, {
+      method: 'POST',
+      body: JSON.stringify({
+        parcelId,
+        body,
+        target: { point: [gx * PARCEL_SIZE + 8, 15.8, gz * PARCEL_SIZE + 8] },
+      }),
+    });
+    $plotWishSubmit.disabled = false;
+    if (!res.ok) {
+      return emitToast(t('hud.wishLabel'), res.errorMessage || 'Could not dispatch wish', 'bad');
+    }
+    const ticketId = res.data?.wish?.ticketId || res.data?.ticketId || 'ticket';
+    $plotWishForm.reset();
+    emitToast(t('hud.wishSentTitle'), t('hud.wishSentBody', { ticketId, parcelId }), 'done', 5600);
   });
 
   revert.addEventListener('submit', async (event) => {
@@ -1410,6 +1595,9 @@ export function mountPlotHud({
     $hudNote.textContent = t('hud.note');
     $openShareLabel.textContent = t('nav.sharePostcard');
     $openGuestbookLabel.textContent = t('hud.guestbookBtn');
+    if ($plotWishLabel) $plotWishLabel.textContent = t('hud.wishLabel');
+    if ($plotWishInput) $plotWishInput.placeholder = t('hud.wishPlaceholder');
+    if ($plotWishSubmit) $plotWishSubmit.textContent = t('hud.wishSubmit');
 
     for (let i = 0; i < meterRefs.length; i++) {
       const ref = meterRefs[i];

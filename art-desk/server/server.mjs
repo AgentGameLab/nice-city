@@ -56,6 +56,9 @@ function settingsOps(settings, prefix = '') {
 function safeFile(requestPath, publicMode, hasDist) {
   let pathname;
   try { pathname = decodeURIComponent(requestPath); } catch { return null; }
+  if (pathname === '/wishdesk-connect.mjs' || pathname === '/art-desk/tools/wishdesk-connect.mjs') {
+    return 'tools/wishdesk-connect.mjs';
+  }
   if (pathname === '/' || pathname === '/art-desk/' || pathname === '/art-desk/index.html') {
     return publicMode && hasDist ? 'dist/index.html' : 'index.html';
   }

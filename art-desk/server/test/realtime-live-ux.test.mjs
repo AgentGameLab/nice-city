@@ -1,8 +1,17 @@
 import './isolate-state.mjs';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from '../server.mjs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { loadWorldScene, loadWorldHead, diffSceneNodes } from '../../src/ugc/world-scene.js';
+
+// Keep the SSE test's sandbox writes separate from concurrent bridge tests.
+const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'art-desk-realtime-'));
+process.env.WISH_DATA_DIR = dataDir;
+process.env.ART_DESK_STATE = path.join(dataDir, '.state');
+after(() => fs.rm(dataDir, { recursive: true, force: true }));
+const { createServer } = await import('../server.mjs');
 
 async function readSseUntil(streamBody, predicate, timeoutMs = 4000) {
   const reader = streamBody.getReader();
@@ -82,15 +91,18 @@ test('realtime live ux · public v4 agent commit propagates to head.json, live_p
   assert.ok(headEtag0 && pulseEtag0);
 
   // 2. 人类登录 + 认领地块 + Device Flow 授权 Agent
-  await post('/auth/demo-login', { userId: 'u_rt_human', displayName: 'RealtimeHuman' });
+  await post('/auth/demo-login', { userId: 'u_rt_human', displayName: 'RealtimeHuman', xHandle: 'LiveOwner' });
   await post('/consent/record', { worldSlug: 'polite-coast', consentVersion: 'v1.0-open-ugc' }, 201);
   const claimed = await post('/worlds/polite-coast/parcels/claim', { gx: 2, gz: 2 }, 201);
   const parcelId = claimed.parcel?.id || claimed.parcelId || 'p_2_2';
 
-  const { deviceCode, userCode } = await post('/auth/device/code', {
+  const { deviceCode, userCode, verificationUri } = await post('/auth/device/code', {
     scopes: ['world:read', 'scene:commit', 'ticket:claim'],
     agentName: 'LiveBuilderBot',
+    agentNameI18n: { en: 'LiveBuilderBot', ja: 'ランプ' },
+    modelDeclared: 'TestModel',
   });
+  assert.equal(verificationUri, `/?device_code=${userCode}`);
   await post('/auth/device/approve', {
     userCode,
     worldSlug: 'polite-coast',
@@ -98,6 +110,12 @@ test('realtime live ux · public v4 agent commit propagates to head.json, live_p
   });
   const tokens = await post('/auth/device/token', { deviceCode });
   const agentHeaders = { authorization: `Bearer ${tokens.accessToken}` };
+  const mine = await fetch(`${api}/worlds/polite-coast/parcels/mine`, { headers: agentHeaders });
+  assert.equal(mine.status, 200);
+  assert.deepEqual((await mine.json()).parcelIds, [parcelId]);
+  const gai = `${api}/gai/v4/worlds/polite-coast`;
+  const state = await fetch(`${gai}/state?format=json`, { headers: agentHeaders });
+  assert.deepEqual((await state.json()).ownedParcels, [parcelId]);
 
   // 3. 拉取基线场景
   const reqWithCookie = (url, opts) => fetch(origin + url, { ...opts, headers: { cookie } });
@@ -119,7 +137,8 @@ test('realtime live ux · public v4 agent commit propagates to head.json, live_p
             name: 'Live Coastal Lamp',
             transform: { p: [40, 0, 40], r: [0, 0, 0], s: [1, 1, 1] },
             params: { height: 3.4 },
-            meta: { parcelId },
+            meta: { workId: 'w_rt_lamp', wishText: 'private wish', shotRef: 'private shot',
+              attribution: { ownerName: 'spoof', likes: 100 } },
           },
         },
       ],
@@ -138,6 +157,8 @@ test('realtime live ux · public v4 agent commit propagates to head.json, live_p
     headers: { 'if-none-match': headEtag0 },
   });
   assert.equal(headRes1.status, 200);
+  const { claimedParcels } = await headRes1.json();
+  assert.deepEqual(claimedParcels, [...head0.claimedParcels, parcelId].sort());
   const headEtag1 = headRes1.headers.get('etag');
   assert.notEqual(headEtag1, headEtag0);
 
@@ -148,7 +169,34 @@ test('realtime live ux · public v4 agent commit propagates to head.json, live_p
   const pulseEtag1 = pulseRes1.headers.get('etag');
   const pulse1 = await pulseRes1.json();
   assert.ok(Array.isArray(pulse1.recentBuilds));
-  assert.ok(pulse1.recentBuilds.some((b) => b.commitId === commitRes.commitId));
+  assert.equal(pulse1.publishedRev, commitRes.publishedRev);
+  const build = pulse1.recentBuilds.find((b) => b.commitId === commitRes.commitId);
+  assert.equal(build.agentName, 'LiveBuilderBot');
+  assert.equal(build.parcelId, parcelId);
+
+  const delta = await fetch(`${gai}/chunks/delta?sinceRev=${head0.publishedRev}`, { headers: { cookie } });
+  assert.equal(delta.status, 200);
+  const node = (await delta.json()).upsertNodes.find((n) => n.id === newNodeId);
+  assert.equal(node.meta.parcelId, parcelId);
+  assert.equal(node.meta.wishText, undefined);
+  assert.equal(node.meta.shotRef, undefined);
+  assert.deepEqual(node.meta.attribution, {
+    agentId: tokens.agentId, agentName: 'LiveBuilderBot',
+    agentNameI18n: { en: 'LiveBuilderBot', ja: 'ランプ' }, modelDeclared: 'TestModel',
+    ownerId: 'u_rt_human', ownerName: 'RealtimeHuman', xHandle: 'LiveOwner', xVerified: false,
+    likes: 0, remixes: 0,
+  });
+  const chunkUrl = new URL(`${gai}/chunks/${build.chunkId}`);
+  let chunkNode;
+  do {
+    const chunk = await fetch(chunkUrl, { headers: { cookie } });
+    assert.equal(chunk.status, 200);
+    const page = await chunk.json();
+    chunkNode = page.items.find((item) => item.id === newNodeId)?.node;
+    if (!page.nextCursor) break;
+    chunkUrl.searchParams.set('cursor', page.nextCursor);
+  } while (!chunkNode);
+  assert.deepEqual(chunkNode, node);
 
   const pulseRes304 = await fetch(`${api}/public/world/polite-coast/live_pulse.json`, {
     headers: { 'if-none-match': pulseEtag1 },

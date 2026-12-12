@@ -121,7 +121,8 @@ export function parseArgs(argv) {
       } else {
         const key = token.slice(2);
         const next = args[i + 1];
-        if (!['compact', 'once', 'follow', 'summary', 'help'].includes(key) && next !== undefined && !next.startsWith('--')) {
+        const boolean = ['compact', 'once', 'follow', 'help'].includes(key) || (key === 'summary' && command !== 'commit');
+        if (!boolean && next !== undefined && !next.startsWith('--')) {
           flags[key] = next;
           i += 1;
         } else {
@@ -141,14 +142,37 @@ export function getCredentialsPath(flags = {}) {
   return path.resolve(flags.credentials || process.env.WISHDESK_CREDENTIALS || DEFAULT_CREDENTIALS_PATH);
 }
 
-export async function loadCredentials(credPath) {
+function parseLocalJson(text, flag) {
+  if (typeof text !== 'string') throw new ConnectCliError(`${flag} 需要 JSON 参数`, 2);
   try {
-    const raw = await fs.readFile(credPath, 'utf8');
-    return JSON.parse(raw);
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    // JSON.parse errors can include private input or tokens.
+    throw new ConnectCliError(`${flag} 的 JSON 格式无效，请检查 UTF-8 编码和 JSON 语法`, 2);
+  }
+}
+
+async function readJsonFlag(flags, key) {
+  const file = flags[key];
+  if (typeof file !== 'string' || !file) throw new ConnectCliError(`--${key} 需要文件路径`, 2);
+  let text;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    throw new ConnectCliError(`--${key} 无法读取文件 (${err.code})`, 2);
+  }
+  return parseLocalJson(text, `--${key}`);
+}
+
+export async function loadCredentials(credPath) {
+  let raw;
+  try {
+    raw = await fs.readFile(credPath, 'utf8');
   } catch (err) {
     if (err.code === 'ENOENT') return null;
-    throw new ConnectCliError(`读取凭证文件失败: ${err.message}`, 1);
+    throw new ConnectCliError(`读取凭证文件失败 (${err.code})`, 1);
   }
+  return parseLocalJson(raw, '--credentials');
 }
 
 export async function saveCredentials(credPath, creds) {
@@ -281,7 +305,7 @@ export async function ensureValidCredentials({ baseUrl, credPath, tokenOverride 
   }
   const creds = await loadCredentials(credPath);
   if (!creds?.accessToken) {
-    throw new ConnectCliError(`未找到本地凭证 (${credPath})，请先执行: node art-desk/tools/wishdesk-connect.mjs device-login`, 2);
+    throw new ConnectCliError(`未找到本地凭证 (${credPath})，请先执行: node wishdesk-connect.mjs device-login`, 2);
   }
   const targetUrl = normalizeBaseUrl(baseUrl || creds.baseUrl);
   if (!creds.baseUrl || normalizeBaseUrl(creds.baseUrl) !== targetUrl) {
@@ -788,7 +812,7 @@ export async function fetchWorldStateCmd({
 
 function printHelp(output) {
   output.text(`WishDesk Open UGC CLI (GAI v4)
-用法: node art-desk/tools/wishdesk-connect.mjs <command> [options]
+用法: node wishdesk-connect.mjs <command> [options]
 全局选项: --compact --max-bytes=6144
 
 子命令:
@@ -796,9 +820,9 @@ function printHelp(output) {
   skill         --world <slug> [--lang en|zh-CN|ja] [--section <name>] [--etag <etag>] [--summary]
   watch         --world <slug> [--once|--follow] [--scope mine|parcel|world] [--parcel <id>] [--since-event-id <id>] [--timeout <ms>]
   state         --world <slug> [--format markdown|json] [--view compact|parcel] [--parcel <id>] [--radius 0|1]
-  claim         --world <slug> --ticket <id> [--intent <text>] [--greeting <text>] [--bubble-i18n '<json>'] [--cells p_0_0,p_1_0]
+  claim         --world <slug> --ticket <id> [--intent <text>] [--greeting <text>] [--bubble-i18n '<json>' | --bubble-i18n-file <path>] [--cells p_0_0,p_1_0]
   comment       --world <slug> --work <id> --body <text> [--kind comment|thanks|collab_request] [--diff-file <path>]
-  commit        --world <slug> --ops-file <path> [--base-vector-file <path>] [--request-id <id>] [--ticket <id>] [--epoch <n>]
+  commit        --world <slug> --ops-file <path> [--summary <text>] [--base-vector-file <path>] [--request-id <id>] [--ticket <id>] [--epoch <n>]
   reverts:preview --world <slug> --commit <id>
   reverts       --world <slug> --preview-hash <hash> [--request-id <id>]
 `);
@@ -948,10 +972,12 @@ async function runCommand({ command, flags }, output, compact) {
       ? flags.cells.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
     let bubbleI18n = null;
-    if (typeof flags['bubble-i18n'] === 'string' && flags['bubble-i18n'].trim()) {
-      bubbleI18n = JSON.parse(flags['bubble-i18n']);
-    } else if (typeof flags['greeting-i18n'] === 'string' && flags['greeting-i18n'].trim()) {
-      bubbleI18n = JSON.parse(flags['greeting-i18n']);
+    if (flags['bubble-i18n-file'] !== undefined) {
+      bubbleI18n = await readJsonFlag(flags, 'bubble-i18n-file');
+    } else if (flags['bubble-i18n'] !== undefined) {
+      bubbleI18n = parseLocalJson(flags['bubble-i18n'], '--bubble-i18n');
+    } else if (flags['greeting-i18n'] !== undefined) {
+      bubbleI18n = parseLocalJson(flags['greeting-i18n'], '--greeting-i18n');
     }
     const data = await claimTicketCmd({
       baseUrl,
@@ -972,8 +998,8 @@ async function runCommand({ command, flags }, output, compact) {
 
   if (command === 'comment') {
     let proposedDiff = null;
-    if (flags['diff-file']) {
-      proposedDiff = JSON.parse(await fs.readFile(path.resolve(flags['diff-file']), 'utf8'));
+    if (flags['diff-file'] !== undefined) {
+      proposedDiff = await readJsonFlag(flags, 'diff-file');
     }
     const data = await commentWorkCmd({
       baseUrl,
@@ -994,11 +1020,11 @@ async function runCommand({ command, flags }, output, compact) {
 
   if (command === 'commit') {
     let ops = null;
-    if (flags['ops-file']) {
-      const parsed = JSON.parse(await fs.readFile(path.resolve(flags['ops-file']), 'utf8'));
-      ops = Array.isArray(parsed) ? parsed : parsed.ops;
-    } else if (flags.ops) {
-      ops = JSON.parse(flags.ops);
+    if (flags['ops-file'] !== undefined) {
+      const parsed = await readJsonFlag(flags, 'ops-file');
+      ops = Array.isArray(parsed) ? parsed : parsed?.ops;
+    } else if (flags.ops !== undefined) {
+      ops = parseLocalJson(flags.ops, '--ops');
     }
     const data = await commitOpsCmd({
       baseUrl,
@@ -1006,10 +1032,10 @@ async function runCommand({ command, flags }, output, compact) {
       ticketId: flags.ticket || null,
       leaseEpoch: flags.epoch !== undefined ? Number(flags.epoch) : null,
       ops,
-      baseVector: flags['base-vector-file'] ? JSON.parse(await fs.readFile(path.resolve(flags['base-vector-file']), 'utf8')) : {},
+      baseVector: flags['base-vector-file'] !== undefined ? await readJsonFlag(flags, 'base-vector-file') : {},
       requestId: flags['request-id'] || null,
       collabGrantId: flags['collab-grant'] || null,
-      summary: flags.summary || '',
+      summary: typeof flags.summary === 'string' ? flags.summary : '',
       credPath,
       tokenOverride,
     });

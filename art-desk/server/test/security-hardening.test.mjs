@@ -43,6 +43,13 @@ test('public mode exposes v4 and the static whitelist while closing legacy route
   assert.equal((await login.json()).error.code, 'X_OAUTH_NOT_CONFIGURED');
 
   const prefix = '/art-desk/';
+  const cli = await fs.readFile(new URL('../../tools/wishdesk-connect.mjs', import.meta.url), 'utf8');
+  for (const route of ['/wishdesk-connect.mjs', '/art-desk/tools/wishdesk-connect.mjs']) {
+    const res = await request(route);
+    assert.equal(res.status, 200, route);
+    assert.match(res.headers.get('content-type'), /javascript/);
+    assert.equal(await res.text(), cli);
+  }
   for (const file of ['desk.css', 'assets/catalog.json', 'scenes/polite-coast.json', 'vendor/three/build/three.webgpu.js']) {
     assert.equal((await request(prefix + file)).status, 200, file);
   }

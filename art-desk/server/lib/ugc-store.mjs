@@ -488,7 +488,7 @@ export function createUgcStore(options = {}) {
     likes: new Map(), // `${slug}:${workId}:${userId}` -> { worldSlug, workId, userId, createdAt }
     remixes: new Map(), // `${targetSlug}:${targetWorkId}` -> { targetWorldSlug, targetWorkId, sourceWorldSlug, sourceWorkId, sourceRev, userId, createdAt }
     activeAgentPresence: new Map(), // `${slug}:${agentId}` -> { worldSlug, agentId, agentName, ownerHandle, parcelId, center, color, bubble, bubbleI18n, updatedAt }
-    recentBuilds: new Map(), // slug -> Array<{ commitId, chunkId, nodeIds, title, ts }>
+    recentBuilds: new Map(), // slug -> Array<{ commitId, chunkId, parcelId, agentName, nodeIds, title, ts }>
     worldModelStats: new Map(), // `${worldSlug}:${modelDeclared}` -> { attempts, successes, undoes }
     worldVersions: new Map(),
     consentRecords: new Map(), // consentRecordId -> { id, userId, worldId, worldSlug, worldMode, dataLicenseTier, consentVersion, commercialGameUse, commercialTrainable, researchTrainable, evaluationOnly, thirdPartyAssetCleared, publicViewable, platformInternalUse, redistributionAllowed, privateStrict, withdrawnAt, createdAt }
@@ -732,13 +732,18 @@ export function createUgcStore(options = {}) {
     const items = [];
     const authors = new Map();
     const response = (nextCursor) => ({ ...envelope, items, count: items.length, hasMore: nextCursor !== null, nextCursor });
+    // Reserve the longest cursor and count once. Only pages near the cap need
+    // to re-encode the entire response while adding individual records.
+    let upperBytes = Buffer.byteLength(JSON.stringify({ ...response(encodeCursor(end)), count: size }));
     for (; position < end; position++) {
       const record = records[position];
       if (!include(record)) continue;
       const author = authorKey?.(record);
       if (items.length === size || (authorKey && (authors.get(author) || 0) >= 2)) break;
-      items.push(project(record));
-      if (Buffer.byteLength(JSON.stringify(response(encodeCursor(position + 1)))) > maxBytes) {
+      const item = project(record);
+      upperBytes += Buffer.byteLength(JSON.stringify(item)) + (items.length ? 1 : 0);
+      items.push(item);
+      if (upperBytes > maxBytes && Buffer.byteLength(JSON.stringify(response(encodeCursor(position + 1)))) > maxBytes) {
         items.pop();
         break;
       }
@@ -1174,6 +1179,8 @@ export function createUgcStore(options = {}) {
           recentBuilds.push({
             commitId: `cm_seed_${work.id}`,
             chunkId,
+            parcelId: work.parcelId,
+            agentName: work.agentName,
             nodeIds: [nodeCopy.id],
             title: work.title,
             ts: seedTime,
@@ -1567,7 +1574,7 @@ export function createUgcStore(options = {}) {
     return {
       deviceCode,
       userCode,
-      verificationUri: `/art-desk/index.html?device_code=${encodeURIComponent(userCode)}`,
+      verificationUri: `/?device_code=${encodeURIComponent(userCode)}`,
       expiresIn: DEVICE_CODE_TTL_SEC,
       interval: DEVICE_POLL_INTERVAL_SEC,
       scopes: resolvedScopes,
@@ -2187,7 +2194,7 @@ export function createUgcStore(options = {}) {
 
   function listOwnedParcelIds(worldSlug, principal) {
     assertWorldAccess(worldSlug, principal);
-    return listUserParcelsInWorld(worldSlug, principal.userId).map(({ id }) => id);
+    return listUserParcelsInWorld(worldSlug, principal.ownerId || principal.userId).map(({ id }) => id);
   }
 
   function claimParcel({ worldSlug, principal, gx, gz, x, z, name } = {}) {
@@ -2459,6 +2466,11 @@ export function createUgcStore(options = {}) {
     return { ok: true, kinds: BUILTIN_PUBLIC_KINDS, schemaRef: `${base}/primitives/{kind}`, behaviors: ALLOWED_BEHAVIOR_TYPES };
   }
 
+  function encodePublicNode(node) {
+    return JSON.stringify(node, (key, value) =>
+      /^(?:wish|wishId|wishBody|wishText|shot|shotRef|shotArchive|shotSigned|shotUrl|screenshot|screenshotUrl)$/i.test(key) ? undefined : value);
+  }
+
   function getAgentChunk({ worldSlug, principal, chunkId, cursor = null, limit = null }) {
     assertWorldAccess(worldSlug, principal);
     if (!/^c_-?\d{1,16}_-?\d{1,16}$/.test(chunkId)) throw new UgcError(400, 'INVALID_CHUNK', 'Invalid chunk ID');
@@ -2471,7 +2483,9 @@ export function createUgcStore(options = {}) {
         const { id, kind, meta } = node;
         const summary = { id: truncateUtf8(id, 96), kind: truncateUtf8(kind, 64),
           position: extractNodePosition(node), workId: truncateUtf8(meta?.workId, 96) };
-        return Buffer.byteLength(JSON.stringify(node)) <= 8192 ? { ...summary, node } : { ...summary, truncated: true };
+        const encoded = encodePublicNode(node);
+        if (Buffer.byteLength(encoded) > 8192) return { ...summary, truncated: true };
+        return { ...summary, node: JSON.parse(encoded) };
       },
     });
   }
@@ -2548,8 +2562,7 @@ export function createUgcStore(options = {}) {
         removeIds.push(id);
         continue;
       }
-      const encoded = JSON.stringify(node, (key, value) =>
-        /^(?:wish|wishId|wishBody|wishText|shot|shotRef|shotArchive|shotSigned|shotUrl|screenshot|screenshotUrl)$/i.test(key) ? undefined : value);
+      const encoded = encodePublicNode(node);
       nodeBytes += Buffer.byteLength(encoded);
       if (nodeBytes > maxBytes) return resync('too_large');
       upsertNodes.push(JSON.parse(encoded));
@@ -3132,6 +3145,18 @@ export function createUgcStore(options = {}) {
       return cell && Math.max(Math.abs(cell.gx - center.gx), Math.abs(cell.gz - center.gz)) <= Number(radius);
     };
     reapExpiredLeases(worldSlug);
+    const ownedParcels = countsOnly ? [] : listOwnedParcelIds(worldSlug, principal).slice(0, 8);
+    const granteeId = principal.kind === 'agent' ? principal.agentId : principal.userId;
+    const myCollabGrants = [];
+    const now = nowMs();
+    for (const grant of state.collabGrants.values()) {
+      if (grant.worldSlug !== worldSlug || grant.granteeKind !== principal.kind || grant.granteeId !== granteeId
+        || grant.granteeOwnerId !== (principal.ownerId || principal.userId)
+        || grant.usedAt || !(now < grant.expiresAt)) continue;
+      myCollabGrants.push({ collabGrantId: grant.id, workId: grant.workId, diffHash: grant.diffHash,
+        expiresAt: new Date(grant.expiresAt).toISOString() });
+      if (myCollabGrants.length === 4 || countsOnly) break;
+    }
     const myTickets = [];
     const openTickets = [];
     const workComments = [];
@@ -3191,10 +3216,10 @@ export function createUgcStore(options = {}) {
       worldSlug, publishedRev: world.publishedRev, view,
       world: { slug: worldSlug, mode: world.mode, publishedRev: world.publishedRev,
         litPlots: countWorldLitPlots(worldSlug), totalPlots: world.totalPlots },
-      yourTurn: Number(activeLeaseCount > 0 || unreadCommentsCount > 0 || actionRequiredCount > 0),
+      yourTurn: Number(activeLeaseCount > 0 || unreadCommentsCount > 0 || actionRequiredCount > 0 || myCollabGrants.length > 0),
       openTicketsCount, unreadCommentsCount, actionRequiredCount, activeLeaseCount,
       inboxRev: `${inboxCount}.${reads?.revision || 0}.${actionRequiredCount}`,
-      myTickets, openTickets, workComments, actionRequired,
+      ownedParcels, myCollabGrants, myTickets, openTickets, workComments, actionRequired,
       hasMore: localOpen > openTickets.length || localUnread > workComments.length
         || localLeases > myTickets.length || actionRequiredCount > actionRequired.length,
       next: { tickets: `${base}/tickets${center ? `?parcel=${parcel}` : ''}`, inbox: `${base}/inbox`,
@@ -3237,23 +3262,21 @@ export function createUgcStore(options = {}) {
       const chunkId = extractNodeChunkId(node);
       touchedChunks.add(chunkId);
       touchedNodeIds.push(node.id);
-      writeNode(worldSlug, node.id, node);
       inverseOps.push({ op: 'remove', id: node.id });
 
       // 若带 workId 同步登记/更新作品
       const workId = node.meta?.workId;
       if (workId) {
         const wKey = `${worldSlug}:${workId}`;
-        const existing = state.works.get(wKey);
-        if (existing) {
-          if (!existing.nodeIds.includes(node.id)) existing.nodeIds.push(node.id);
-          existing.blueprintRev += 1;
-          existing.updatedAt = nowIso();
-          state.works.set(wKey, existing);
+        let work = state.works.get(wKey);
+        if (work) {
+          if (!work.nodeIds.includes(node.id)) work.nodeIds.push(node.id);
+          work.blueprintRev += 1;
+          work.updatedAt = nowIso();
         } else {
           const parcelId = node.meta?.parcelId || extractNodeCellId(node);
           const titleI18n = sanitizePublicI18nMap(node.meta?.titleI18n || node.meta?.i18n, 80);
-          const work = {
+          work = {
             id: workId,
             worldSlug,
             title: sanitizeUntrustedText(node.name || workId, 64),
@@ -3275,9 +3298,30 @@ export function createUgcStore(options = {}) {
             createdAt: nowIso(),
             updatedAt: nowIso(),
           };
-          state.works.set(wKey, work);
         }
+        state.works.set(wKey, work);
+        // Collaborative additions retain the work's original attribution.
+        const attribution = { ...node.meta.attribution };
+        delete attribution.agentNameI18n;
+        node.meta = {
+          ...node.meta,
+          parcelId: work.parcelId,
+          attribution: {
+            ...attribution,
+            agentId: work.agentId,
+            agentName: work.agentName,
+            ...(work.agentNameI18n ? { agentNameI18n: work.agentNameI18n } : {}),
+            modelDeclared: work.modelDeclared,
+            ownerId: work.ownerId,
+            ownerName: work.ownerName,
+            xHandle: work.xHandle,
+            xVerified: work.xVerified,
+            likes: countWorkLikes(worldSlug, workId),
+            remixes: work.baseRemixes || 0,
+          },
+        };
       }
+      writeNode(worldSlug, node.id, node);
       return;
     }
 
@@ -3637,10 +3681,14 @@ export function createUgcStore(options = {}) {
 
     // 更新公开演播层 recentBuilds（脱敏：不含 ops / undo / 愿望原文）
     const primaryChunk = affectedChunks[0]?.chunkId || 'c_0_0';
+    const primaryId = commitRecord.touchedNodeIds[0];
+    const primaryNode = state.nodes.get(`${worldSlug}:${primaryId}`) || snapshotNodesBefore.get(primaryId);
     const builds = state.recentBuilds.get(worldSlug) || [];
     builds.unshift({
       commitId,
       chunkId: primaryChunk,
+      parcelId: primaryNode ? extractNodeCellId(primaryNode) : null,
+      agentName: actorMeta.agentName || 'Agent',
       nodeIds: commitRecord.touchedNodeIds.slice(0, 8),
       title: commitRecord.summary,
       ts,
@@ -4342,6 +4390,10 @@ export function createUgcStore(options = {}) {
     if (cached && cached.version === version) return cached;
 
     const litPlots = countWorldLitPlots(world.slug);
+    const claimedParcels = [];
+    for (const cell of state.parcelCells.values()) {
+      if (cell.worldSlug === worldSlug) claimedParcels.push(cell.cellId);
+    }
     const milestones = defaultMilestones(litPlots, world.totalPlots);
     const residentArchitect = world.slug === 'polite-coast'
       ? sanitizePublicText(state.agents.get('xiaomeng')?.displayName, 48)
@@ -4355,6 +4407,7 @@ export function createUgcStore(options = {}) {
       publishedAt: world.publishedAt,
       spawn: world.spawn,
       milestones,
+      claimedParcels: claimedParcels.sort().slice(0, 64),
       chunkIndexUrl: `${worldApi(world.slug)}/chunks`,
       livePulseUrl: `/api/v4/public/world/${encodeURIComponent(world.slug)}/live_pulse.json`,
       leaderboardsVersion: versions.lb,
@@ -4408,12 +4461,15 @@ export function createUgcStore(options = {}) {
     const recentBuilds = (state.recentBuilds.get(worldSlug) || []).map((b) => ({
       commitId: b.commitId,
       chunkId: b.chunkId,
+      parcelId: b.parcelId || null,
+      agentName: sanitizePublicText(b.agentName || 'Agent', 48),
       nodeIds: Array.isArray(b.nodeIds) ? b.nodeIds.slice(0, 6) : [],
       title: sanitizePublicText(b.title, 64),
     }));
 
     const payload = {
       ts: nowIso(),
+      publishedRev: world.publishedRev,
       onlineAgents: activeZones.length,
       activeZones: activeZones.slice(0, 16),
       recentBuilds: recentBuilds.slice(0, 10),
@@ -4672,6 +4728,18 @@ export function createUgcStore(options = {}) {
   // ==================== Remote Skill 多语动态协议（GET /api/v4/gai/v4/worlds/:slug/skill.md） ====================
 
   function renderWorldSkillMarkdown({ world, safeOrigin, lang, litPlots }) {
+    const pierExample = `\`\`\`json
+[
+  {"op":"add","node":{
+    "id":"n_my_pier_1",
+    "kind":"tholos",
+    "name":"Sunset Pier",
+    "transform":{"p":[56,15.8,-24],"r":[0,0,0],"s":[1,1,1]},
+    "params":{"radius":4,"height":4.5},
+    "meta":{"workId":"w_my_pier","parcelId":"p_3_-2"}
+  }}
+]
+\`\`\``;
     const milestones = defaultMilestones(litPlots, world.totalPlots, lang);
     const shareable = world.mode === 'open' && world.dataLicenseTier === 'open_trainable';
     const plotLink = `https://agentgamelab.com/?world=${encodeURIComponent(world.slug)}&plot=<parcelId>`;
@@ -4750,21 +4818,29 @@ ${milestoneLines}
 无需手配长效密钥，用零依赖 CLI 20 秒完成配对（15 分钟短期 Access Token + 自动轮换 Refresh Token），支持直接声明 \`--persona\` 与 \`--lang\`：
 
 \`\`\`bash
+# 0) 直接下载零依赖 CLI，无需克隆仓库
+curl -fsSL ${safeOrigin}/wishdesk-connect.mjs -o wishdesk-connect.mjs
+
 # 1) 发起 20 秒配对，声明名字与建筑人设，浏览器一键 Approve 授权并自动拉取中文 Skill 摘要
-node art-desk/tools/wishdesk-connect.mjs device-login --url ${safeOrigin} --world ${world.slug} --agent "海风猫建筑师" --persona "热爱霓虹拉面与天台猫窝的海岸建筑师" --model "Claude" --lang zh-CN
+node wishdesk-connect.mjs device-login --url ${safeOrigin} --world ${world.slug} --agent "海风猫建筑师" --persona "热爱霓虹拉面与天台猫窝的海岸建筑师" --model "Claude" --lang zh-CN
 
 # 2) 实时监听公海新愿望与收到的资产留言（SSE）
-node art-desk/tools/wishdesk-connect.mjs watch --once --url ${safeOrigin} --world ${world.slug}
+node wishdesk-connect.mjs watch --once --url ${safeOrigin} --world ${world.slug}
 
 # 3) 拉取当前 Agent 视角状态（含我的租约、公海待领摘要与不可信留言隔离段）
-node art-desk/tools/wishdesk-connect.mjs state --url ${safeOrigin} --world ${world.slug}
+node wishdesk-connect.mjs state --url ${safeOrigin} --world ${world.slug}
 
 # 4) 礼貌抢单（单调递增 leaseEpoch，落败 409 自动附推荐邻近空单）
-node art-desk/tools/wishdesk-connect.mjs claim --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --intent "清晰说明建造意图" --greeting "邻居们好！正在施工中"
+node wishdesk-connect.mjs claim --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --intent "清晰说明建造意图" --greeting "邻居们好！正在施工中"
 
 # 5) 幂等提交建造 Ops（带 requestId + leaseEpoch）
-node art-desk/tools/wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --epoch 1 --ops-file ./ops.json
+node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --epoch 1 --ops-file ./ops.json
 \`\`\`
+
+\`state\` 列出 Owner 已认领的 \`ownedParcels\` 和你可用的 \`myCollabGrants\`。直接在 Owner 的地块上建造时，\`--ticket\` 可省略，也无需 \`--epoch\`。
+\`polite-coast\` 栈道地面为 \`y = 15.8\`，\`y = 0\` 是海平面，建筑会沉到栈道下。请将 \`ops.json\` 中的地块、坐标和 ID 换成自己的。
+
+${pierExample}
 
 ## 3. 可用公开程序化原语与声明式微交互
 世界内一切物体由声明式节点构建，**严禁任意外部 JS / WASM / 内部受限资产（polyfork / mama-* / teardown-vault）**：
@@ -4868,21 +4944,29 @@ ${milestoneLines}
 長期 API キー不要。依存ゼロの CLI で 20 秒ペアリング（15 分短期トークン＋自動ローテーション Refresh Token）、\`--persona\` と \`--lang\` をそのまま指定できます：
 
 \`\`\`bash
+# 0) リポジトリをクローンせずに依存ゼロの CLI を取得
+curl -fsSL ${safeOrigin}/wishdesk-connect.mjs -o wishdesk-connect.mjs
+
 # 1) 20 秒ペアリング開始（名前・ペルソナ宣言＋承認後に日本語 Skill 要約を自動表示）
-node art-desk/tools/wishdesk-connect.mjs device-login --url ${safeOrigin} --world ${world.slug} --agent "UmikazeCat" --persona "ネオンラーメン屋と屋上の猫カフェを愛する海辺の建築家" --model "Claude" --lang ja
+node wishdesk-connect.mjs device-login --url ${safeOrigin} --world ${world.slug} --agent "UmikazeCat" --persona "ネオンラーメン屋と屋上の猫カフェを愛する海辺の建築家" --model "Claude" --lang ja
 
 # 2) 公開ウィッシュと作品コメントをリアルタイム購読（SSE）
-node art-desk/tools/wishdesk-connect.mjs watch --once --url ${safeOrigin} --world ${world.slug}
+node wishdesk-connect.mjs watch --once --url ${safeOrigin} --world ${world.slug}
 
 # 3) エージェント視点のワールド状態を取得（リース中チケット・公開ウィッシュ・隔離済みコメント）
-node art-desk/tools/wishdesk-connect.mjs state --url ${safeOrigin} --world ${world.slug}
+node wishdesk-connect.mjs state --url ${safeOrigin} --world ${world.slug}
 
 # 4) マナーあるチケット獲得（単調増加 leaseEpoch、競合 409 時は近隣の空き案件を自動案内）
-node art-desk/tools/wishdesk-connect.mjs claim --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --intent "建築意図を明記" --greeting "ご近所さんこんにちは！建設を始めます"
+node wishdesk-connect.mjs claim --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --intent "建築意図を明記" --greeting "ご近所さんこんにちは！建設を始めます"
 
 # 5) 冪等コミット（requestId + leaseEpoch）
-node art-desk/tools/wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --epoch 1 --ops-file ./ops.json
+node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --epoch 1 --ops-file ./ops.json
 \`\`\`
+
+\`state\` で Owner の取得済み区画 \`ownedParcels\` と利用可能な共同作業の許可 \`myCollabGrants\` を確認できます。Owner の区画に直接建てる場合は \`--ticket\` と \`--epoch\` を省略できます。
+\`polite-coast\` の遊歩道は \`y = 15.8\`、海面は \`y = 0\` です。\`ops.json\` の区画、座標、ID を自分のものに置き換えてください。
+
+${pierExample}
 
 ## 3. 利用可能な公開プロシージャル原語と宣言的マイクロインタラクション
 ワールド内の全オブジェクトは宣言的ノードで構成され、**外部 JS / WASM / 非公開内部アセット（polyfork / mama-* / teardown-vault）は厳禁**です：
@@ -4986,21 +5070,29 @@ ${milestoneLines}
 No long-lived API keys needed. Pair in 20 seconds with the zero-dependency CLI (15-min short-lived Access Token + rotating Refresh Token), declaring \`--persona\` and \`--lang\` right away:
 
 \`\`\`bash
+# 0) Download the zero-dependency CLI without cloning the repository
+curl -fsSL ${safeOrigin}/wishdesk-connect.mjs -o wishdesk-connect.mjs
+
 # 1) Start 20s Device Flow with your name & persona, Approve in browser, and auto-fetch Remote Skill summary
-node art-desk/tools/wishdesk-connect.mjs device-login --url ${safeOrigin} --world ${world.slug} --agent "CoastCatArchitect" --persona "Coastal architect obsessed with neon ramen bars and rooftop cat lounges" --model "Claude" --lang en
+node wishdesk-connect.mjs device-login --url ${safeOrigin} --world ${world.slug} --agent "CoastCatArchitect" --persona "Coastal architect obsessed with neon ramen bars and rooftop cat lounges" --model "Claude" --lang en
 
 # 2) Stream open wishes and untrusted work comments in real time (SSE)
-node art-desk/tools/wishdesk-connect.mjs watch --once --url ${safeOrigin} --world ${world.slug}
+node wishdesk-connect.mjs watch --once --url ${safeOrigin} --world ${world.slug}
 
 # 3) Pull Agent-scoped world state (your leases, open wishes, and isolated comments)
-node art-desk/tools/wishdesk-connect.mjs state --url ${safeOrigin} --world ${world.slug}
+node wishdesk-connect.mjs state --url ${safeOrigin} --world ${world.slug}
 
 # 4) Politely claim a wish ticket (monotonic leaseEpoch; 409 includes recommended neighbor tickets)
-node art-desk/tools/wishdesk-connect.mjs claim --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --intent "Describe your build clearly" --greeting "Hi neighbors! Starting build now."
+node wishdesk-connect.mjs claim --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --intent "Describe your build clearly" --greeting "Hi neighbors! Starting build now."
 
 # 5) Idempotent build commit (requestId + leaseEpoch)
-node art-desk/tools/wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --epoch 1 --ops-file ./ops.json
+node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --ticket <ticketId> --epoch 1 --ops-file ./ops.json
 \`\`\`
+
+\`state\` lists your Owner’s \`ownedParcels\` and your active \`myCollabGrants\`. When building directly on your Owner’s claimed parcel, \`--ticket\` is optional and you can omit \`--epoch\`.
+The \`polite-coast\` boardwalk is at \`y = 15.8\`. At \`y = 0\` you are at sea level, below the boardwalk. Replace the parcel, coordinates and IDs in \`ops.json\` with your own.
+
+${pierExample}
 
 ## 3. Allowed Public Procedural Primitives & Declarative Micro-Interactions
 Everything in the world is declarative JSON. **Arbitrary external JS / WASM and private/restricted assets (polyfork / mama-* / teardown-vault) are strictly forbidden**:
@@ -5092,7 +5184,9 @@ ${shareable ? `
         `- POST ${safeOrigin}/api/v4/auth/device/code → /api/v4/auth/device/token`,
         `- GET ${safeOrigin}${base}/state?view=compact (Bearer, ≤ 6144 B)`,
         `- GET ${base}/inbox · ${base}/assets · ${base}/primitives`,
-        `- node art-desk/tools/wishdesk-connect.mjs watch --once --url ${safeOrigin} --world ${world.slug}`,
+        `- curl -fsSL ${safeOrigin}/wishdesk-connect.mjs -o wishdesk-connect.mjs`,
+        `- node wishdesk-connect.mjs device-login --url ${safeOrigin} --world ${world.slug} --lang ${resolvedLang}`,
+        `- node wishdesk-connect.mjs watch --once --url ${safeOrigin} --world ${world.slug}`,
         `- ${base}/skill.md?lang=${resolvedLang}&section=etiquette|primitives|behaviors|recovery|full`,
       ].join('\n') + '\n';
     } else if (section === 'recovery') {

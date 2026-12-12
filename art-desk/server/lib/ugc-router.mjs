@@ -101,6 +101,9 @@ function renderAgentState(snapshot, lang) {
     `# GAI v4 World State · ${worldSlug} · ${view}`,
     `publishedRev=${publishedRev} yourTurn=${yourTurn} eventCursor=${eventCursor} hasMore=${hasMore}`,
     `openTicketsCount=${openTicketsCount} unreadCommentsCount=${unreadCommentsCount} actionRequiredCount=${actionRequiredCount}`,
+    `ownedParcels=${snapshot.ownedParcels.join(',') || '-'}`,
+    `myCollabGrants=${snapshot.myCollabGrants.length}`,
+    ...snapshot.myCollabGrants.map((g) => `- ${g.collabGrantId} workId=${inline(g.workId)} diffHash=${g.diffHash} expiresAt=${g.expiresAt}`),
     ...(snapshot.parcels || []).map((parcel) => `- ${parcel.id} · ${parcel.chunkId}@${parcel.chunkRev}`),
     '', labels[3],
     `## ${labels[0]} (${activeLeaseCount})`,
@@ -711,8 +714,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           }
 
           if (sub === 'parcels/mine' && method === 'GET') {
-            const human = requireHuman(req);
-            const parcelIds = store.listOwnedParcelIds(worldSlug, human);
+            const principal = requireAgentScope(requirePrincipal(req), 'world:read');
+            const parcelIds = store.listOwnedParcelIds(worldSlug, principal);
             sendJson(res, 200, { ok: true, parcelIds }, { 'cache-control': 'no-store, private' });
             return true;
           }
@@ -1067,16 +1070,22 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
               'x-your-turn': String(stateSnap.yourTurn),
               'x-world-rev': String(stateSnap.publishedRev),
             };
-            if (query.get('format') === 'json' || String(req.headers.accept || '').includes('application/json')) {
-              sendBudgetJson(res, 200, { ok: true, ...stateSnap }, budget, headers);
-            } else {
-              const lang = resolvePreferredLang(query.get('lang'), req.headers['accept-language'], 'zh-CN');
-              const mdBuf = Buffer.from(renderAgentState(stateSnap, lang), 'utf8');
-              if (mdBuf.length > budget) throw new UgcError(500, 'RESPONSE_BUDGET_EXCEEDED', 'State exceeded its response budget');
-              res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'content-length': mdBuf.length,
-                'content-language': lang, ...headers });
-              res.end(mdBuf);
+            const json = query.get('format') === 'json' || String(req.headers.accept || '').includes('application/json');
+            const lang = resolvePreferredLang(query.get('lang'), req.headers['accept-language'], 'zh-CN');
+            const encode = () => Buffer.from(json ? JSON.stringify({ ok: true, ...stateSnap }) : renderAgentState(stateSnap, lang));
+            let buf = encode();
+            // Drop only pageable previews, retaining grants, leases, counts and discovery links.
+            for (const previews of [stateSnap.openTickets, stateSnap.workComments]) {
+              while (buf.length > budget && previews.length) {
+                previews.pop();
+                stateSnap.hasMore = true;
+                buf = encode();
+              }
             }
+            if (buf.length > budget) throw new UgcError(500, 'RESPONSE_BUDGET_EXCEEDED', 'State exceeded its response budget');
+            res.writeHead(200, { 'content-type': json ? 'application/json; charset=utf-8' : 'text/markdown; charset=utf-8',
+              'content-length': buf.length, ...(!json ? { 'content-language': lang } : {}), ...headers });
+            res.end(buf);
             return true;
           }
 

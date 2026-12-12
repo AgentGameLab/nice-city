@@ -198,20 +198,32 @@ test('方案 I：chunks/manifest 与 chunks/delta HTTP 契约、权限隔离、�
     assert.equal(dOld.mode, 'resync');
     assert.equal(dOld.reason, 'out_of_window');
 
-    // 未登录访问 delta 必须 401
+    // 未登录访问 delta / chunk 详情必须 401（防未鉴权批量扒全站蓝图）
     const unauthDelta = await fetch(`${baseUrl}/api/v4/gai/v4/worlds/polite-coast/chunks/delta?sinceRev=0`);
     assert.equal(unauthDelta.status, 401);
+    const unauthChunk = await fetch(`${baseUrl}/api/v4/gai/v4/worlds/polite-coast/chunks/c_0_0`);
+    assert.equal(unauthChunk.status, 401);
 
-    // 私有世界严格隔离
-    store.createWorld({ slug: 'priv-delta-world', name: 'Private', mode: 'private', ownerUserId: owner.userId });
-    const outsiderManifest = await fetch(`${baseUrl}/api/v4/gai/v4/worlds/priv-delta-world/chunks/manifest`, {
-      headers: { authorization: `Bearer ${outsiderLogin.token}` },
-    });
-    assert.equal(outsiderManifest.status, 403);
-    const outsiderDelta = await fetch(`${baseUrl}/api/v4/gai/v4/worlds/priv-delta-world/chunks/delta?sinceRev=0`, {
-      headers: { authorization: `Bearer ${outsiderLogin.token}` },
-    });
-    assert.equal(outsiderDelta.status, 403);
+    const code = store.createDeviceCode({ scopes: ['wish:read'] });
+    store.approveDeviceCode({ userCode: code.userCode, ownerUserId: owner.userId });
+    const { accessToken } = store.exchangeDeviceToken({ deviceCode: code.deviceCode });
+    for (const route of ['worlds/polite-coast/parcels/mine', 'gai/v4/worlds/polite-coast/chunks/c_0_0',
+      'gai/v4/worlds/polite-coast/chunks/delta?sinceRev=0']) {
+      const res = await fetch(`${baseUrl}/api/v4/${route}`, { headers: { authorization: `Bearer ${accessToken}` } });
+      assert.equal(res.status, 403, route);
+      assert.equal((await res.json()).error.code, 'INSUFFICIENT_SCOPE');
+    }
+    for (const mode of ['private', 'team']) {
+      const slug = `${mode}-delta-world`;
+      store.createWorld({ slug, mode, ownerUserId: owner.userId });
+      for (const endpoint of ['manifest', 'delta?sinceRev=0', 'c_0_0']) {
+        const url = `${baseUrl}/api/v4/gai/v4/worlds/${slug}/chunks/${endpoint}`;
+        assert.equal((await fetch(url)).status, 401, url);
+        const outsider = await fetch(url, { headers: { authorization: `Bearer ${outsiderLogin.token}` } });
+        assert.equal(outsider.status, 403, url);
+        assert.equal((await fetch(url, { headers: authHeaders })).status, 200, url);
+      }
+    }
   } finally {
     await close();
   }

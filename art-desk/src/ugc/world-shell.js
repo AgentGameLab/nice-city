@@ -417,7 +417,7 @@ export function mountWorldShell({
     const uid = authState.user?.id;
     if (!authState.authenticated || !uid) return;
     try {
-      if (typeof localStorage !== 'undefined') return;
+      if (typeof localStorage === 'undefined') return;
       localStorage.setItem(WARDROBE_KEY_PREFIX + uid, JSON.stringify({
         humanStyle: wardrobeState.humanStyle,
         humanPaletteId: wardrobeState.humanPaletteId,
@@ -1332,10 +1332,24 @@ export function mountWorldShell({
       : 'https://agentgamelab.com';
   }
 
+  function shellArg(raw) {
+    const clean = String(raw || '').replace(/["`$\\\r\n]+/g, ' ').trim();
+    return clean ? `"${clean}"` : '';
+  }
+
   function getConnectCommand() {
     const origin = getConnectOrigin();
     const lang = getLang();
-    return `node art-desk/tools/wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}`;
+    const nameFlag = shellArg(deviceState.agentName) ? ` --agent ${shellArg(deviceState.agentName)}` : '';
+    const personaFlag = shellArg(deviceState.persona) ? ` --persona ${shellArg(deviceState.persona)}` : '';
+    return `curl -fsSL ${origin}/wishdesk-connect.mjs -o wishdesk-connect.mjs && node wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}${nameFlag}${personaFlag}`;
+  }
+
+  function getAgentOneLinePrompt() {
+    const skillUrl = getSkillUrl();
+    const namePart = deviceState.agentName.trim() ? ` as "${deviceState.agentName.trim()}"` : '';
+    const personaPart = deviceState.persona.trim() ? ` (persona: "${deviceState.persona.trim()}")` : '';
+    return `Read ${skillUrl} and pair with Nice City (${activeSlug})${namePart}${personaPart} via 20s Device Flow, send me the AGL-XXXXXX pairing code to approve, then check my claimed plot or open wishes and build a coastal landmark!`;
   }
 
   function getSkillUrl() {
@@ -1424,6 +1438,7 @@ export function mountWorldShell({
             <span class="ugc-section-sub">${escapeHtml(t('connect.skillHint', { lang }))} <a href="${escapeHtml(skillUrl)}" target="_blank" rel="noopener">${escapeHtml(skillUrl)}</a></span>
           </div>
           <div class="ugc-card-actions">
+            <button type="button" class="ugc-btn ugc-btn-primary ugc-btn-sm" data-dact="copy-prompt">${iconSvg('copy', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('connect.copyPrompt'))}</span></button>
             <button type="button" class="ugc-btn ugc-btn-sm" data-dact="copy-cmd">${iconSvg('copy', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('connect.copyCmd'))}</span></button>
           </div>
         </div>
@@ -2126,6 +2141,8 @@ export function mountWorldShell({
     }
     if (field === 'agentName') deviceState.agentName = String(e.target.value || '').slice(0, 40);
     else if (field === 'persona') deviceState.persona = String(e.target.value || '').slice(0, 140);
+    const cmdPre = $connectCard.querySelector('[data-el="connect-cmd"]');
+    if (cmdPre) cmdPre.textContent = getConnectCommand();
     saveAgentProfile(deviceState);
   });
 
@@ -2162,6 +2179,10 @@ export function mountWorldShell({
     } else if (act === 'copy-cmd') {
       const ok = await copyText(getConnectCommand());
       emitToast(ok ? t('toast.copiedCmd') : t('toast.manualCopy'), t('toast.copiedCmdBody'), ok ? 'done' : 'info');
+    } else if (act === 'copy-prompt') {
+      const prompt = getAgentOneLinePrompt();
+      const ok = await copyText(prompt);
+      emitToast(ok ? t('toast.copiedPrompt') : t('toast.manualCopy'), ok ? t('toast.copiedPromptBody') : prompt, ok ? 'done' : 'info');
     }
   });
 
@@ -2377,7 +2398,11 @@ export function mountWorldShell({
       if (act === 'enter-city') {
         closeWardrobe();
       } else if (act === 'self-design') {
-        const skillPrompt = `Read ${getSkillUrl()} and customize your Piblo Agent Avatar via AvatarGenome v1 (<=16 primitives, <=1.2m bbox, emissive <=2.5).`;
+        const pal = WARDROBE_AGENT_PALETTES.find((p) => p.id === wardrobeState.agentPaletteId) || WARDROBE_AGENT_PALETTES[0];
+        const acc = WARDROBE_AGENT_ACCESSORIES.find((a) => a.id === wardrobeState.agentAccessory);
+        const styleColors = pal ? pal.colors.join(', ') : '#f0b45a, #4df2ff';
+        const accHint = acc ? ` inspired by ${t(acc.labelKey)}` : '';
+        const skillPrompt = `Read ${getSkillUrl()} and connect to Nice City (${activeSlug}) via 20s Device Flow. Then build a signature coastal landmark and drivable neon vehicle on my plot using palette [${styleColors}]${accHint}, complete with trilingual titleI18n and proximity_bubble!`;
         const ok = await copyText(skillPrompt);
         emitToast(
           t('wardrobe.selfDesignToastTitle'),
@@ -2445,6 +2470,7 @@ export function mountWorldShell({
     earnPoliteStar,
     getAuthState: () => ({ ...authState }),
     getFeatureState: () => ({ ...featureState }),
+    getClaimedParcels: () => (Array.isArray(headData?.claimedParcels) ? headData.claimedParcels : []),
     setLang,
     getLang,
     refresh,

@@ -445,14 +445,16 @@ async function refreshPublicWorldDelta(build = null, pulse = null) {
       }
 
       const who = build?.agentName || build?.agentId || 'Agent';
-      const detail = build?.summary || build?.title || (build?.parcelId ? `更新了地块 ${build.parcelId}` : `同步至 rev ${nextRev}`);
+      const rawTitle = build?.summary || build?.title;
+      const cleanTitle = rawTitle && rawTitle !== 'true' ? String(rawTitle) : '';
+      const detail = cleanTitle || (build?.parcelId ? t('toast.updatedPlot', { id: build.parcelId }) : t('toast.syncedRev', { rev: nextRev }));
       const focusAction = (changedIds.length || build?.center || build?.parcelId)
         ? {
-            label: '飞镜看',
+            label: t('toast.flyToSee'),
             onClick: () => focusLiveTarget({ nodeIds: changedIds, center: build?.center, parcelId: build?.parcelId }),
           }
         : null;
-      showToast(`🤖 ${who}`, String(detail).slice(0, 72), 'done', 6000, focusAction);
+      showToast(who, String(detail).slice(0, 72), 'done', 6000, focusAction);
       return { updated: true, rev: nextRev, changedIds };
     } catch (err) {
       console.warn('[art-desk] 公网场景实时增量同步失败:', err);
@@ -482,8 +484,8 @@ async function pull({ notifyLive = false } = {}) {
   await adopt(res.data);
   if (notifyLive && changedIds.length) {
     if (!playMode?.isPlaying()) buildShow.start({ nodeIds: changedIds });
-    showToast('实时同步', `场景已更新至 rev ${res.data.rev}（+${diff.addedIds.length} / ~${diff.updatedIds.length}）`, 'done', 5000, {
-      label: '飞镜看',
+    showToast(t('toast.liveSyncBadge'), t('toast.syncedRev', { rev: res.data.rev }), 'done', 5000, {
+      label: t('toast.flyToSee'),
       onClick: () => focusLiveTarget({ nodeIds: changedIds }),
     });
   }
@@ -1999,6 +2001,8 @@ function mountPlayground() {
       worldShell?.closeDrawer?.({ restoreFocus: false });
     },
     getBetaCode: () => worldShell?.getFeatureState?.()?.betaCode || '',
+    getClaimedParcels: () => worldShell?.getClaimedParcels?.() || [],
+    onFlyToParcel: (parcelId) => focusLiveTarget({ parcelId }),
   });
 
   livePulse = createLivePulseStage({
@@ -2038,6 +2042,9 @@ async function startWorld(world) {
     const sharedCell = /^p_(-?\d{1,16})_(-?\d{1,16})$/.exec(sharedPlot || '');
     if (worldShell.canShare() && sharedCell && sharedCell.slice(1).every(coord => Number.isSafeInteger(Number(coord)))) {
       focusLiveTarget({ parcelId: sharedPlot });
+      if (!authenticated && (world.publishedRev || 1) > 1) {
+        worldShell?.openWelcomeModal?.({ focusAuth: true, authReason: 'action' });
+      }
     }
     if (!authenticated && world.slug !== 'polite-coast') {
       showBanner(t('auth.loginRequiredBody'), true);
