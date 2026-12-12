@@ -281,12 +281,21 @@ export function createCollabStage({
     } else {
       wz.state = 'open';
       wz.closeT = 0;
-      wz.pos.copy(pos);
-      wz.baseRadius = radius;
-      wz.group.position.set(pos.x, pos.y + 0.04, pos.z);
-      wz.ringMat.color.set(color);
-      wz.discMat.color.set(color);
-      wz.pillarMat.color.set(color);
+      const hasPos = (Array.isArray(ev.hit?.point) && ev.hit.point.length === 3)
+        || (Array.isArray(ev.region?.center) && ev.region.center.length === 3);
+      if (hasPos) {
+        wz.pos.copy(pos);
+        wz.group.position.set(pos.x, pos.y + 0.04, pos.z);
+      }
+      if (Number.isFinite(Number(ev.region?.radius))) {
+        wz.baseRadius = radius;
+        wz.group.scale.set(radius, 1, radius);
+      }
+      if (ev.authorColor) {
+        wz.ringMat.color.set(color);
+        wz.discMat.color.set(color);
+        wz.pillarMat.color.set(color);
+      }
       wz.data = { ...wz.data, ...ev };
     }
 

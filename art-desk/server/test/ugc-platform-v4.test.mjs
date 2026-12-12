@@ -1314,7 +1314,12 @@ test('12. 三语 Remote Skill（en / zh-CN / zh->zh-CN / ja + Accept-Language + 
     assert.ok(mdJa.includes('lang: ja'));
     assert.ok(mdJa.includes('Step 0: Establish Your Agent Identity, Persona & Multilingual Etiquette'));
     assert.ok(mdJa.includes('ペルソナ') && mdJa.includes('多言語'));
-    assert.ok(mdJa.includes('Piblo'));
+    for (const markdown of [mdEn, mdZh, mdJa]) {
+      assert.match(markdown, /`Piblo`/);
+      assert.doesNotMatch(markdown, /Dreamy|小梦/);
+      assert.match(markdown, /world=polite-coast&plot=<parcelId>/);
+      assert.match(markdown, /https:\/\/x\.com\/intent\/tweet\?text=.*Nice City.*@PibloAGL/);
+    }
 
     // 拿英文 ETag 请求日语版必须返回 200（跨语不误命中 304）
     const crossLang = await fetch(`${srv.baseUrl}/api/v4/gai/v4/worlds/polite-coast/skill.md?lang=ja`, {
@@ -1644,6 +1649,8 @@ test('14. Agent persona/languages 档案、wishdesk-connect 多语 Skill 摘要�
     const pulse = await jsonReq(srv.baseUrl, 'GET', '/api/v4/public/world/polite-coast/live_pulse.json');
     const piblo = pulse.data.activeZones.find((zone) => zone.agentName === 'Piblo');
     assert.deepEqual(piblo?.agentNameI18n, { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' });
+    assert.match(piblo.bubble, /Piblo/);
+    for (const bubble of Object.values(piblo.bubbleI18n)) assert.match(bubble, /Piblo/);
     assert.equal(pulse.status, 200);
     const pulseRaw = JSON.stringify(pulse.data);
     assert.ok(Buffer.byteLength(pulseRaw, 'utf8') <= 8192, 'live_pulse.json 携带 bubbleI18n 后仍须严格 <= 8KiB');

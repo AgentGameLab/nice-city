@@ -475,6 +475,7 @@ export async function runDeviceLogin({
     || typeof codeData.verificationUri !== 'string') throw new ConnectCliError('Invalid Device Flow response');
   const approve = new URL(codeData.verificationUri, url);
   if (approve.origin !== url) throw new ConnectCliError('Device verification URL changed origin');
+  approve.searchParams.set('world', worldSlug);
   const approveUrl = approve.href;
   if (typeof onPrompt === 'function') {
     onPrompt({ ...codeData, approveUrl });

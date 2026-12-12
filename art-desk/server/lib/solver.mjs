@@ -17,7 +17,7 @@ const RING_DIRECTIONS = 16;
 const SUPPORT_SAMPLES = 64;
 export const drapePlan = Symbol('drapePlan');
 const rad = Math.PI / 180;
-const round = (n) => Number(n.toFixed(6)) || 0;
+const round = (n) => (Number.isInteger(n) ? n : Number(n.toFixed(6))) || 0;
 const vec = (v, size) => Array.isArray(v) && v.length === size && v.every(Number.isFinite);
 const rect = ([a, b, c, d]) => [[a, b], [c, b], [c, d], [a, d]];
 const xz = ([x, , z]) => [x, z];
@@ -30,6 +30,16 @@ const angle = ([x, z]) => Math.atan2(x, z) / rad;
 const turn = (degrees) => [Math.sin(degrees * rad), Math.cos(degrees * rad)];
 const front = (asset) => angle(sideOf(asset.front) ?? sides.front);
 const defaultPathPoints = PATH_PARAMS.find(({ key }) => key === 'points').default;
+
+const catalogIndexCache = new WeakMap();
+function catalogMap(catalog) {
+  const cached = catalogIndexCache.get(catalog);
+  const { items } = catalog;
+  if (cached && cached.items === items && cached.size === items.length) return cached.index;
+  const index = new Map(items.map((item) => [item.id, item]));
+  catalogIndexCache.set(catalog, { items, size: items.length, index });
+  return index;
+}
 
 export async function readCatalog() {
   const catalog = JSON.parse(await fs.readFile(path.join(desk, 'assets/catalog.json'), 'utf8'));
@@ -76,7 +86,11 @@ function toMatrix({ p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1] } = {}) {
 
 function transformPoint(matrix, [x, y, z], translate = true) {
   const [a, b, c, p] = matrix;
-  return a.map((value, i) => value * x + b[i] * y + c[i] * z + (translate ? p[i] : 0));
+  return [
+    a[0] * x + b[0] * y + c[0] * z + (translate ? p[0] : 0),
+    a[1] * x + b[1] * y + c[1] * z + (translate ? p[1] : 0),
+    a[2] * x + b[2] * y + c[2] * z + (translate ? p[2] : 0),
+  ];
 }
 
 function sceneShape(node, catalog, models) {
@@ -100,13 +114,32 @@ function bounds2(poly) {
 
 function geometry(id, kind, shape, matrix) {
   const project = ([x, z], y) => transformPoint(matrix, [x, y, z]);
-  const base = rect([...xz(shape.min), ...xz(shape.max)]);
-  const points = [shape.min[1], shape.max[1]].flatMap((y) => base.map((point) => project(point, y)));
-  const min = shape.min.map((_, i) => Math.min(...points.map((point) => point[i])));
-  const max = shape.max.map((_, i) => Math.max(...points.map((point) => point[i])));
+  const [u, v, w] = matrix;
+  const aligned = u[0] > 0 && v[1] > 0 && w[2] > 0 && u[1] === 0 && u[2] === 0 &&
+    v[0] === 0 && v[2] === 0 && w[0] === 0 && w[1] === 0;
+  const points = [];
+  let min, max;
+  if (aligned) {
+    min = transformPoint(matrix, shape.min);
+    max = transformPoint(matrix, shape.max);
+  } else {
+    const base = rect([...xz(shape.min), ...xz(shape.max)]);
+    min = [Infinity, Infinity, Infinity];
+    max = [-Infinity, -Infinity, -Infinity];
+    for (const y of [shape.min[1], shape.max[1]]) {
+      for (const corner of base) {
+        const point = project(corner, y);
+        points.push(point);
+        for (let i = 0; i < 3; i++) {
+          min[i] = Math.min(min[i], point[i]);
+          max[i] = Math.max(max[i], point[i]);
+        }
+      }
+    }
+  }
   const flat = Math.abs(matrix[0][1]) + Math.abs(matrix[2][1]) < EPS;
   const upright = flat && Math.abs(matrix[1][0]) + Math.abs(matrix[1][2]) < EPS;
-  const poly = upright
+  const poly = upright && !aligned
     ? points.slice(0, 4).map(xz)
     : rect([...xz(min), ...xz(max)]);
   const surfaces = flat && matrix[1][1] > EPS ? (shape.surfaces ?? []).map((surface) => {
@@ -122,13 +155,13 @@ function geometry(id, kind, shape, matrix) {
   const origin = xz(project([0, 0], 0));
   const target = xz(project(direction, 0));
   const heading = [target[0] - origin[0], target[1] - origin[1]];
-  return { id, kind, min, max, minY: min[1], maxY: max[1], poly, rect: bounds2(poly), surfaces, center: origin,
+  return { id, kind, min, max, minY: min[1], maxY: max[1], poly,
+    rect: aligned || !upright ? [min[0], min[2], max[0], max[2]] : bounds2(poly), surfaces, center: origin,
     base: project([0, 0], shape.min[1]), solid: shape.solid !== false, tiltedPoints: upright ? null : points,
     yaw: angle(heading), floor: kind === 'ground' || kind === 'plinth' };
 }
 
-function sceneGeometry(scene, catalog, models) {
-  const nodes = new Map(scene.nodes.map((node) => [node.id, node]));
+function sceneGeometry(scene, catalog, models, nodes = new Map(scene.nodes.map((node) => [node.id, node]))) {
   const matrices = new Map();
   function world(node) {
     if (!matrices.has(node.id)) {
@@ -343,18 +376,31 @@ function narrowGap(a, b, region) {
   return false;
 }
 
-function occupancy() {
+// SAT skips short edges. Without all separating axes even distant footprints can pass.
+function needsFullScan(poly) {
+  let sign = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], c = poly[(i + 2) % poly.length];
+    const x = b[0] - a[0], z = b[1] - a[1];
+    const turn = Math.sign(x * (c[1] - b[1]) - z * (c[0] - b[0]));
+    if (!turn || (sign && turn !== sign) || (Math.abs(x) < EPS && Math.abs(z) < EPS)) return true;
+    sign = turn;
+  }
+  return false;
+}
+
+function occupancy(prefix) {
   const grid = new Map();
   const wide = [];
   const nearby = [];
   let stamp = 0;
   return {
     nearby,
-    add(body) {
+    add(body, alwaysWide = false) {
       const [x0, z0, x1, z1] = body.rect;
       const entry = { body, stamp: 0 };
       nearby.push(null);
-      if ((x1 - x0) * (z1 - z0) > 100 || body.floor) {
+      if (alwaysWide || (x1 - x0) * (z1 - z0) > 100 || body.floor) {
         wide.push(entry);
         return;
       }
@@ -367,14 +413,21 @@ function occupancy() {
         }
       }
     },
-    near(rect) {
-      stamp++;
-      let count = 0;
-      for (let i = 0; i < wide.length; i++) nearby[count++] = wide[i].body;
+    near(rect, fullScan = false) {
+      const firstX = Math.floor((rect[0] - AISLE) / CELL);
       const lastX = Math.floor((rect[2] + AISLE) / CELL);
       const firstZ = Math.floor((rect[1] - AISLE) / CELL);
       const lastZ = Math.floor((rect[3] + AISLE) / CELL);
-      for (let x = Math.floor((rect[0] - AISLE) / CELL); x <= lastX; x++) {
+      // lint inserts in scene order. Only the inserted prefix is eligible.
+      const cells = (lastX - firstX + 1) * (lastZ - firstZ + 1);
+      if (prefix && (fullScan || cells > nearby.length)) {
+        for (let i = 0; i < nearby.length; i++) nearby[i] = prefix[i];
+        return nearby.length;
+      }
+      stamp++;
+      let count = 0;
+      for (let i = 0; i < wide.length; i++) nearby[count++] = wide[i].body;
+      for (let x = firstX; x <= lastX; x++) {
         const column = grid.get(x);
         if (!column) continue;
         for (let z = firstZ; z <= lastZ; z++) {
@@ -396,7 +449,7 @@ function occupancy() {
 const pairKey = (a, b) => [a, b].sort().join('/');
 
 function blocksAisle(body, other, region, adjacent) {
-  return !adjacent.has(pairKey(body.id, other.id)) && narrowGap(body, other, region);
+  return narrowGap(body, other, region) && (!adjacent.size || !adjacent.has(pairKey(body.id, other.id)));
 }
 
 export function lintOps(scene, ops, catalog, rawRegion, {
@@ -404,7 +457,11 @@ export function lintOps(scene, ops, catalog, rawRegion, {
 } = {}) {
   const region = regionOf(rawRegion);
   const after = applyBatch(scene, ops).scene;
-  const bodies = sceneGeometry(after, new Map(catalog.items.map((item) => [item.id, item])), models).flatMap(({ body }) => body ? [body] : []);
+  const nodeById = new Map(after.nodes.map((node) => [node.id, node]));
+  const bodies = [];
+  for (const { body } of sceneGeometry(after, catalogMap(catalog), models, nodeById)) {
+    if (body) bodies.push(body);
+  }
   const supportTolerance = terrainHeight ? 0.001 + EPS : EPS; // Drape rounds each Y to millimeters.
   if (terrainHeight) for (const body of bodies) {
     const [x, , z] = body.base;
@@ -413,7 +470,7 @@ export function lintOps(scene, ops, catalog, rawRegion, {
   }
   const changed = new Set(ops.map((op) => op.node?.id ?? op.id));
   for (const node of after.nodes) {
-    for (let current = node; current; current = after.nodes.find((parent) => parent.id === current.parent)) {
+    for (let current = node; current; current = nodeById.get(current.parent)) {
       if (changed.has(current.id)) {
         changed.add(node.id);
         break;
@@ -421,8 +478,10 @@ export function lintOps(scene, ops, catalog, rawRegion, {
     }
   }
   const lint = { overlap: 0, floating: 0, outOfRegion: 0, aisle: 0 };
-  for (const [i, body] of bodies.entries()) {
-    if (changed.has(body.id) && !body.floor) {
+  const occupied = occupancy(bodies);
+  for (const body of bodies) {
+    const modified = changed.has(body.id);
+    if (modified && !body.floor) {
       if (floating(body, region, bodies, supportTolerance)) lint.floating++;
       if (body.solid && body.terrainY !== undefined && body.terrainY - body.base[1] > terrainTolerance) lint.overlap++;
       if (body.poly.some((point) => region.clearance(point) < -EPS)) lint.outOfRegion++;
@@ -430,11 +489,17 @@ export function lintOps(scene, ops, catalog, rawRegion, {
         if (body.id !== reservation.target && nearFloor(body, region) && intersects(body.poly, reservation.poly)) lint.aisle++;
       }
     }
-    for (const other of bodies.slice(0, i)) {
-      if (!changed.has(body.id) && !changed.has(other.id)) continue;
+    // Long thin bodies can span many cells despite a small area.
+    const [x0, z0, x1, z1] = body.rect;
+    const fullScan = needsFullScan(body.poly) || (x1 - x0 + CELL) * (z1 - z0 + CELL) > 100;
+    const count = occupied.near(body.rect, fullScan);
+    for (let i = 0; i < count; i++) {
+      const other = occupied.nearby[i];
+      if (!modified && !changed.has(other.id)) continue;
       if (overlap(body, other, supportTolerance)) lint.overlap++;
       if (blocksAisle(body, other, region, adjacent)) lint.aisle++;
     }
+    occupied.add(body, fullScan);
   }
   return lint;
 }
@@ -455,27 +520,217 @@ function inferredRegion(entries) {
   return { center: [(x0 + x1) / 2, floorY, (z0 + z1) / 2], shape: 'rect', width: x1 - x0 + 2, depth: z1 - z0 + 2 };
 }
 
-function largestCircle(region, bodies) {
-  const obstacles = bodies.filter((body) => nearFloor(body, region));
-  const clearance = (point) => Math.min(region.clearance(point), ...obstacles.map((body) => pointDistance(body.poly, point)));
-  let best = { point: region.center, radius: Math.max(0, clearance(region.center)) };
-  const visit = ([x0, z0, x1, z1]) => {
-    const point = [(x0 + x1) / 2, (z0 + z1) / 2];
-    const radius = clearance(point);
-    if (radius > best.radius) best = { point, radius };
-    const halfX = (x1 - x0) / 2;
-    const halfZ = (z1 - z0) / 2;
-    if (radius + Math.hypot(halfX, halfZ) <= best.radius + 0.025) return;
-    const [x, z] = point;
-    visit([x0, z0, x, z]); visit([x, z0, x1, z]);
-    visit([x0, z, x, z1]); visit([x, z, x1, z1]);
+class MaxHeap {
+  cells = [];
+
+  push(cell) {
+    const a = this.cells;
+    let i = a.length;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (a[parent].max >= cell.max) break;
+      a[i] = a[parent];
+      i = parent;
+    }
+    a[i] = cell;
+  }
+
+  pop() {
+    const a = this.cells;
+    const top = a[0];
+    const last = a.pop();
+    if (a.length) {
+      let i = 0;
+      while (2 * i + 1 < a.length) {
+        let child = 2 * i + 1;
+        if (child + 1 < a.length && a[child + 1].max > a[child].max) child++;
+        if (last.max >= a[child].max) break;
+        a[i] = a[child];
+        i = child;
+      }
+      a[i] = last;
+    }
+    return top;
+  }
+}
+
+function obstacleClearance(region, obstacles) {
+  if (!obstacles.length) return region.clearanceAt;
+  const [left, bottom, right, top] = region.rect;
+  // Power-of-two cells keep ring boundaries exact and bound the grid for sparse scenes.
+  const size = 2 ** Math.ceil(Math.log2(Math.max(CELL, (right - left) / 128, (top - bottom) / 128,
+    Math.sqrt((right - left) * (top - bottom) / obstacles.length) / 2)));
+  const x0 = Math.floor(left / size), z0 = Math.floor(bottom / size);
+  const cols = Math.floor(right / size) - x0 + 1, rows = Math.floor(top / size) - z0 + 1;
+  const grid = new Array(cols * rows);
+  const wide = [];
+  for (const body of obstacles) {
+    const [a, b, , d] = body.poly;
+    const area = Math.abs((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]));
+    // inside() accepts cross products within EPS. Expand the parallelogram by EPS/area
+    // in each local coordinate, and always test degenerate footprints.
+    const [l, btm, h, t] = body.rect;
+    const pad = area > EPS ? EPS / area : Infinity;
+    const dx = Number.isFinite(pad) ? (h - l) * pad : Infinity;
+    const dz = Number.isFinite(pad) ? (t - btm) * pad : Infinity;
+    const aligned = area > EPS && ((a[0] === b[0] && a[1] === d[1]) || (a[1] === b[1] && a[0] === d[0]));
+    const entry = { body, stamp: 0, dx, dz, aligned };
+    const minX = Math.floor((l - dx) / size), maxX = Math.floor((h + dx) / size);
+    const minZ = Math.floor((btm - dz) / size), maxZ = Math.floor((t + dz) / size);
+    if (!Number.isFinite(pad) || (maxX - minX + 1) * (maxZ - minZ + 1) > 64) {
+      wide.push(entry);
+      continue;
+    }
+    for (let z = Math.max(z0, minZ); z <= Math.min(z0 + rows - 1, maxZ); z++) {
+      for (let x = Math.max(x0, minX); x <= Math.min(x0 + cols - 1, maxX); x++) {
+        (grid[(z - z0) * cols + x - x0] ??= []).push(entry);
+      }
+    }
+  }
+
+  let stamp = 0;
+  const point = [0, 0];
+  function scan(entries, minDist) {
+    if (!entries) return minDist;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entry.stamp === stamp) continue;
+      entry.stamp = stamp;
+      const { rect, poly } = entry.body;
+      const dx = Math.max(rect[0] - point[0], point[0] - rect[2], 0);
+      const dz = Math.max(rect[1] - point[1], point[1] - rect[3], 0);
+      if (dx > entry.dx || dz > entry.dz) {
+        const squared = dx * dx + dz * dz;
+        if (squared >= minDist * minDist) continue;
+        // For an axis-aligned footprint the box distance is exact.
+        if (entry.aligned) {
+          minDist = Math.hypot(dx, dz);
+          continue;
+        }
+      }
+      minDist = Math.min(minDist, pointDistance(poly, point));
+      if (minDist <= 0) return 0;
+    }
+    return minDist;
+  }
+
+  return (px, pz) => {
+    let minDist = region.clearanceAt(px, pz);
+    if (minDist <= 0) return minDist;
+    point[0] = px;
+    point[1] = pz;
+    stamp++;
+    if (wide.length) minDist = scan(wide, minDist);
+    if (minDist <= 0) return 0;
+    const x = Math.floor(px / size), z = Math.floor(pz / size);
+    const center = (z - z0) * cols + x - x0;
+    minDist = scan(grid[center], minDist);
+    if (minDist <= 0) return 0;
+    // Ring r starts at the nearest edge of the square covered through r - 1.
+    const edge = Math.min(px - x * size, (x + 1) * size - px, pz - z * size, (z + 1) * size - pz);
+    for (let r = 1; ; r++) {
+      const ringMinDist = edge + (r - 1) * size;
+      if (ringMinDist >= minDist) break;
+      for (let i = -r; i <= r; i++) {
+        minDist = scan(grid[center - r * cols + i], minDist);
+        if (minDist <= 0) return 0;
+        minDist = scan(grid[center + r * cols + i], minDist);
+        if (minDist <= 0) return 0;
+      }
+      for (let i = 1 - r; i < r; i++) {
+        minDist = scan(grid[center + i * cols - r], minDist);
+        if (minDist <= 0) return 0;
+        minDist = scan(grid[center + i * cols + r], minDist);
+        if (minDist <= 0) return 0;
+      }
+    }
+    return minDist;
   };
-  visit(region.rect);
+}
+
+function searchCircle(region, obstacles) {
+  const clearance = obstacleClearance(region, obstacles);
+  const initial = { point: region.center, radius: Math.max(0, clearance(...region.center)) };
+  let best = initial;
+  const heap = new MaxHeap();
+  const tolerance = 0.025;
+  const sample = (x0, z0, x1, z1) => {
+    const x = (x0 + x1) / 2, z = (z0 + z1) / 2;
+    const radius = clearance(x, z);
+    const max = radius + Math.hypot((x1 - x0) / 2, (z1 - z0) / 2);
+    return { x0, z0, x1, z1, x, z, radius, max, children: null };
+  };
+  const split = ({ x0, z0, x1, z1, x, z }) => [
+    sample(x0, z0, x, z), sample(x, z0, x1, z),
+    sample(x0, z, x, z1), sample(x, z, x1, z1),
+  ];
+  const enqueue = (cell) => {
+    if (cell.radius > best.radius) best = { point: [cell.x, cell.z], radius: cell.radius };
+    if (cell.max > best.radius + tolerance) heap.push(cell);
+  };
+  const [left, bottom, right, top] = region.rect;
+  const width = right - left, depth = top - bottom;
+  const limit = Math.min(width, depth) / 2;
+  let root;
+  if (limit > best.radius + tolerance) {
+    if (Math.max(width, depth) <= 8 * limit) {
+      root = sample(left, bottom, right, top);
+      enqueue(root);
+    } else {
+      // Tile only the long axis to avoid a loose diagonal bound in corridors.
+      const count = Math.floor(Math.max(width, depth) / (2 * limit));
+      for (let i = 0; i < count && best.radius < limit; i++) {
+        enqueue(width > depth
+          ? sample(left + width * i / count, bottom, left + width * (i + 1) / count, top)
+          : sample(left, bottom + depth * i / count, right, bottom + depth * (i + 1) / count));
+      }
+    }
+  }
+  while (heap.cells.length) {
+    const cell = heap.pop();
+    if (cell.max <= best.radius + tolerance) break;
+    const children = split(cell);
+    if (root) cell.children = children;
+    for (const child of children) enqueue(child);
+  }
+
+  // The tolerance makes the historical winner order-dependent even for unequal radii.
+  // Reuse the heap's samples in quadrant order, filling only missing branches.
+  if (root && best !== initial) {
+    let ordered = initial;
+    const pending = [root];
+    while (pending.length) {
+      const cell = pending.pop();
+      if (cell.radius > ordered.radius) ordered = { point: [cell.x, cell.z], radius: cell.radius };
+      if (cell.max <= ordered.radius + tolerance) continue;
+      const children = cell.children ?? split(cell);
+      pending.push(children[3], children[2], children[1], children[0]);
+    }
+    best = ordered;
+  }
   return { center: [round(best.point[0]), region.floorY, round(best.point[1])], radius: round(best.radius) };
 }
 
+// Descriptions often change only metadata or elevated objects. Compare actual floor
+// footprints, since nodes, transforms and even catalog entries can mutate in place.
+const circleCache = new WeakMap();
+function largestCircle(region, bodies, scene) {
+  const obstacles = bodies.filter((body) => nearFloor(body, region));
+  if (!scene) return searchCircle(region, obstacles);
+  const key = [...region.rect, ...region.center, region.floorY, region.circle, region.radius];
+  for (const body of obstacles) {
+    for (const point of body.poly) key.push(point[0], point[1]);
+  }
+  let cached = circleCache.get(scene);
+  if (!cached || cached.key.length !== key.length || !key.every((value, i) => value === cached.key[i])) {
+    cached = { key, ...searchCircle(region, obstacles) };
+    circleCache.set(scene, cached);
+  }
+  return { center: [...cached.center], radius: cached.radius };
+}
+
 export function describeScene(scene, catalog, models = new Map()) {
-  const entries = sceneGeometry(scene, new Map(catalog.items.map((item) => [item.id, item])), models);
+  const entries = sceneGeometry(scene, catalogMap(catalog), models);
   const region = scene.region ?? inferredRegion(entries);
   return {
     sceneId: scene.id,
@@ -486,7 +741,7 @@ export function describeScene(scene, catalog, models = new Map()) {
         y: round(y), rect: rect.map(round), polygon: poly.map((point) => point.map(round)), ...(radius ? { radius: round(radius) } : {}),
       })) ?? [],
     })),
-    emptyCircle: largestCircle(regionOf(region), entries.flatMap(({ body }) => body ? [body] : [])),
+    emptyCircle: largestCircle(regionOf(region), entries.flatMap(({ body }) => body ? [body] : []), scene),
   };
 }
 
@@ -869,7 +1124,7 @@ export function solvePlan(scene, plan, catalog, models = new Map()) {
   const region = regionOf(plan.region);
   const zones = new Map(Object.entries(plan.zones ?? plan.region.zones ?? {}).map(([name, spec]) =>
     [name, regionOf({ floorY: region.floorY, ...spec })]));
-  const assets = new Map(catalog.items.map((item) => [item.id, item]));
+  const assets = catalogMap(catalog);
   const existing = sceneGeometry(scene, assets, models).flatMap(({ body }) => body ? [body] : []);
   const refs = new Map(existing.map((body) => [body.id, [body]]));
   const ordered = orderItems(plan.items, refs);

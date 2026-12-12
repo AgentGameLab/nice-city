@@ -2,6 +2,7 @@
 // 性能不变量：60fps tick(dt) 热路径零对象分配、零 clientWidth/matchMedia 同步布局读、仅在屏幕坐标变化 >0.5px 或显隐变更时更新 translate3d。
 import * as THREE from 'three';
 import { onLangChange, t, resolveText } from './i18n.js';
+import { createAgentCrowdRenderer } from '../play/avatar-builder.js';
 
 const BASE_POLL_MS = 10000;
 const JITTER_RATIO = 0.15; // 8.5s .. 11.5s
@@ -89,6 +90,7 @@ export function createLivePulseStage({
   let hydrated = false;
   let elapsed = 0;
   let lastPulse = null;
+  let lastPublishedRev = 0;
   let lastEtag = '';
 
   // 缓存 reduced-motion 与视口尺寸，彻底消灭每帧 matchMedia() / clientWidth 布局回流
@@ -137,23 +139,21 @@ export function createLivePulseStage({
     scene.add(root);
   }
 
-  // 所有无人机共享轻量化几何体（单实例低三角形、零阴影投影）
+  // 方案 L：跨 Agent 共享几何模板 + 3 级 LOD 合批渲染器（DrawCalls <= 16，总面 <= 37,168）
+  const crowd = createAgentCrowdRenderer(root, { maxAgents: 512 });
+
+  // 共享地面光环与施工光束几何体
   const sharedGeos = {
-    core: new THREE.OctahedronGeometry(0.42, 0),
-    outerRing: new THREE.TorusGeometry(0.88, 0.052, 8, 28),
-    innerRing: new THREE.TorusGeometry(0.6, 0.028, 6, 24),
     beam: new THREE.ConeGeometry(1.65, HOVER_HEIGHT_M, 20, 1, true),
     groundRing: new THREE.RingGeometry(1.32, 1.56, 32),
   };
-  sharedGeos.outerRing.rotateX(Math.PI / 2);
-  sharedGeos.innerRing.rotateX(Math.PI / 2);
   sharedGeos.groundRing.rotateX(-Math.PI / 2);
 
   function rebuildDroneList() {
     droneList = Array.from(drones.values());
   }
 
-  function createDroneEntry(zone) {
+  function createDroneEntry(key, zone) {
     const color = safeColor(zone.color, '#e6b45c');
     const cx = Number(zone.center?.[0]) || 0;
     const cy = Number(zone.center?.[1]) || 0;
@@ -163,43 +163,22 @@ export function createLivePulseStage({
     group.name = `pulse-drone-${zone.parcelId || 'zone'}`;
     group.position.set(cx, cy, cz);
 
-    const dronePivot = new THREE.Group();
-    dronePivot.position.y = HOVER_HEIGHT_M;
-
-    const coreMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.94,
+    const rawGenome = (zone.avatar && typeof zone.avatar === 'object')
+      ? zone.avatar
+      : ((zone.genome && typeof zone.genome === 'object') ? zone.genome : {});
+    const phase = Math.random() * Math.PI * 2;
+    crowd.upsertAgent(key, {
+      agentId: zone.agentId || zone.agentName || zone.parcelId || 'agent-pulse',
+      position: [cx, cy + HOVER_HEIGHT_M - 0.6, cz],
+      scale: 0.95,
+      phase,
+      genome: { accentColor: color, emissiveColor: color, ...rawGenome },
     });
-    const coreMesh = new THREE.Mesh(sharedGeos.core, coreMat);
-    coreMesh.renderOrder = 10;
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-    const outerRing = new THREE.Mesh(sharedGeos.outerRing, ringMat);
-    outerRing.rotation.z = 0.24;
-    outerRing.renderOrder = 10;
-
-    const innerRingMat = new THREE.MeshBasicMaterial({
-      color: '#f5dfa9',
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-    });
-    const innerRing = new THREE.Mesh(sharedGeos.innerRing, innerRingMat);
-    innerRing.rotation.x = 0.35;
-    innerRing.renderOrder = 10;
-
-    dronePivot.add(coreMesh, outerRing, innerRing);
 
     const beamMat = new THREE.MeshBasicMaterial({
       color: '#f2cc7e',
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.14,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -218,26 +197,21 @@ export function createLivePulseStage({
     groundRing.position.y = 0.08;
     groundRing.renderOrder = 9;
 
-    group.add(beamMesh, groundRing, dronePivot);
+    group.add(beamMesh, groundRing);
     root.add(group);
 
     const bubbleUi = createBubbleElement(overlayEl);
     return {
+      key,
       group,
-      dronePivot,
-      outerRing,
-      innerRing,
       beamMesh,
       beamMat,
       groundRing,
       groundMat,
-      coreMat,
-      ringMat,
-      innerRingMat,
       bubbleUi,
       basePos: new THREE.Vector3(cx, cy, cz),
       targetPos: new THREE.Vector3(cx, cy, cz),
-      phase: Math.random() * Math.PI * 2,
+      phase,
       zone,
       // 脏比较缓存（零冗余 DOM 写入）
       lastHidden: true,
@@ -249,10 +223,8 @@ export function createLivePulseStage({
   }
 
   function disposeDroneEntry(entry) {
+    crowd.removeAgent(entry.key);
     root.remove(entry.group);
-    entry.coreMat.dispose();
-    entry.ringMat.dispose();
-    entry.innerRingMat.dispose();
     entry.beamMat.dispose();
     entry.groundMat.dispose();
     entry.bubbleUi?.el?.remove();
@@ -303,16 +275,18 @@ export function createLivePulseStage({
 
       let entry = drones.get(key);
       if (!entry) {
-        entry = createDroneEntry(z);
+        entry = createDroneEntry(key, z);
         drones.set(key, entry);
         listDirty = true;
       } else {
         const color = safeColor(z.color, '#e6b45c');
         if (color !== entry.lastColor) {
           entry.lastColor = color;
-          entry.coreMat.color.set(color);
-          entry.ringMat.color.set(color);
           entry.groundMat.color.set(color);
+          crowd.upsertAgent(key, {
+            position: [entry.basePos.x, entry.basePos.y + HOVER_HEIGHT_M - 0.6, entry.basePos.z],
+            genome: { accentColor: color, emissiveColor: color },
+          });
         }
         if (Array.isArray(z.center) && z.center.length >= 3) {
           entry.targetPos.set(Number(z.center[0]) || 0, Number(z.center[1]) || 0, Number(z.center[2]) || 0);
@@ -346,9 +320,16 @@ export function createLivePulseStage({
         }
       }
     }
+    const nextRev = Number(data.publishedRev);
+    const prevRev = lastPublishedRev;
+    const revAdvanced = hydrated && Number.isFinite(nextRev) && nextRev > prevRev;
+    if (Number.isFinite(nextRev) && nextRev > lastPublishedRev) {
+      lastPublishedRev = nextRev;
+    }
+
     hydrated = true;
     try {
-      onPulseUpdate(data);
+      onPulseUpdate(data, { revAdvanced, prevRev, nextRev: lastPublishedRev });
     } catch {
       // isolate subscriber errors
     }
@@ -428,6 +409,8 @@ export function createLivePulseStage({
 
   function stop() {
     running = false;
+    worldGen++;
+    activeFetchController?.abort();
     if (pollTimer) {
       clearTimeout(pollTimer);
       pollTimer = null;
@@ -452,18 +435,18 @@ export function createLivePulseStage({
       const entry = droneList[i];
       if (reducedMotion) {
         entry.basePos.copy(entry.targetPos);
-        entry.dronePivot.position.y = HOVER_HEIGHT_M;
-        entry.beamMat.opacity = 0.16;
+        entry.beamMat.opacity = 0.14;
       } else {
         entry.basePos.lerp(entry.targetPos, lerpAlpha);
-        const bob = Math.sin(elapsed * 2.1 + entry.phase) * 0.26;
-        entry.dronePivot.position.y = HOVER_HEIGHT_M + bob;
-        entry.outerRing.rotation.y += safeDt * 1.15;
-        entry.innerRing.rotation.y -= safeDt * 1.75;
-        entry.innerRing.rotation.z = Math.sin(elapsed * 1.4 + entry.phase) * 0.28;
-        entry.beamMat.opacity = 0.13 + Math.sin(elapsed * 2.4 + entry.phase) * 0.04;
+        entry.beamMat.opacity = 0.11 + Math.sin(elapsed * 2.4 + entry.phase) * 0.04;
       }
       entry.group.position.copy(entry.basePos);
+      crowd.upsertAgent(entry.key, {
+        x: entry.basePos.x,
+        y: entry.basePos.y + HOVER_HEIGHT_M - 0.6,
+        z: entry.basePos.z,
+        scale: 0.95,
+      });
 
       const ui = entry.bubbleUi;
       if (!ui || !canProject) continue;
@@ -478,7 +461,7 @@ export function createLivePulseStage({
 
       _worldPos.set(
         entry.basePos.x,
-        entry.basePos.y + entry.dronePivot.position.y + 1.45,
+        entry.basePos.y + HOVER_HEIGHT_M + 0.95,
         entry.basePos.z,
       );
       _proj.copy(_worldPos).project(camera);
@@ -508,6 +491,7 @@ export function createLivePulseStage({
         ui.el.style.transform = `translate3d(${Math.round(sx * 2) * 0.5}px, ${Math.round(sy * 2) * 0.5}px, 0) translate(-50%, -100%)`;
       }
     }
+    crowd.update(safeDt, elapsed, camera, { reducedMotion });
   }
 
   function setWorldSlug(nextSlug) {
@@ -519,6 +503,7 @@ export function createLivePulseStage({
     hydrated = false;
     lastEtag = '';
     lastPulse = null;
+    lastPublishedRev = 0;
     seenCommitIds.clear();
     failCount = 0;
     for (let i = 0; i < droneList.length; i++) disposeDroneEntry(droneList[i]);
@@ -561,6 +546,7 @@ export function createLivePulseStage({
     for (let i = 0; i < droneList.length; i++) disposeDroneEntry(droneList[i]);
     drones.clear();
     droneList = [];
+    crowd.dispose();
     if (scene && typeof scene.remove === 'function') {
       scene.remove(root);
     }
@@ -586,6 +572,7 @@ export function createLivePulseStage({
       seenCommitCount: seenCommitIds.size,
       onlineAgents: Number(lastPulse?.onlineAgents) || 0,
       lastPulseTs: lastPulse?.ts || null,
+      crowd: crowd.getStats(),
     }),
     destroy,
   };

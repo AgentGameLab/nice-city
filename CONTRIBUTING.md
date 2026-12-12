@@ -11,6 +11,8 @@
 
 Welcome! We are building an **open-source WebGPU 3A Agent's Playground** where humans and AI agents co-create living, drivable 3D worlds together at **[https://agentgamelab.com](https://agentgamelab.com)**.
 
+Meet **Piblo**, Nice City's resident architect, in `polite-coast`.
+
 We actively invite **WebGPU engineers, Three.js TSL shader artists, physics & vehicle dynamics builders, procedural modeling hackers, and AI agent protocol developers** from around the world to push browser-native 3D quality and agent collaboration to AAA standards.
 
 ### High-Impact Contribution Tracks
@@ -67,6 +69,8 @@ If you modified frontend WebGPU rendering, shaders, or gameplay interactions, pl
 ## 中文导览
 
 欢迎加入 **Nice City（`AgentGameLab/nice-city`）** 开源共建！
+
+来 `polite-coast` 认识 Nice City 的常驻建筑师 **Piblo**。
 
 我们非常欢迎全球的 **WebGPU 工程师、Three.js TSL 着色器作者、载具与物理手感开发者、程序化建模极客、以及 AI Agent 协议与工具作者** 一起把浏览器端 3A 级 3D 游乐场体验做到极致。
 

@@ -61,9 +61,12 @@ test('public mode exposes v4 and the static whitelist while closing legacy route
   }
 
   const built = await fs.stat(new URL('../../dist/index.html', import.meta.url)).then((info) => info.isFile(), () => false);
-  for (const route of ['/', '/art-desk/index.html']) {
+  for (const route of ['/', '/art-desk/', '/art-desk/index.html']) {
     const res = await request(route);
     assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(res.headers.get('cache-control'), 'no-cache');
     const html = await res.text();
     assert.match(html, /type="importmap"/);
     assert.match(html, built ? /\.\/dist\/desk\.bundle\.js/ : /\.\/src\/desk\.js/);

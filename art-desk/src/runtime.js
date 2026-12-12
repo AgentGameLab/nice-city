@@ -40,6 +40,29 @@ export class SceneRuntime {
     this.env = env;
     this.qualityPreset = null;
     this.elapsed = 0;
+    this._mutationListeners = new Set();
+    if (typeof kitOptions.onNodeMutated === 'function') {
+      this._mutationListeners.add(kitOptions.onNodeMutated);
+    }
+  }
+
+  onNodeMutated(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._mutationListeners.add(listener);
+    return () => {
+      this._mutationListeners.delete(listener);
+    };
+  }
+
+  #emitNodeMutated(nodeId, kind) {
+    if (!this._mutationListeners.size) return;
+    for (const listener of this._mutationListeners) {
+      try {
+        listener(nodeId, kind);
+      } catch (err) {
+        console.warn('[art-desk] onNodeMutated 回调异常:', err);
+      }
+    }
   }
 
   #terrainQueryFor(node) {
@@ -127,27 +150,123 @@ export class SceneRuntime {
     // L2 并发流水线：先并发预加载全部唯一 kind 模块，再并发构建全部节点（消除 95 节点/20 GLTF 串行 RTT 阻塞）
     const uniqueKinds = [...new Set(scene.nodes.map((n) => n.kind))];
     await Promise.all(uniqueKinds.map((k) => loadKind(k, this.kindVersions.get(k) || 0)));
-    await Promise.all(scene.nodes.map((n) => this.#upsert(n)));
+    const mutated = new Map();
+    await Promise.all(scene.nodes.map(async (n) => {
+      const kind = await this.#upsert(n);
+      if (kind) mutated.set(n.id, kind);
+    }));
     for (const n of scene.nodes) {
       const rec = this.nodes.get(n.id);
+      if (!rec) continue;
       const parent = n.parent && this.nodes.get(n.parent) ? this.nodes.get(n.parent).group : this.root;
-      if (rec.group.parent !== parent) parent.add(rec.group);
+      if (rec.group.parent !== parent) {
+        parent.add(rec.group);
+        if (!mutated.has(n.id)) mutated.set(n.id, 'update');
+      }
     }
+    if (mutated.size && this._mutationListeners.size) {
+      for (const [id, kind] of mutated.entries()) {
+        const rec = this.nodes.get(id);
+        if (rec?.group) rec.group.updateMatrixWorld(true);
+        this.#emitNodeMutated(id, kind);
+      }
+    }
+  }
+
+  async applyDelta({ upsertNodes = [], removeIds = [], allNodes = null } = {}) {
+    const removedIds = [];
+    for (const id of removeIds) {
+      if (this.nodes.has(id)) {
+        this.#remove(id);
+        removedIds.push(id);
+      }
+    }
+
+    const list = Array.isArray(upsertNodes) ? upsertNodes : [];
+    if (list.length) {
+      // 检查父依赖：若父节点既不在现有节点中也不在本批 upsert 中，且提供了全量快照则安全回退 apply()
+      const batchIds = new Set(list.map((n) => n?.id).filter(Boolean));
+      for (const n of list) {
+        if (n?.parent && !this.nodes.has(n.parent) && !batchIds.has(n.parent)) {
+          if (Array.isArray(allNodes)) {
+            await this.apply({ nodes: allNodes });
+            return { addedIds: [], updatedIds: [], removedIds, fallbackFull: true };
+          }
+          break;
+        }
+      }
+
+      const uniqueKinds = [...new Set(list.map((n) => n.kind))];
+      await Promise.all(uniqueKinds.map((k) => loadKind(k, this.kindVersions.get(k) || 0)));
+      const mutated = new Map();
+      await Promise.all(list.map(async (n) => {
+        const kind = await this.#upsert(n);
+        if (kind) mutated.set(n.id, kind);
+      }));
+
+      for (const n of list) {
+        const rec = this.nodes.get(n.id);
+        if (!rec) continue;
+        const parent = n.parent && this.nodes.get(n.parent) ? this.nodes.get(n.parent).group : this.root;
+        if (rec.group.parent !== parent) {
+          parent.add(rec.group);
+          if (!mutated.has(n.id)) mutated.set(n.id, 'update');
+        }
+      }
+
+      // 级联通知受父变换影响的子节点，确保世界矩阵与碰撞体完全一致
+      const addedIds = [];
+      const updatedIds = [];
+      const notifyIds = new Map(mutated);
+      for (const [id, kind] of mutated.entries()) {
+        if (kind === 'add') addedIds.push(id);
+        else updatedIds.push(id);
+        const rec = this.nodes.get(id);
+        if (rec?.group) {
+          rec.group.updateMatrixWorld(true);
+          rec.group.traverse((child) => {
+            const cid = child?.userData?.nodeId;
+            if (cid && cid !== id && !notifyIds.has(cid)) {
+              notifyIds.set(cid, 'update');
+            }
+          });
+        }
+      }
+
+      if (notifyIds.size && this._mutationListeners.size) {
+        for (const [id, kind] of notifyIds.entries()) {
+          this.#emitNodeMutated(id, kind);
+        }
+      }
+      return { addedIds, updatedIds, removedIds, fallbackFull: false };
+    }
+    return { addedIds: [], updatedIds: [], removedIds, fallbackFull: false };
   }
 
   async reloadKind(kind) {
     const v = (this.kindVersions.get(kind) || 0) + 1;
     this.kindVersions.set(kind, v);
-    for (const [id, rec] of this.nodes) if (rec.json?.kind === kind) { rec.kindVersion = -1; await this.#upsert(rec.json); }
+    for (const [id, rec] of this.nodes) {
+      if (rec.json?.kind === kind) {
+        rec.kindVersion = -1;
+        const mutKind = await this.#upsert(rec.json);
+        if (mutKind) {
+          rec.group?.updateMatrixWorld(true);
+          this.#emitNodeMutated(id, mutKind);
+        }
+      }
+    }
   }
 
   async #upsert(n) {
     const version = this.kindVersions.get(n.kind) || 0;
     let rec = this.nodes.get(n.id);
+    const isNew = !rec;
+    let changed = isNew;
     if (!rec) {
       const group = new THREE.Group();
       group.userData.nodeId = n.id;
-      rec = { group, content: null, json: null, shapeKey: null, geomKey: null, lookKey: null, kindVersion: -1 };
+      rec = { group, content: null, json: null, shapeKey: null, geomKey: null, lookKey: null, kindVersion: -1, metaKey: null };
       this.nodes.set(n.id, rec);
       this.root.add(group);
     }
@@ -155,6 +274,7 @@ export class SceneRuntime {
     const lookKey = JSON.stringify([n.kind, n.params]);
     const needsCheck = rec.lookKey !== lookKey || rec.kindVersion !== version;
     if (needsCheck) {
+      changed = true;
       const mod = await loadKind(n.kind, version);
       const params = { ...paramDefaults(mod), ...(n.params || {}) };
       const geomKey = typeof mod.geomKey === 'function'
@@ -209,8 +329,24 @@ export class SceneRuntime {
     const [px, py, pz] = t.p || [0, 0, 0];
     const [rx, ry, rz] = t.r || [0, 0, 0];
     const [sx, sy, sz] = t.s || [1, 1, 1];
+    const nextRot = [deg(rx), deg(ry), deg(rz)];
+    if (!changed) {
+      const bp = rec.basePos;
+      const br = rec.baseRot;
+      const bs = rec.baseScale;
+      if (!bp || bp[0] !== px || bp[1] !== py || bp[2] !== pz
+        || !br || br[0] !== nextRot[0] || br[1] !== nextRot[1] || br[2] !== nextRot[2]
+        || !bs || bs[0] !== sx || bs[1] !== sy || bs[2] !== sz) {
+        changed = true;
+      }
+    }
+    const nextMetaKey = JSON.stringify([n.name || '', n.meta || null, n.overrides?.visible !== false]);
+    if (rec.metaKey !== nextMetaKey) {
+      rec.metaKey = nextMetaKey;
+      changed = true;
+    }
     rec.basePos = [px, py, pz];
-    rec.baseRot = [deg(rx), deg(ry), deg(rz)];
+    rec.baseRot = nextRot;
     rec.baseScale = [sx, sy, sz];
     rec.motion = n.overrides?.motion && typeof n.overrides.motion === 'object' ? n.overrides.motion : null;
     rec.group.position.set(px, py, pz);
@@ -229,6 +365,7 @@ export class SceneRuntime {
       };
       reapply();
     }
+    return changed ? (isNew ? 'add' : 'update') : null;
   }
 
   // 每帧推进有动画的物件（骨骼/关键帧动画、GPU 特效、以及轻量 overrides.motion）
@@ -246,6 +383,7 @@ export class SceneRuntime {
     rec.group.removeFromParent();
     if (rec.content) dispose(rec.content);
     this.nodes.delete(id);
+    this.#emitNodeMutated(id, 'remove');
   }
 }
 

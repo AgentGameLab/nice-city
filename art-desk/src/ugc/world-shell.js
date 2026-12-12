@@ -3,6 +3,7 @@
 // Polite 5-Star meter + Private Beta Teaser/Waitlist/Invite gate + Plaza & Glory Drawer +
 // 20s Agent Device Flow modal with Step 0 persona & authoritative Clickwrap consent.
 import { getLang, setLang, onLangChange, t, resolveText } from './i18n.js';
+import { safeFetchJson, whileSubmitting } from './request.js';
 
 const CONSENT_VERSION = 'v1.0-open-ugc';
 const AGENT_PROFILE_KEY = 'agl:agentProfile';
@@ -19,26 +20,9 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function escapeShellArg(str) {
-  return String(str ?? '')
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/\\/g, '\\\\')
-    .replace(/"/g, '\\"')
-    .trim();
-}
-
 function safeXHandle(handle) {
   const clean = String(handle ?? '').replace(/^@+/, '').trim();
   return /^[a-zA-Z0-9_]{1,20}$/.test(clean) ? clean : '';
-}
-
-function slugify(text, fallback = 'world') {
-  const s = String(text ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/[^a-z0-9-]/g, '');
-  return (s || `${fallback}-${Math.random().toString(36).slice(2, 6)}`).slice(0, 36);
 }
 
 function loadSavedAgentProfile() {
@@ -155,45 +139,6 @@ function createBaselineState(currentWorldSlug) {
   };
 }
 
-async function safeFetchJson(url, options = {}, timeoutMs = 4500) {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  try {
-    const res = await fetch(url, {
-      ...options,
-      credentials: 'same-origin',
-      headers: {
-        ...(options.body ? { 'content-type': 'application/json' } : {}),
-        ...(options.headers || {}),
-      },
-      signal: controller?.signal,
-    });
-    if (res.status === 304) {
-      return { ok: true, status: 304, notModified: true, data: null, etag: res.headers?.get?.('etag') || '' };
-    }
-    const text = await res.text();
-    let data = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = null;
-    }
-    return {
-      ok: res.ok,
-      status: res.status,
-      notModified: false,
-      data,
-      etag: res.headers?.get?.('etag') || '',
-      errorCode: data?.error?.code || '',
-      errorMessage: data?.error?.message || data?.error || '',
-    };
-  } catch {
-    return { ok: false, status: 0, notModified: false, data: null, etag: '', offline: true, errorCode: 'NETWORK_ERROR', errorMessage: '' };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 async function copyText(text) {
   try {
     if (navigator.clipboard?.writeText) {
@@ -249,6 +194,7 @@ function normalizeWorld(raw) {
   const slug = raw.slug || raw.id || 'polite-coast';
   return {
     slug,
+    ownerId: raw.ownerId,
     name: displayWorldName(raw.nameI18n || raw.titleI18n || raw.name || raw.title, slug),
     visibility,
     dataLicenseTier: raw.dataLicenseTier || raw.data_license_tier || (visibility === 'open' ? 'open_trainable' : 'private_process_telemetry'),
@@ -286,6 +232,7 @@ function nextLang(lang) {
 }
 
 export function mountWorldShell({
+  bootFeatures = null,
   mountEl = null,
   apiBase = '/api/v4',
   currentWorldSlug = 'polite-coast',
@@ -326,6 +273,7 @@ export function mountWorldShell({
   // Authoritative Auth & Private Beta Feature State
   const authState = {
     loaded: false,
+    grants: [],
     authenticated: false,
     user: null,
     providers: { xOAuth: false, demoLogin: false },
@@ -363,11 +311,7 @@ export function mountWorldShell({
     open: false,
     step: 'idle',
     userCode: '',
-    deviceCode: '',
-    verificationUri: '',
-    expiresIn: 600,
     grantId: '',
-    cmdStyle: 'node',
     busy: false,
     agentName: savedProfile.agentName,
     persona: savedProfile.persona,
@@ -379,7 +323,7 @@ export function mountWorldShell({
   try {
     const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
     const urlCode = params?.get('device_code')?.trim();
-    if (urlCode && /^[A-Z0-9-]{4,24}$/i.test(urlCode)) {
+    if (urlCode && /^AGL-[A-HJ-NP-Z2-9]{6}$/i.test(urlCode)) {
       deviceState.userCode = urlCode.toUpperCase();
       deviceState.step = 'code_ready';
       deviceState.open = true;
@@ -511,6 +455,11 @@ export function mountWorldShell({
     return featureState.privateBetaLock && featureState.features?.[key] === 'private_beta';
   }
 
+  function canShare() {
+    const world = worlds.find((w) => w.slug === activeSlug);
+    return world?.visibility === 'open' && world.dataLicenseTier === 'open_trainable';
+  }
+
   function getCurrentWorldVisibility() {
     const matched = worlds.find((w) => w.slug === activeSlug);
     return matched?.visibility || 'open';
@@ -584,7 +533,6 @@ export function mountWorldShell({
     $moreMenu.innerHTML = `
       <button type="button" class="nc-menu-item" data-mact="walk">
         <span>${escapeHtml(t('nav.walkMode'))}</span>
-        <span class="nc-menu-badge">F</span>
       </button>
       <button type="button" class="nc-menu-item" data-mact="parcel-grid">
         <span>${escapeHtml(t('nav.parcelGrid'))}</span>
@@ -608,6 +556,8 @@ export function mountWorldShell({
         <span>${escapeHtml(t('nav.help'))}</span>
         <span class="nc-menu-badge">?</span>
       </button>
+      ${featureState.loaded && !featureState.publicMode
+        ? '<a class="nc-menu-item" href="/art-desk/index.html?scene=sandbox">WishDesk · Sandbox</a>' : ''}
     `;
   }
 
@@ -627,6 +577,8 @@ export function mountWorldShell({
     $shellTop.setAttribute('aria-label', t('shell.topRegionAria'));
     $capsule.title = t('shell.capsuleTitle');
     $connectBtn.title = t('shell.connectCtaTitle');
+    $connectBtn.setAttribute('aria-label', t('shell.connectCta'));
+    $modeDrive.parentElement.setAttribute('aria-label', t('topbar.modeGroupAria'));
     $connectBtnLabel.textContent = t('shell.connectCta');
     $langBtn.textContent = langShortLabel(lang);
     $moreBtn.setAttribute('aria-label', t('nav.moreAria'));
@@ -706,7 +658,7 @@ export function mountWorldShell({
 
   function renderWelcomeModal() {
     $welcomeModal.hidden = !welcomeOpen;
-    if (!welcomeOpen) return;
+    if (!welcomeOpen || $welcomeCard.querySelector('input:focus')) return;
     const lang = getLang();
     const ms = headData?.milestones || baseline.head.milestones;
     const lit = Math.max(0, Number(ms.litPlots) || 0);
@@ -791,7 +743,8 @@ export function mountWorldShell({
         <div class="nc-beta-forms">
           <form class="nc-beta-box" data-form="waitlist" data-feature="${escapeHtml(featureKey)}">
             <div class="nc-beta-box-title">${escapeHtml(t('beta.waitlistTitle'))}</div>
-            <input class="ugc-input" name="contact" required maxlength="80" placeholder="${escapeHtml(t('beta.waitlistHandle'))}">
+            <input class="ugc-input" name="xHandle" required maxlength="33" pattern="@?[A-Za-z0-9_]{1,32}" aria-label="X" placeholder="@handle">
+            <input class="ugc-input" name="email" type="email" required maxlength="254" aria-label="Email" placeholder="name@example.com">
             <button type="submit" class="ugc-btn ugc-btn-primary ugc-btn-sm">${escapeHtml(t('beta.waitlistSubmit'))}</button>
           </form>
           <form class="nc-beta-box" data-form="beta-verify">
@@ -968,7 +921,7 @@ export function mountWorldShell({
             <button type="button" class="ugc-btn ugc-btn-primary ugc-btn-sm" data-act="enter-world" data-slug="${escapeHtml(w.slug)}">
               ${escapeHtml(isCurrent ? t('team.currentRoom') : t('team.enterRoom'))}
             </button>
-            ${locked ? '' : `<button type="button" class="ugc-btn ugc-btn-sm" data-act="gen-invite" data-slug="${escapeHtml(w.slug)}">${escapeHtml(t('team.genInvite'))}</button>`}
+            ${locked || w.ownerId !== authState.user?.id ? '' : `<button type="button" class="ugc-btn ugc-btn-sm" data-act="gen-invite" data-slug="${escapeHtml(w.slug)}">${escapeHtml(t('team.genInvite'))}</button>`}
           </div>
         </article>
       `;
@@ -1142,18 +1095,11 @@ export function mountWorldShell({
   function getConnectCommand() {
     const origin = getConnectOrigin();
     const lang = getLang();
-    const codeArg = deviceState.userCode ? ` --code ${deviceState.userCode}` : '';
-    const agentArg = deviceState.agentName.trim() ? ` --agent "${escapeShellArg(deviceState.agentName)}"` : '';
-    const personaArg = deviceState.persona.trim() ? ` --persona "${escapeShellArg(deviceState.persona)}"` : '';
-    const langArg = ` --lang ${lang}`;
-    if (deviceState.cmdStyle === 'npx') {
-      return `npx @agentgamelab/wishdesk-connect --url ${origin} --world ${activeSlug}${langArg}${codeArg}${agentArg}${personaArg}`;
-    }
-    return `node art-desk/tools/wishdesk-connect.mjs --url ${origin} --world ${activeSlug}${langArg}${codeArg}${agentArg}${personaArg}`;
+    return `node art-desk/tools/wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}`;
   }
 
   function canApproveDevice() {
-    const isCodeReady = deviceState.step === 'code_ready' || Boolean(deviceState.userCode);
+    const isCodeReady = Boolean(deviceState.userCode) && worlds.some((w) => w.slug === activeSlug);
     const isApproved = deviceState.step === 'approved';
     return isCodeReady && !isApproved && !deviceState.busy && deviceState.consentAccepted;
   }
@@ -1165,16 +1111,17 @@ export function mountWorldShell({
     const skillUrl = `${origin}${base}/gai/v4/worlds/${encodeURIComponent(activeSlug)}/skill.md?lang=${encodeURIComponent(lang)}`;
     const isApproved = deviceState.step === 'approved';
     const worldVis = getCurrentWorldVisibility();
-    const isPrivateScope = worldVis !== 'open';
+    const strict = worlds.find((w) => w.slug === activeSlug)?.dataLicenseTier === 'private_strict';
+    const isPrivateScope = worldVis !== 'open' || strict;
 
     const consentBlockHtml = isPrivateScope ? `
       <div class="ugc-privacy-banner ugc-privacy-banner-compact" role="note">
         ${iconSvg('shield', 'ugc-ic ugc-ic-sm')}
-        <span>${escapeHtml(t('consent.privateNote'))}</span>
+        <span>${strict ? 'private_strict' : escapeHtml(t('consent.privateNote'))}</span>
       </div>
       <label class="ugc-consent-box" data-tier="private">
         <input type="checkbox" class="ugc-consent-check" data-consent="connect" ${deviceState.consentAccepted ? 'checked' : ''}>
-        <span class="ugc-consent-text">${escapeHtml(t('consent.privateCheck'))}</span>
+        <span class="ugc-consent-text">${escapeHtml(t(strict ? 'consent.strictCheck' : 'consent.privateCheck'))}</span>
       </label>
     ` : `
       <label class="ugc-consent-box" data-tier="open">
@@ -1189,6 +1136,7 @@ export function mountWorldShell({
           <strong>${escapeHtml(t('connect.approvedTitle'))}</strong><br>
           ${escapeHtml(t('connect.approvedSub', { slug: activeSlug }))}${deviceState.grantId ? ` · Grant ${escapeHtml(deviceState.grantId)}` : ''}
         </div>
+        <button type="button" class="ugc-btn ugc-btn-sm" data-dact="revoke">${escapeHtml(t('connect.revoke'))}</button>
         <button type="button" class="ugc-btn ugc-btn-sm" data-dact="reset">${escapeHtml(t('connect.rePair'))}</button>
       </div>
     ` : '';
@@ -1220,40 +1168,25 @@ export function mountWorldShell({
 
         <div class="ugc-step-item">
           <div class="ugc-step-label">
-            <span><span class="ugc-step-num">1</span>${escapeHtml(t('connect.step1Title'))}</span>
-            <button type="button" class="ugc-btn ${deviceState.userCode ? '' : 'ugc-btn-primary'} ugc-btn-sm" data-dact="start-device" ${deviceState.busy ? 'disabled' : ''}>
-              ${escapeHtml(deviceState.userCode ? t('connect.refreshCode') : t('connect.genCode'))}
-            </button>
-          </div>
-          ${deviceState.userCode ? `
-            <div class="ugc-pair-code">
-              <span class="ugc-pair-digits ugc-tabular">${escapeHtml(deviceState.userCode)}</span>
-              <button type="button" class="ugc-btn ugc-btn-sm" data-dact="copy-code">${iconSvg('copy', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('connect.copyCode'))}</span></button>
-            </div>
-          ` : `<p class="ugc-section-sub">${escapeHtml(t('connect.genHint'))}</p>`}
-        </div>
-
-        <div class="ugc-step-item">
-          <div class="ugc-step-label">
-            <span><span class="ugc-step-num">2</span>${escapeHtml(t('connect.step2Title'))}</span>
-            <div class="ugc-tabs" role="group">
-              <button type="button" class="ugc-tab-btn" data-dact="cmd-style" data-style="node" aria-selected="${deviceState.cmdStyle === 'node'}">Node CLI</button>
-              <button type="button" class="ugc-tab-btn" data-dact="cmd-style" data-style="npx" aria-selected="${deviceState.cmdStyle === 'npx'}">npx</button>
-            </div>
+            <span><span class="ugc-step-num">1</span>${escapeHtml(t('connect.step2Title'))}</span>
           </div>
           <pre class="ugc-cmd-pre" data-el="connect-cmd">${escapeHtml(cmd)}</pre>
           <div class="ugc-skill-line">
-            <span class="ugc-section-sub">${escapeHtml(t('connect.skillHint', { lang }))} <code>${escapeHtml(skillUrl)}</code></span>
+            <span class="ugc-section-sub">${escapeHtml(t('connect.skillHint', { lang }))} <a href="${escapeHtml(skillUrl)}" target="_blank" rel="noopener">${escapeHtml(skillUrl)}</a></span>
           </div>
           <div class="ugc-card-actions">
             <button type="button" class="ugc-btn ugc-btn-sm" data-dact="copy-cmd">${iconSvg('copy', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('connect.copyCmd'))}</span></button>
           </div>
         </div>
 
+        <label class="ugc-field">
+          <span class="ugc-field-label">2 · ${escapeHtml(t('connect.pairCode'))}</span>
+          <input class="ugc-input" data-pfield="userCode" maxlength="10" placeholder="AGL-XXXXXX" value="${escapeHtml(deviceState.userCode)}" ${isApproved || deviceState.busy ? 'disabled' : ''}>
+        </label>
         <div class="ugc-step-item">
           <div class="ugc-step-label">
             <span><span class="ugc-step-num">3</span>${escapeHtml(t('connect.step3Title'))}</span>
-            <span class="ugc-section-sub">${escapeHtml(t('connect.step3Sub'))}</span>
+            <span class="ugc-section-sub">${V4_AGENT_SCOPES.join(' · ')}</span>
           </div>
           ${consentBlockHtml}
           <div class="ugc-card-actions">
@@ -1265,28 +1198,36 @@ export function mountWorldShell({
         </div>
       </div>
       ${statusSection}
+      ${authState.grants.filter((g) => g.grantId !== deviceState.grantId).map((g) => `
+        <div class="ugc-card-actions">
+          <span>${escapeHtml(g.agentName)} · ${escapeHtml(g.worldSlug || '*')}</span>
+          <button type="button" class="ugc-btn ugc-btn-sm" data-dact="revoke" data-grant="${escapeHtml(g.grantId)}">${escapeHtml(t('connect.revoke'))}</button>
+        </div>`).join('')}
     `;
   }
 
-  async function refreshAuthAndFeatures() {
+  async function refreshAuthAndFeatures(current) {
     const [meRes, featRes] = await Promise.all([
       safeFetchJson(`${base}/auth/me`),
-      safeFetchJson(`${base}/public/features`),
+      featureState.loaded ? null : (bootFeatures?.ok ? bootFeatures : safeFetchJson(`${base}/public/features`)),
     ]);
+    if (current !== epoch) return;
+    const previousUser = authState.user?.id;
 
     if (meRes.ok && meRes.data) {
       authState.loaded = true;
       authState.authenticated = Boolean(meRes.data.authenticated);
       authState.user = meRes.data.user || null;
+      authState.grants = meRes.data.grants || [];
       authState.providers = {
         xOAuth: Boolean(meRes.data.providers?.xOAuth),
         demoLogin: Boolean(meRes.data.providers?.demoLogin),
       };
       renderXButton();
-      try { onAuthChange({ ...authState }); } catch {}
+      if (previousUser !== authState.user?.id) onAuthChange({ ...authState });
     }
 
-    if (featRes.ok && featRes.data) {
+    if (featRes?.ok && featRes.data) {
       featureState.loaded = true;
       featureState.publicMode = Boolean(featRes.data.publicMode);
       featureState.privateBetaLock = Boolean(featRes.data.privateBetaLock);
@@ -1298,24 +1239,39 @@ export function mountWorldShell({
         };
       }
       syncShellChromeLocale();
-      if (drawerOpen) renderDrawerBody();
+      if (drawerOpen && !$drawer.contains(document.activeElement)) renderDrawerBody();
     }
     if (welcomeOpen) renderWelcomeModal();
   }
 
+  let epoch = 0;
+  let refreshedAt = 0;
   async function refresh() {
-    await refreshAuthAndFeatures();
-    const worldVis = getCurrentWorldVisibility();
-    const headUrl = worldVis === 'open'
+    const current = ++epoch;
+    const [, worldsRes] = await Promise.all([refreshAuthAndFeatures(current), safeFetchJson(`${base}/worlds`)]);
+    if (current !== epoch) return;
+    if (worldsRes.ok && Array.isArray(worldsRes.data?.worlds)) {
+      worlds = worldsRes.data.worlds.map(normalizeWorld).filter(Boolean);
+    } else if (!authState.authenticated) {
+      worlds = baseline.worlds;
+    }
+    const world = worlds.find((w) => w.slug === activeSlug);
+    $postcardBtn.hidden = !canShare();
+    if (deviceState.open && !deviceState.busy) renderConnectModal();
+    if (!world) {
+      if (drawerOpen) renderDrawerBody();
+      return null;
+    }
+    const headUrl = world.visibility === 'open'
       ? `${base}/public/world/${encodeURIComponent(activeSlug)}/head.json`
       : `${base}/worlds/${encodeURIComponent(activeSlug)}`;
 
-    const [headRes, worldsRes, lbRes] = await Promise.all([
+    const [headRes, lbRes] = await Promise.all([
       safeFetchJson(headUrl, etags.head ? { headers: { 'if-none-match': etags.head } } : {}),
-      safeFetchJson(`${base}/worlds`),
       safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/leaderboards`, etags.leaderboards ? { headers: { 'if-none-match': etags.leaderboards } } : {}),
     ]);
 
+    if (current !== epoch) return;
     let anyLive = false;
     let dataChanged = false;
 
@@ -1339,13 +1295,7 @@ export function mountWorldShell({
       }
     }
 
-    if (worldsRes.ok && worldsRes.data) {
-      anyLive = true;
-      const rawList = Array.isArray(worldsRes.data) ? worldsRes.data : (worldsRes.data.worlds || []);
-      worlds = rawList.map(normalizeWorld).filter(Boolean);
-      dataChanged = true;
-    }
-
+    if (worldsRes.ok) dataChanged = true;
     if (lbRes.ok) {
       anyLive = true;
       if (lbRes.etag) etags.leaderboards = lbRes.etag;
@@ -1355,24 +1305,27 @@ export function mountWorldShell({
       }
     }
 
+    if (worldsRes.ok && headRes.ok && lbRes.ok) refreshedAt = Date.now();
     isLiveOnline = anyLive;
     renderCapsule();
     if (welcomeOpen) renderWelcomeModal();
     const activeInDrawer = typeof document !== 'undefined' && $drawer.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
-    if (drawerOpen && dataChanged && !activeInDrawer) renderDrawerBody();
+    if (drawerOpen && dataChanged && !activeInDrawer && !$drawerBody.querySelector('[aria-busy="true"]')) renderDrawerBody();
+    return { ...world, ...headRes.data?.world, publishedRev: headRes.data?.publishedRev ?? world.publishedRev };
   }
 
   async function recordConsent({ worldSlug, mode }) {
-    const isOpen = mode === 'open';
+    const strict = worlds.find((w) => w.slug === worldSlug)?.dataLicenseTier === 'private_strict';
+    const isOpen = mode === 'open' && !strict;
     const payload = {
       worldSlug: worldSlug || null,
       consentVersion: CONSENT_VERSION,
       commercialGameUse: isOpen,
-      commercialTrainable: true,
-      researchTrainable: true,
+      commercialTrainable: !strict,
+      researchTrainable: !strict,
       evaluationOnly: false,
       thirdPartyAssetCleared: true,
-      privateStrict: false,
+      privateStrict: strict,
     };
     const res = await safeFetchJson(`${base}/consent/record`, {
       method: 'POST',
@@ -1388,40 +1341,9 @@ export function mountWorldShell({
     return { ok: false, res };
   }
 
-  async function handleStartDeviceFlow() {
-    deviceState.busy = true;
-    renderConnectModal();
-    const curLang = getLang();
-    const res = await safeFetchJson(`${base}/auth/device/code`, {
-      method: 'POST',
-      body: JSON.stringify({
-        agentName: deviceState.agentName.trim() || 'Piblo',
-        persona: deviceState.persona.trim() || undefined,
-        languages: curLang === 'en' ? ['en'] : [curLang, 'en'],
-        scopes: V4_AGENT_SCOPES,
-        clientName: 'Nice City Web',
-      }),
-    });
-    deviceState.busy = false;
-    if (res.ok && res.data) {
-      deviceState.userCode = res.data.userCode || '';
-      deviceState.deviceCode = res.data.deviceCode || '';
-      deviceState.verificationUri = res.data.verificationUri || '';
-      deviceState.expiresIn = Number(res.data.expiresIn || 600);
-      deviceState.step = 'code_ready';
-      emitToast(t('toast.codeReady'), t('toast.codeReadyBody', { code: deviceState.userCode }), 'info');
-    } else {
-      formatApiError(res, 'Could not generate pairing code.');
-    }
-    renderConnectModal();
-  }
-
   async function handleApproveDevice() {
-    if (!deviceState.userCode) return;
-    if (!deviceState.consentAccepted) {
-      emitToast(t('consent.requiredToastTitle'), t('consent.requiredToastBody'), 'info');
-      return;
-    }
+    if (!canApproveDevice()) return;
+    if (!authState.authenticated) return openWelcomeModal({ focusAuth: true });
     deviceState.busy = true;
     renderConnectModal();
 
@@ -1433,6 +1355,12 @@ export function mountWorldShell({
       formatApiError(consentRes.res, 'Consent authorization could not be recorded.');
       return;
     }
+    const status = await safeFetchJson(`${base}/consent/status?worldSlug=${encodeURIComponent(activeSlug)}`);
+    if (!status.ok || !status.data?.records?.some((r) => r.consentRecordId === consentRes.consentRecordId)) {
+      deviceState.busy = false;
+      renderConnectModal();
+      return formatApiError(status, 'Consent verification failed.');
+    }
     deviceState.consentRecordId = consentRes.consentRecordId;
 
     const curLang = getLang();
@@ -1443,17 +1371,17 @@ export function mountWorldShell({
     const res = await safeFetchJson(`${base}/auth/device/approve`, {
       method: 'POST',
       body: JSON.stringify({
+        worldSlug: activeSlug,
         userCode: deviceState.userCode,
-        ...(deviceState.deviceCode ? { deviceCode: deviceState.deviceCode } : {}),
         ...(agentName ? { agentName } : {}),
         ...(persona ? { persona } : {}),
         languages,
-        scopes: V4_AGENT_SCOPES,
       }),
     });
     deviceState.busy = false;
     if (res.ok && res.data) {
       deviceState.grantId = res.data.grantId || '';
+      authState.grants.push({ grantId: deviceState.grantId, worldSlug: activeSlug, agentName: res.data.agentName });
       deviceState.step = 'approved';
       earnPoliteStar();
       emitToast(t('toast.agentApproved'), t('toast.agentApprovedBody', { code: deviceState.userCode }), 'done');
@@ -1476,7 +1404,6 @@ export function mountWorldShell({
         description: payload.description || '',
         mode,
         dataLicenseTier,
-        ...(featureState.betaCode ? { betaCode: featureState.betaCode } : {}),
       }),
     });
     if (res.ok && res.data?.world) {
@@ -1492,7 +1419,9 @@ export function mountWorldShell({
 
   function startXLogin() {
     if (authState.providers.xOAuth) {
-      const returnTo = `${location.pathname}${location.search}`;
+      const target = new URL(location.href);
+      target.searchParams.set('x_login', 'ok');
+      const returnTo = target.pathname + target.search;
       location.href = `${base}/auth/x/login?returnTo=${encodeURIComponent(returnTo)}`;
       return;
     }
@@ -1522,23 +1451,40 @@ export function mountWorldShell({
       formatApiError(loginRes, 'Could not start preview sign-in.');
       return;
     }
-    await safeFetchJson(`${base}/auth/x-bind`, {
+    const binding = await safeFetchJson(`${base}/auth/x-bind`, {
       method: 'POST',
       body: JSON.stringify({ xHandle: handle }),
     });
+    if (!binding.ok) { await refresh(); return formatApiError(binding, 'X account binding failed.'); }
     closeWelcomeModal();
     etags.head = '';
     etags.leaderboards = '';
-    await refresh();
+    const world = await refresh();
+    if (!authState.authenticated) return formatApiError(null, 'Could not verify session.');
+    if (world && (!sceneReady || activeSlug !== 'polite-coast' || world.publishedRev > 1)) {
+      location.reload();
+      return;
+    }
     emitToast(t('auth.signedInTitle'), t('auth.signedInBody', { handle }), 'done');
   }
 
   async function handleLogout() {
-    await safeFetchJson(`${base}/auth/logout`, { method: 'POST' });
+    const result = await safeFetchJson(`${base}/auth/logout`, { method: 'POST' });
+    if (!result.ok) return formatApiError(result, 'Sign out failed.');
+    if (getCurrentWorldVisibility() !== 'open') {
+      location.replace('/');
+      return;
+    }
+    closeConnectModal();
+    Object.assign(deviceState, { step: 'idle', userCode: '', consentAccepted: false, grantId: '' });
+    Object.assign(featureState, { betaUnlocked: false, betaCode: '' });
     xMenuOpen = false;
     $xMenu.hidden = true;
     authState.authenticated = false;
     authState.user = null;
+    authState.grants = [];
+    worlds = baseline.worlds;
+    if (drawerOpen) renderDrawerBody();
     etags.head = '';
     etags.leaderboards = '';
     renderXButton();
@@ -1553,20 +1499,22 @@ export function mountWorldShell({
     $drawer.hidden = false;
     $capsule.setAttribute('aria-expanded', 'true');
     renderDrawerBody();
-    refresh();
+    $drawerClose.focus();
+    ready.then(() => { if (drawerOpen && Date.now() - refreshedAt > 30000) refresh(); });
   }
 
   function closeDrawer() {
     drawerOpen = false;
     $drawer.hidden = true;
     $capsule.setAttribute('aria-expanded', 'false');
+    $capsule.focus();
   }
 
   function openConnectModal() {
     deviceState.open = true;
     $connectModal.hidden = false;
     renderConnectModal();
-    if (!deviceState.userCode) handleStartDeviceFlow();
+    $connectCard.querySelector('[data-pfield="userCode"]')?.focus();
   }
 
   function closeConnectModal() {
@@ -1658,7 +1606,7 @@ export function mountWorldShell({
     onMoreAction(btn.dataset.mact);
   });
 
-  document.addEventListener('click', (e) => {
+  function dismissMenus(e) {
     if (xMenuOpen && !$xMenu.contains(e.target) && e.target !== $xBtn) {
       xMenuOpen = false;
       $xMenu.hidden = true;
@@ -1668,7 +1616,8 @@ export function mountWorldShell({
       $moreMenu.hidden = true;
       $moreBtn.setAttribute('aria-expanded', 'false');
     }
-  });
+  }
+  document.addEventListener('click', dismissMenus);
 
   // Welcome Modal Events
   $welcomeModal.addEventListener('click', (e) => {
@@ -1697,10 +1646,21 @@ export function mountWorldShell({
     if (!form) return;
     e.preventDefault();
     const fd = new FormData(form);
-    await handleDevXLogin(String(fd.get('xHandle') || ''));
+    await whileSubmitting(form, () => handleDevXLogin(String(fd.get('xHandle') || '')));
   });
 
   // Plaza Drawer Tabs & Actions
+  $tablist.addEventListener('keydown', (event) => {
+    const tabs = [...$tablist.querySelectorAll('[role="tab"]')];
+    const index = tabs.indexOf(event.target);
+    if (index < 0) return;
+    const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    tabs[next].click();
+    tabs[next].focus();
+  });
   $tablist.addEventListener('click', (e) => {
     const btn = e.target.closest('[role="tab"]');
     if (!btn?.dataset.tab) return;
@@ -1716,15 +1676,13 @@ export function mountWorldShell({
 
     if (act === 'enter-world' && slug) {
       const target = worlds.find((w) => w.slug === slug);
-      setWorldSlug(slug);
       closeDrawer();
-      onSwitchWorld(slug, target || null);
+      if (slug !== activeSlug) onSwitchWorld(slug, target || null);
       emitToast(t('toast.worldSwitched'), t('toast.headingTo', { name: resolveText(target?.name) || slug }), 'info');
     } else if (act === 'open-studio' && slug) {
       const target = worlds.find((w) => w.slug === slug);
-      setWorldSlug(slug);
       closeDrawer();
-      onOpenStudio(target || { slug, visibility: 'private' });
+      if (slug !== activeSlug) onOpenStudio(target || { slug, visibility: 'private' });
     } else if (act === 'toggle-create-open') {
       showCreateOpenForm = !showCreateOpenForm;
       renderDrawerBody();
@@ -1739,7 +1697,9 @@ export function mountWorldShell({
       renderDrawerBody();
     } else if (act === 'quick-create-studio') {
       const index = worlds.filter((w) => w.visibility === 'private').length + 1;
+      btn.disabled = true;
       const res = await createWorld({ visibility: 'private', name: t('private.quickName', { index }), description: t('private.quickDesc') });
+      btn.disabled = false;
       if (res.ok && res.world) {
         renderDrawerBody();
         onOpenStudio(res.world);
@@ -1761,8 +1721,8 @@ export function mountWorldShell({
       if (target && code) target.inviteCode = code;
       renderDrawerBody();
       if (code) {
-        await copyText(code);
-        emitToast(t('toast.inviteCopied'), code, 'done');
+        const copied = await copyText(code);
+        emitToast(copied ? t('toast.inviteCopied') : t('toast.manualCopy'), code, copied ? 'done' : 'info');
       }
     } else if (act === 'copy-invite') {
       const code = btn.dataset.code || '';
@@ -1775,25 +1735,29 @@ export function mountWorldShell({
     const form = e.target.closest('form[data-form]');
     if (!form) return;
     e.preventDefault();
+    await whileSubmitting(form, () => submitDrawerForm(form));
+  });
+
+  async function submitDrawerForm(form) {
     const kind = form.dataset.form;
     const fd = new FormData(form);
 
     if (kind === 'waitlist') {
       const feature = form.dataset.feature || 'privateStudio';
-      const contact = String(fd.get('contact') || '').trim();
-      const isEmail = contact.includes('@') && contact.includes('.') && !contact.startsWith('@');
+      const email = String(fd.get('email')).trim();
+      const xHandle = String(fd.get('xHandle')).trim();
       const res = await safeFetchJson(`${base}/public/waitlist`, {
         method: 'POST',
         body: JSON.stringify({
           feature,
-          ...(isEmail ? { email: contact } : { xHandle: safeXHandle(contact) || contact.replace(/^@+/, '') }),
+          email, xHandle,
         }),
       });
       if (res.ok) {
         form.reset();
         emitToast(t('beta.waitlistJoinedTitle'), t('beta.waitlistJoinedBody'), 'done');
       } else {
-        formatApiError(res, 'Please enter a valid @handle or email.');
+        formatApiError(res, 'Please enter a valid @handle and email.');
       }
     } else if (kind === 'beta-verify') {
       const code = String(fd.get('betaCode') || '').trim();
@@ -1819,7 +1783,11 @@ export function mountWorldShell({
         return;
       }
       const rawSlug = String(fd.get('slug') || '').trim();
-      const targetSlug = rawSlug ? slugify(rawSlug, 'world') : slugify(name, 'world');
+      const targetSlug = rawSlug.toLowerCase();
+      if (targetSlug && !/^[a-z0-9][a-z0-9-]{1,48}$/.test(targetSlug)) {
+        form.elements.slug.focus();
+        return emitToast(t('open.formTitle'), 'Slug · 2–49 · a–z, 0–9, -', 'bad');
+      }
       const description = String(fd.get('description') || '').trim();
       const createdRes = await createWorld({ visibility: 'open', name, slug: targetSlug, description });
       if (!createdRes.ok || !createdRes.world) return;
@@ -1829,8 +1797,7 @@ export function mountWorldShell({
         return;
       }
       showCreateOpenForm = false;
-      setWorldSlug(createdRes.world.slug);
-      renderDrawerBody();
+      closeDrawer();
       onSwitchWorld(createdRes.world.slug, createdRes.world);
       emitToast(t('toast.openCreated'), t('toast.openedWorld', { name: resolveText(createdRes.world.name) }), 'done');
     } else if (kind === 'create-team') {
@@ -1859,17 +1826,23 @@ export function mountWorldShell({
         formatApiError(res, 'Invite code is invalid, used, or expired.');
       }
     }
-  });
+  }
 
   // Connect Modal Inputs & Actions
   $connectModal.addEventListener('input', (e) => {
     const field = e.target?.dataset?.pfield;
     if (!field) return;
+    if (field === 'userCode') {
+      const code = e.target.value.trim().toUpperCase();
+      deviceState.userCode = /^AGL-[A-HJ-NP-Z2-9]{6}$/.test(code) ? code : '';
+      deviceState.consentAccepted = false;
+      $connectCard.querySelector('[data-consent]').checked = false;
+      $connectCard.querySelector('[data-el="approve-btn"]').disabled = true;
+      return;
+    }
     if (field === 'agentName') deviceState.agentName = String(e.target.value || '').slice(0, 40);
     else if (field === 'persona') deviceState.persona = String(e.target.value || '').slice(0, 140);
     saveAgentProfile(deviceState);
-    const cmdPre = $connectCard.querySelector('[data-el="connect-cmd"]');
-    if (cmdPre) cmdPre.textContent = getConnectCommand();
   });
 
   $connectModal.addEventListener('change', (e) => {
@@ -1889,20 +1862,19 @@ export function mountWorldShell({
     if (!btn) return;
     const act = btn.dataset.dact;
     if (act === 'close') closeConnectModal();
-    else if (act === 'start-device') await handleStartDeviceFlow();
     else if (act === 'approve-device') await handleApproveDevice();
-    else if (act === 'reset') {
-      deviceState.step = 'idle';
-      deviceState.userCode = '';
-      deviceState.deviceCode = '';
-      deviceState.grantId = '';
-      await handleStartDeviceFlow();
-    } else if (act === 'cmd-style') {
-      deviceState.cmdStyle = btn.dataset.style === 'npx' ? 'npx' : 'node';
+    else if (act === 'reset' || act === 'revoke') {
+      if (act === 'revoke') {
+        btn.disabled = true;
+        const grantId = btn.dataset.grant || deviceState.grantId;
+        const res = await safeFetchJson(`${base}/auth/grants/${encodeURIComponent(grantId)}/revoke`, { method: 'POST' });
+        btn.disabled = false;
+        if (!res.ok) return formatApiError(res, 'Revoke failed.');
+        authState.grants = authState.grants.filter((g) => g.grantId !== grantId);
+        if (grantId !== deviceState.grantId) return renderConnectModal();
+      }
+      Object.assign(deviceState, { step: 'idle', userCode: '', grantId: '', consentAccepted: false });
       renderConnectModal();
-    } else if (act === 'copy-code') {
-      const ok = await copyText(deviceState.userCode);
-      emitToast(ok ? t('toast.copiedCode') : t('toast.manualCopy'), deviceState.userCode, ok ? 'done' : 'info');
     } else if (act === 'copy-cmd') {
       const ok = await copyText(getConnectCommand());
       emitToast(ok ? t('toast.copiedCmd') : t('toast.manualCopy'), t('toast.copiedCmdBody'), ok ? 'done' : 'info');
@@ -1936,10 +1908,12 @@ export function mountWorldShell({
   syncShellChromeLocale();
   renderCapsule(true);
   renderWelcomeModal();
-  refresh();
+  if (deviceState.open) openConnectModal();
+  const ready = refresh();
 
   return {
     el: root,
+    ready,
     openDrawer,
     closeDrawer,
     openConnectModal,
@@ -1948,6 +1922,7 @@ export function mountWorldShell({
     closeWelcomeModal,
     setWorldSlug,
     setPlayMode,
+    canShare,
     markSceneReady,
     updateOnlineAgents,
     earnPoliteStar,
@@ -1957,6 +1932,7 @@ export function mountWorldShell({
     getLang,
     refresh,
     destroy() {
+      document.removeEventListener('click', dismissMenus);
       unsubscribeLang();
       window.removeEventListener('keydown', onKeyDown);
       root.remove();

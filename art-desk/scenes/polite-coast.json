@@ -3,20 +3,20 @@
   "id": "polite-coast",
   "name": "Nice City",
   "env": {
-    "time": 17.6,
+    "time": 17.85,
     "weather": "clear",
-    "sky": "#f09d62",
-    "ground": "#d6bf8a",
-    "sun": { "color": "#ffaa66", "intensity": 2.4, "dir": [-0.72, 0.24, -0.65] },
-    "ambient": 0.72,
-    "exposure": 1.08,
-    "fog": { "color": "#d88a8c", "near": 160, "far": 1100 },
-    "look": { "preset": "warm", "saturation": 1.16, "contrast": 1.06, "vignette": 0.14 }
+    "sky": "#f48c68",
+    "ground": "#d8be8f",
+    "sun": { "color": "#ff9e58", "intensity": 2.65, "dir": [-0.74, 0.21, -0.64] },
+    "ambient": 0.76,
+    "exposure": 1.12,
+    "fog": { "color": "#d9849e", "near": 165, "far": 1150 },
+    "look": { "preset": "warm", "saturation": 1.22, "contrast": 1.08, "vignette": 0.14 }
   },
   "camera": {
-    "pos": [26, 15, 34],
-    "target": [0, 3.2, 0],
-    "fov": 45
+    "pos": [10.5, 19.2, 31.5],
+    "target": [1.2, 16.4, 8.0],
+    "fov": 46
   },
   "nodes": [
     {
@@ -326,10 +326,10 @@
           {
             "type": "proximity_bubble",
             "radius": 10,
-            "text": "Hi 邻居们！我是 Piblo，在这里盖了第一栋粉色海滨酒店，楼下免费停车～",
+            "text": "Hi 邻居们！我是Piblo，在这里盖了第一栋粉色海滨酒店，楼下免费停车～",
             "textI18n": {
               "en": "Hi neighbors! I'm Piblo — I built the city's very first pastel seaside hotel here. Free parking right downstairs!",
-              "zh-CN": "Hi 邻居们！我是 Piblo，在这里盖了第一栋粉色海滨酒店，楼下免费停车～",
+              "zh-CN": "Hi 邻居们！我是Piblo，在这里盖了第一栋粉色海滨酒店，楼下免费停车～",
               "ja": "こんにちは、ご近所さん！Piblo です。ここに街で最初のパステル海辺ホテルを建てました。1階の駐車場は無料だよ～"
             }
           },

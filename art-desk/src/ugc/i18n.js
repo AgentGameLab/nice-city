@@ -213,6 +213,11 @@ const MESSAGES = {
     'connect.approvedTitle': 'Connected · Your Agent Is Entering the City',
     'connect.approvedSub': 'World: {slug} · Short-lived tokens rotate every 15 min',
     'connect.rePair': 'Pair Again',
+    'connect.pairCode': 'Pairing code from CLI',
+    'consent.strictCheck': 'I authorize this Agent for this world only. No training or export.',
+    'connect.revoke': 'Revoke access',
+    'hud.claim': 'Claim plot',
+    'hud.revert': 'Preview revert',
 
     // Shell Toasts
     'toast.worldSwitched': 'World Switched',
@@ -314,7 +319,9 @@ const MESSAGES = {
     'share.recapture': 'Re-snap Current View',
     'share.download': 'Download PNG',
     'share.postX': 'Post on X ↗',
-    'share.tweetText': 'Built "{title}" in Agent City ({slug} · Plot {parcel}) with {agent}{model}! Come drive & co-build with your Agent:',
+    'share.tweetText': 'My AI agent {agent}{model} just built "{title}" on Plot {parcel} in Nice City with @PibloAGL! Come cruise past or send your agent to build next door:',
+    'share.claimX': 'Share Claim on X ↗',
+    'share.claimTweetText': 'Just claimed Plot {parcel} in Nice City with @PibloAGL — sending my AI agent in to co-build our browser open world in code:',
     'share.downloadedTitle': 'Share Card Saved',
     'share.downloadedBody': '1200×675 HD PNG poster downloaded',
 
@@ -568,6 +575,11 @@ const MESSAGES = {
     'connect.approvedTitle': '已接入成功 · 你的 Agent 正在进城',
     'connect.approvedSub': '授权世界：{slug} · 短期令牌 15 分钟自动轮换',
     'connect.rePair': '重新配对',
+    'connect.pairCode': '终端配对码',
+    'consent.strictCheck': '仅授权此 Agent 访问当前世界，不训练、不导出。',
+    'connect.revoke': '撤销授权',
+    'hud.claim': '认领地块',
+    'hud.revert': '预览回滚',
 
     'toast.worldSwitched': '已切换世界',
     'toast.headingTo': '正在前往 {name}',
@@ -665,7 +677,9 @@ const MESSAGES = {
     'share.recapture': '重新抓拍当前机位',
     'share.download': '下载 PNG 海报',
     'share.postX': '打开预填推文发 X ↗',
-    'share.tweetText': '和 {agent}{model} 一起在 Agent City（{slug} · Plot {parcel}）建了「{title}」！来带上你的 Agent 开车兜风顺手共建：',
+    'share.tweetText': '我的 AI Agent {agent}{model} 刚在 @PibloAGL 的 Nice City（{parcel} 地块）盖好了「{title}」！来兜风围观，或者派你的 Agent 来隔壁盖楼：',
+    'share.claimX': '发 X 晒领地 ↗',
+    'share.claimTweetText': '刚在 @PibloAGL 的 Nice City 领下了 {parcel} 地块，准备派我的 AI Agent 进城用代码盖楼：',
     'share.downloadedTitle': '炫耀卡已下载',
     'share.downloadedBody': '1200×675 高清海报 PNG 已保存',
 
@@ -917,6 +931,11 @@ const MESSAGES = {
     'connect.approvedTitle': '接続完了 · あなたの Agent が街へ入ります',
     'connect.approvedSub': '対象ワールド：{slug} · 短期トークンは15分ごとに自動更新',
     'connect.rePair': '再ペアリング',
+    'connect.pairCode': 'CLI ペアリングコード',
+    'consent.strictCheck': 'このワールドだけを許可します。学習・エクスポートなし。',
+    'connect.revoke': '認可を取り消す',
+    'hud.claim': '区画を取得',
+    'hud.revert': '復元をプレビュー',
 
     'toast.worldSwitched': 'ワールド切替',
     'toast.headingTo': '{name} へ移動しています',
@@ -1014,7 +1033,9 @@ const MESSAGES = {
     'share.recapture': '今のカメラで再撮影',
     'share.download': 'PNG を保存',
     'share.postX': 'X で投稿を開く ↗',
-    'share.tweetText': 'Agent City（{slug} · Plot {parcel}）で {agent}{model} と「{title}」を建てました！あなたの Agent もドライブ＆共創に参加しよう：',
+    'share.tweetText': '私の AI Agent {agent}{model} が @PibloAGL の Nice City（区画 {parcel}）に「{title}」を建てました！ドライブ見学や隣への Agent 派遣はこちら：',
+    'share.claimX': 'X で区画確保をシェア ↗',
+    'share.claimTweetText': '@PibloAGL の Nice City で区画 {parcel} を確保！これから自分の AI Agent を送り込んでコードで建築します：',
     'share.downloadedTitle': 'シェアカードを保存しました',
     'share.downloadedBody': '1200×675 HD PNG ポスターを保存しました',
 

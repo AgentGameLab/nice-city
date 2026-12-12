@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
+import { atomicWrite } from './common.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -384,6 +384,7 @@ function loadPoliteCoastSeed(customLoader) {
           attribution: {
             agentId: 'xiaomeng',
             agentName: 'Piblo',
+            agentNameI18n: PIBLO_NAME_I18N,
             modelDeclared: 'Claude',
             ownerId: 'u_ameng',
             ownerName: 'A梦',
@@ -487,44 +488,160 @@ export function createUgcStore(options = {}) {
     activeAgentPresence: new Map(), // `${slug}:${agentId}` -> { worldSlug, agentId, agentName, ownerHandle, parcelId, center, color, bubble, bubbleI18n, updatedAt }
     recentBuilds: new Map(), // slug -> Array<{ commitId, chunkId, nodeIds, title, ts }>
     worldModelStats: new Map(), // `${worldSlug}:${modelDeclared}` -> { attempts, successes, undoes }
+    worldVersions: new Map(),
     consentRecords: new Map(), // consentRecordId -> { id, userId, worldId, worldSlug, worldMode, dataLicenseTier, consentVersion, commercialGameUse, commercialTrainable, researchTrainable, evaluationOnly, thirdPartyAssetCleared, publicViewable, platformInternalUse, redistributionAllowed, privateStrict, withdrawnAt, createdAt }
   };
 
-  // L0/L1 热路径索引与零拷贝预序列化 Buffer 缓存（严格按版本号失效，不写入持久化快照）
+  // 以下派生索引与预序列化 Buffer 均不持久化，逻辑版本随 state 恢复。
   const litPlotCounts = new Map(); // slug -> integer
   const workDynamicLikeCounts = new Map(); // `${slug}:${workId}` -> integer
-  const worldVersions = new Map(); // slug -> { head, pulse, lb }
+  const worldChunkNodes = new Map();
+  const worldChunks = new Map();
+  const deltaWindows = new Map();
+  const rankingRows = new Map();
+  const contributorTotals = new Map();
+  const nextExpiry = new Map();
+  const nodeOrder = new WeakMap();
+  let ordinal = 0;
+
+  function indexNode(slug, node, previous) {
+    let chunks = worldChunkNodes.get(slug);
+    if (!chunks) worldChunkNodes.set(slug, chunks = new Map());
+    const id = node && extractNodeChunkId(node);
+    if (!previous && !node) return;
+    const order = previous ? nodeOrder.get(previous) : ++ordinal;
+    if (previous) {
+      const oldId = extractNodeChunkId(previous);
+      const old = chunks.get(oldId);
+      const i = old.indexOf(previous);
+      if (oldId === id) {
+        old[i] = node;
+        nodeOrder.set(node, order);
+        return;
+      }
+      old.splice(i, 1);
+      if (!old.length) chunks.delete(oldId);
+    }
+    if (!node) return;
+    nodeOrder.set(node, order);
+    let list = chunks.get(id);
+    if (!list) chunks.set(id, list = []);
+    if (!previous) {
+      list.push(node);
+      return;
+    }
+    // Map.set 保留原位置，跨块迁移按原序号插入。删除再创建则排到末尾。
+    let lo = 0, hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (nodeOrder.get(list[mid]) < order) lo = mid + 1;
+      else hi = mid;
+    }
+    list.splice(lo, 0, node);
+  }
+
+  function writeNode(slug, id, node) {
+    const key = `${slug}:${id}`;
+    indexNode(slug, node, state.nodes.get(key));
+    if (node) state.nodes.set(key, node);
+    else state.nodes.delete(key);
+  }
+
+  function indexChunk(chunk) {
+    let list = worldChunks.get(chunk.worldSlug);
+    if (!list) worldChunks.set(chunk.worldSlug, list = []);
+    list.push(chunk);
+  }
   const headCache = new Map(); // slug -> { version, data, buffer, byteLength, etag }
   const pulseCache = new Map(); // slug -> { version, tsBucket, data, buffer, byteLength, etag }
   const lbCache = new Map(); // slug -> { version, data, buffer, byteLength, etag }
   const skillCache = new Map(); // `${slug}\0${origin}\0${lang}` -> { version, lang, markdown, buffer, byteLength, etag }
 
   function ensureWorldVersions(slug) {
-    let v = worldVersions.get(slug);
+    let v = state.worldVersions.get(slug);
     if (!v) {
-      v = { head: 1, pulse: 1, lb: 1 };
-      worldVersions.set(slug, v);
+      v = { head: 1, pulse: 1, lb: 1, generatedAt: state.worlds.get(slug)?.publishedAt };
+      state.worldVersions.set(slug, v);
     }
     return v;
   }
 
   function bumpHead(slug) {
-    ensureWorldVersions(slug).head += 1;
+    const v = ensureWorldVersions(slug);
+    v.head += 1;
+    state.worldVersions.set(slug, v);
     headCache.delete(slug);
   }
 
   function bumpPulse(slug) {
-    ensureWorldVersions(slug).pulse += 1;
+    const v = ensureWorldVersions(slug);
+    v.pulse += 1;
+    state.worldVersions.set(slug, v);
     pulseCache.delete(slug);
   }
 
   function bumpLeaderboard(slug) {
-    ensureWorldVersions(slug).lb += 1;
+    const v = ensureWorldVersions(slug);
+    v.lb += 1;
+    // 同版本重编码必须逐字节相同，时间戳取版本生成时间。
+    v.generatedAt = nowIso();
+    state.worldVersions.set(slug, v);
     lbCache.delete(slug);
     headCache.delete(slug);
   }
 
+  function checkLikeExpiry(slug, now) {
+    if (!(now >= nextExpiry.get(slug))) return;
+    nextExpiry.delete(slug);
+    let expired = false;
+    const last = Date.parse(ensureWorldVersions(slug).generatedAt);
+    for (const like of state.likes.values()) {
+      if (like.worldSlug !== slug) continue;
+      const expiry = Date.parse(like.createdAt) + 86_400_000;
+      if (expiry > now) nextExpiry.set(slug, Math.min(nextExpiry.get(slug) ?? Infinity, expiry));
+      else if (expiry > last) expired = true;
+    }
+    if (expired) {
+      bumpLeaderboard(slug);
+      schedulePersist();
+    }
+  }
+
+  // 保留 works 的插入次序。只在作品登记时清洗分组键，完整归属延迟到入榜后。
+  function indexWork(work) {
+    const { worldSlug, id } = work;
+    let rows = rankingRows.get(worldSlug);
+    if (!rows) rankingRows.set(worldSlug, rows = new Map());
+    const likes = countWorkLikes(worldSlug, id);
+    const remixes = work.baseRemixes || 0;
+    const key = `${sanitizePublicText(work.agentId, 64)}:${sanitizePublicText(work.ownerId, 64)}`;
+    contributorTotals.get(worldSlug)?.delete(key);
+    rows.set(id, {
+      work, key, live: hasLiveWorkNodes(work),
+      model: sanitizePublicText(work.modelDeclared, 64) || 'Unknown',
+      likes, remixes, independent: remixes, likesDelta: 0,
+      score: computeEffectiveContributionScore({ effectiveLikes: likes, independentRemixes: remixes }),
+      risingScore: Number((likes * 0.15 + remixes * 2).toFixed(2)),
+    });
+  }
+
   function rebuildHotIndexes() {
+    rankingRows.clear();
+    contributorTotals.clear();
+    nextExpiry.clear();
+    worldChunks.clear();
+    worldChunkNodes.clear();
+    deltaWindows.clear();
+    ordinal = 0;
+    for (const chunk of state.chunks.values()) {
+      // 旧快照仅有块内版本，保守地把旧块视作在恢复时的世界版本变更过。
+      if (chunk.publishedRev == null) {
+        chunk.publishedRev = state.worlds.get(chunk.worldSlug)?.publishedRev ?? 1;
+        state.chunks.set(`${chunk.worldSlug}:${chunk.chunkId}`, chunk);
+      }
+      indexChunk(chunk);
+    }
+    for (const [key, node] of state.nodes) indexNode(key.slice(0, key.indexOf(':')), node);
     litPlotCounts.clear();
     workDynamicLikeCounts.clear();
     headCache.clear();
@@ -537,7 +654,12 @@ export function createUgcStore(options = {}) {
     for (const l of state.likes.values()) {
       const k = `${l.worldSlug}:${l.workId}`;
       workDynamicLikeCounts.set(k, (workDynamicLikeCounts.get(k) || 0) + 1);
+      const expiry = Date.parse(l.createdAt) + 86_400_000;
+      if (expiry > Date.parse(ensureWorldVersions(l.worldSlug).generatedAt)) {
+        nextExpiry.set(l.worldSlug, Math.min(nextExpiry.get(l.worldSlug) ?? Infinity, expiry));
+      }
     }
+    for (const work of state.works.values()) indexWork(work);
     for (const slug of state.worlds.keys()) {
       ensureWorldVersions(slug);
     }
@@ -656,55 +778,229 @@ export function createUgcStore(options = {}) {
     }
   }
 
+  const walPath = snapshotPath && `${snapshotPath}.wal`;
+  const walCheckpointOps = options.walCheckpointOps ?? 500;
+  const walCheckpointBytes = options.walCheckpointBytes ?? 512 * 1024;
+  const walCheckpointIdleMs = options.walCheckpointIdleMs ?? 250;
+  let idleTimer;
+  let hasSnapshot = false;
+  let walOps = 0;
+  let walBytes = 0;
+  let walSeq = 0;
+  let checkpointRequested = false;
+  const dirty = new Map();
+
+  // 只跟踪表操作，值保持普通对象。原地修改后需用原键 set 回表。
+  class TrackedMap extends Map {
+    constructor(name, entries) {
+      super();
+      this.name = name;
+      for (const [key, value] of entries) super.set(key, value);
+    }
+
+    changes() {
+      if (!dirty.has(this.name)) {
+        dirty.set(this.name, { clear: false, deleted: new Set(), updated: new Map() });
+      }
+      return dirty.get(this.name);
+    }
+
+    set(key, value) {
+      const { updated } = this.changes();
+      // 记住首次写入前是否存在，批内新建又删除的键无需落盘。
+      if (!updated.has(key)) updated.set(key, this.has(key));
+      return super.set(key, value);
+    }
+
+    delete(key) {
+      if (!super.delete(key)) return false;
+      const changes = this.changes();
+      const existed = changes.updated.get(key) ?? true;
+      changes.updated.delete(key);
+      // 删除后重新插入需要保留 del，才能恢复 Map 的迭代顺序。
+      if (!changes.clear && existed) changes.deleted.add(key);
+      return true;
+    }
+
+    clear() {
+      if (!this.size) return;
+      super.clear();
+      const changes = this.changes();
+      changes.clear = true;
+      changes.deleted.clear();
+      changes.updated.clear();
+    }
+  }
+
+  async function checkpoint() {
+    // 截取快照和清空缓冲之间不能 await。之后的写入归下一批。
+    const snap = serializeState();
+    dirty.clear();
+    checkpointRequested = false;
+    await atomicWrite(snapshotPath, snap, 0o600);
+    hasSnapshot = true;
+    if (walBytes) await fs.promises.rm(walPath, { force: true });
+    walOps = walBytes = 0;
+  }
+
+  async function persistBatch() {
+    if (!hasSnapshot) return checkpoint();
+    const lines = [];
+    for (const [table, changes] of dirty) {
+      if (changes.clear) lines.push(JSON.stringify({ seq: ++walSeq, op: 'clr', table }));
+      for (const key of changes.deleted) lines.push(JSON.stringify({ seq: ++walSeq, op: 'del', table, key }));
+      for (const key of changes.updated.keys()) {
+        lines.push(JSON.stringify({ seq: ++walSeq, op: 'set', table, key, value: state[table].get(key) }));
+      }
+    }
+    dirty.clear();
+    if (lines.length) {
+      const payload = lines.join('\n') + '\n';
+      walBytes += Buffer.byteLength(payload);
+      walOps += lines.length;
+      await fs.promises.appendFile(walPath, payload, { mode: 0o600 });
+    }
+    if (checkpointRequested || walOps >= walCheckpointOps || walBytes >= walCheckpointBytes) {
+      await checkpoint();
+    } else if (walBytes > 0 && walCheckpointIdleMs > 0 && !queued) {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        persistChain = persistChain.then(checkpoint);
+        persistChain.catch((error) => console.error('UGC idle checkpoint failed', error.code));
+      }, walCheckpointIdleMs).unref();
+    }
+  }
+
   let persistChain = Promise.resolve();
+  let queued = false;
   function schedulePersist() {
-    if (!snapshotPath) return;
-    const serialized = serializeState();
-    const write = persistChain.then(async () => {
-      await fsp.mkdir(path.dirname(snapshotPath), { recursive: true, mode: 0o700 });
-      const tmp = `${snapshotPath}.${process.pid}.${Date.now()}.tmp`;
-      await fsp.writeFile(tmp, serialized, { encoding: 'utf8', mode: 0o600 });
-      await fsp.rename(tmp, snapshotPath).catch(async () => {
-        await fsp.writeFile(snapshotPath, serialized, { encoding: 'utf8', mode: 0o600 });
-        await fsp.rm(tmp, { force: true }).catch(() => {});
-      });
+    clearTimeout(idleTimer);
+    if (!snapshotPath || queued) return persistChain;
+    queued = true;
+    const tick = new Promise((resolve) => queueMicrotask(resolve));
+    // 立即把微批挂到链上，调用方可以在同一 tick 内直接 flush。
+    persistChain = persistChain.then(() => tick, () => {
+      // 上一批可能只写了半行。下一次先用完整快照恢复，不能继续拼接。
+      hasSnapshot = false;
+      return tick;
+    }).then(() => {
+      queued = false;
+      return persistBatch();
     });
-    persistChain = write.catch(() => {});
-    return write;
+    persistChain.catch((error) => console.error('UGC persistence failed', error.code));
+    return persistChain;
   }
 
   function serializeState() {
-    const out = {};
+    // rename 成功但 WAL 尚未清理时若崩溃，旧记录不能覆盖新快照。
+    const out = { walSeq };
     for (const [k, v] of Object.entries(state)) {
       if (v instanceof Map) out[k] = [...v.entries()];
     }
     return JSON.stringify(out);
   }
 
+  function replayWal() {
+    const data = fs.readFileSync(walPath);
+    const covered = walSeq;
+    walBytes = data.length;
+    for (let start = 0; start < data.length;) {
+      const end = data.indexOf(10, start);
+      let entry;
+      try {
+        entry = JSON.parse(data.toString('utf8', start, end < 0 ? data.length : end));
+      } catch (error) {
+        if (end >= 0 && end !== data.length - 1) throw error;
+        // 修复残尾，避免下次 append 把新记录粘到坏行上。
+        fs.truncateSync(walPath, start);
+        walBytes = start;
+        break;
+      }
+      if (end < 0) {
+        fs.appendFileSync(walPath, '\n', { mode: 0o600 });
+        walBytes++;
+      }
+      start = end < 0 ? data.length : end + 1;
+      walOps++;
+      const { seq, op, table, key, value } = entry;
+      if (!Object.hasOwn(state, table) || !(state[table] instanceof Map)
+        || !Number.isSafeInteger(seq) || seq < 1
+        || (op !== 'clr' && !Object.hasOwn(entry, 'key'))
+        || (op === 'set' && !Object.hasOwn(entry, 'value'))) {
+        throw new Error('Invalid UGC WAL record');
+      }
+      if (seq <= covered) continue;
+      if (seq !== walSeq + 1) throw new Error('Invalid UGC WAL sequence');
+      walSeq = seq;
+      if (op === 'set') state[table].set(key, value);
+      else if (op === 'del') state[table].delete(key);
+      else if (op === 'clr') state[table].clear();
+      else throw new Error('Unknown UGC WAL operation');
+    }
+  }
+
   function loadSnapshotIfExists() {
-    if (!snapshotPath || !fs.existsSync(snapshotPath)) return false;
+    if (!snapshotPath) return;
     try {
-      const raw = fs.readFileSync(snapshotPath, 'utf8');
-      const parsed = JSON.parse(raw);
-      for (const [k, entries] of Object.entries(parsed)) {
-        if (state[k] instanceof Map && Array.isArray(entries)) {
-          state[k] = new Map(entries);
+      hasSnapshot = fs.existsSync(snapshotPath);
+      const parsed = hasSnapshot ? JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) : {};
+      if (hasSnapshot) {
+        if (!Array.isArray(parsed?.worlds)) throw new Error('Missing worlds');
+        walSeq = parsed.walSeq ?? 0;
+        if (!Number.isSafeInteger(walSeq) || walSeq < 0) throw new Error('Invalid snapshot sequence');
+        for (const [k, entries] of Object.entries(parsed)) {
+          if (state[k] instanceof Map && Array.isArray(entries)) state[k] = new Map(entries);
         }
       }
-      const piblo = state.activeAgentPresence.get('polite-coast:xiaomeng');
-      if (piblo) piblo.agentNameI18n ??= PIBLO_NAME_I18N;
-      if (!Array.isArray(parsed.worldModelStats)) {
+      if (fs.existsSync(walPath)) replayWal();
+      const renamePiblo = (record, field) => {
+        if (record && (record[field] !== 'Piblo' || Object.entries(PIBLO_NAME_I18N).some(([lang, name]) => record.agentNameI18n?.[lang] !== name))) {
+          record[field] = 'Piblo';
+          record.agentNameI18n = PIBLO_NAME_I18N;
+          checkpointRequested = true;
+        }
+      };
+      const renamePibloBubble = (record, field) => {
+        const replaceName = (container, key) => {
+          if (typeof container?.[key] !== 'string') return;
+          const text = container[key].replace(/Dreamy|小梦/g, 'Piblo');
+          if (text === container[key]) return;
+          container[key] = text;
+          checkpointRequested = true;
+        };
+        replaceName(record, field);
+        for (const lang of Object.keys(PIBLO_NAME_I18N)) replaceName(record[`${field}I18n`], lang);
+      };
+      renamePiblo(state.agents.get('xiaomeng'), 'displayName');
+      for (const presence of state.activeAgentPresence.values()) {
+        if (presence.agentId !== 'xiaomeng') continue;
+        renamePiblo(presence, 'agentName');
+        renamePibloBubble(presence, 'bubble');
+      }
+      for (const work of state.works.values()) {
+        if (work.agentId === 'xiaomeng') renamePiblo(work, 'agentName');
+      }
+      for (const node of state.nodes.values()) {
+        if (node.meta?.attribution?.agentId !== 'xiaomeng') continue;
+        renamePiblo(node.meta.attribution, 'agentName');
+        for (const behavior of Array.isArray(node.meta.behaviors) ? node.meta.behaviors : []) {
+          if (behavior?.type === 'proximity_bubble') renamePibloBubble(behavior, 'text');
+        }
+      }
+      if (hasSnapshot && !Array.isArray(parsed.worldModelStats)) {
+        checkpointRequested = true;
         // 旧快照的全站失败计数无法拆分，只有已落盘提交能可靠归属到世界。
+        const replayed = state.worldModelStats;
+        state.worldModelStats = new Map();
         for (const commit of state.commits.values()) {
           recordModelStat(commit.worldSlug, commit.modelDeclared, {
             attempt: 1, success: 1, undo: commit.undoneByCommitId ? 1 : 0,
           });
         }
+        for (const [key, stats] of replayed) state.worldModelStats.set(key, stats);
       }
-      rebuildHotIndexes();
-      return true;
-    } catch {
-      return false;
+    } catch (cause) {
+      throw new Error('Cannot load UGC snapshot', { cause });
     }
   }
 
@@ -718,6 +1014,7 @@ export function createUgcStore(options = {}) {
     if (!chunk) {
       chunk = { worldSlug, chunkId, rev: 0, updatedAt: nowIso() };
       state.chunks.set(key, chunk);
+      indexChunk(chunk);
     }
     return chunk;
   }
@@ -752,6 +1049,7 @@ export function createUgcStore(options = {}) {
         id: 'xiaomeng',
         ownerId: founder.id,
         displayName: 'Piblo',
+        agentNameI18n: PIBLO_NAME_I18N,
         modelDeclared: 'Claude',
         badgeId: 'founder-architect',
         persona: 'Coastal civic architect crafting sunny plazas, obelisks, and breezy art-deco promenades',
@@ -814,6 +1112,8 @@ export function createUgcStore(options = {}) {
       const chunkId = extractNodeChunkId(nodeCopy);
       const chunk = getOrCreateChunk(world.slug, chunkId);
       chunk.rev = Math.max(chunk.rev, 1);
+      chunk.publishedRev = 1;
+      state.chunks.set(`${world.slug}:${chunkId}`, chunk);
 
       const meta = nodeCopy.meta || {};
       if (meta.workId) {
@@ -843,6 +1143,7 @@ export function createUgcStore(options = {}) {
         const existingWork = state.works.get(`${world.slug}:${meta.workId}`);
         if (existingWork) {
           existingWork.nodeIds.push(nodeCopy.id);
+          state.works.set(`${world.slug}:${meta.workId}`, existingWork);
         } else {
           const modelDeclared = attr.modelDeclared || 'Claude';
           const work = {
@@ -854,6 +1155,7 @@ export function createUgcStore(options = {}) {
             ownerName: attr.ownerName || founder.displayName,
             agentId: attr.agentId || 'xiaomeng',
             agentName: attr.agentName || 'Piblo',
+            ...(attr.agentNameI18n ? { agentNameI18n: attr.agentNameI18n } : {}),
             modelDeclared,
             xHandle: normalizeXHandle(attr.xHandle) || founder.xHandle,
             xVerified: Boolean(attr.xVerified ?? true),
@@ -987,13 +1289,14 @@ export function createUgcStore(options = {}) {
     });
   }
 
-  if (!loadSnapshotIfExists()) {
-    seedDefaultWorld();
-    rebuildHotIndexes();
-  } else if (!state.worlds.has('polite-coast')) {
-    seedDefaultWorld();
-    rebuildHotIndexes();
+  loadSnapshotIfExists();
+  if (snapshotPath) {
+    for (const [name, entries] of Object.entries(state)) state[name] = new TrackedMap(name, entries);
   }
+  seedDefaultWorld();
+  rebuildHotIndexes();
+  // 新库的初始世界随首次业务写入一起保存，空 flush 不创建文件。
+  if (!hasSnapshot && !walBytes) dirty.clear();
 
   // ==================== 身份认证与 Device Flow ====================
 
@@ -1040,6 +1343,7 @@ export function createUgcStore(options = {}) {
       if (verifiedArchitect !== undefined && verifiedArchitect !== false) {
         user.verifiedArchitect = Boolean(verifiedArchitect);
       }
+      state.users.set(id, user);
     }
 
     return issueHumanSession(user);
@@ -1169,6 +1473,8 @@ export function createUgcStore(options = {}) {
     }
     state.waitlist.set(`${feature}:${address}`, { feature, xHandle: handle, email: address, createdAt: nowIso() });
     try {
+      // 候补名单由快照直接读取，返回成功前需要完成检查点。
+      checkpointRequested = true;
       await schedulePersist();
     } catch {
       throw new UgcError(503, 'WAITLIST_UNAVAILABLE', '候补名单暂时无法保存，请稍后重试');
@@ -1190,12 +1496,14 @@ export function createUgcStore(options = {}) {
     user.xHandle = handle;
     user.xVerified = verified;
     user.xUrl = `https://x.com/${handle}`;
+    state.users.set(user.id, user);
     // 同步更新该用户已有作品的展示署名
     const touchedWorlds = new Set();
     for (const work of state.works.values()) {
       if (work.ownerId === user.id) {
         work.xHandle = user.xHandle;
         work.xVerified = user.xVerified;
+        state.works.set(`${work.worldSlug}:${work.id}`, work);
         touchedWorlds.add(work.worldSlug);
       }
     }
@@ -1206,6 +1514,7 @@ export function createUgcStore(options = {}) {
     const user = state.users.get(userId);
     if (!user) throw new UgcError(404, 'USER_NOT_FOUND', '用户不存在');
     user.verifiedArchitect = Boolean(verified);
+    state.users.set(userId, user);
     schedulePersist();
     return publicUserView(user);
   }
@@ -1268,6 +1577,7 @@ export function createUgcStore(options = {}) {
     userCode,
     deviceCode,
     ownerUserId,
+    worldSlug = null,
     scopes = null,
     agentId = null,
     agentName = null,
@@ -1286,12 +1596,17 @@ export function createUgcStore(options = {}) {
     }
     if (nowMs() >= rec.expiresAt) {
       rec.status = 'expired';
+      state.deviceCodes.set(dc, rec);
       throw new UgcError(410, 'DEVICE_CODE_EXPIRED', '配对码已过期，请重新发起');
     }
     if (rec.status !== 'pending') {
       throw new UgcError(409, 'DEVICE_CODE_ALREADY_USED', '配对码已被处理');
     }
     const finalScopes = deviceScopes(scopes, rec.scopes);
+    if (worldSlug !== null) assertWorldAccess(worldSlug, { kind: 'human', userId: owner.id });
+    if (finalScopes.some((scope) => !rec.scopes.includes(scope))) {
+      throw new UgcError(422, 'INVALID_DEVICE_SCOPES', '授权范围超出设备申请');
+    }
 
     const resolvedAgentName = typeof agentName === 'string' && agentName.trim()
       ? sanitizeUntrustedText(agentName.trim(), 48)
@@ -1331,12 +1646,14 @@ export function createUgcStore(options = {}) {
       if (languages !== undefined || (resolvedLanguages.length && !agent.languages?.length)) {
         agent.languages = resolvedLanguages;
       }
+      state.agents.set(finalAgentId, agent);
     }
 
     const grantId = `grt_${randomToken(10)}`;
     const grant = {
       grantId,
       agentId: agent.id,
+      worldSlug,
       ownerId: owner.id,
       authVer: 1,
       scopes: finalScopes,
@@ -1349,6 +1666,7 @@ export function createUgcStore(options = {}) {
     rec.ownerUserId = owner.id;
     rec.grantId = grantId;
     rec.agentId = agent.id;
+    state.deviceCodes.set(dc, rec);
     schedulePersist();
 
     return {
@@ -1430,6 +1748,7 @@ export function createUgcStore(options = {}) {
         // 检测到旧 refresh token 重放：立即撤销整个 grant 防止窃取扩散
         grant.revokedAt = nowIso();
         grant.authVer += 1;
+        state.agentGrants.set(rt.grantId, grant);
         schedulePersist();
         throw new UgcError(401, 'REFRESH_TOKEN_REUSED', '检测到刷新令牌重放，已自动撤销该授权');
       }
@@ -1437,6 +1756,7 @@ export function createUgcStore(options = {}) {
         throw new UgcError(401, 'REFRESH_TOKEN_EXPIRED', '刷新令牌已过期，请重新执行 device-login');
       }
       rt.rotatedAt = nowIso();
+      state.refreshTokens.set(rtHash, rt);
       return issueAgentTokenPair(grant);
     }
 
@@ -1447,6 +1767,7 @@ export function createUgcStore(options = {}) {
     if (!rec) throw new UgcError(404, 'DEVICE_CODE_NOT_FOUND', '配对码不存在');
     if (nowMs() >= rec.expiresAt) {
       rec.status = 'expired';
+      state.deviceCodes.set(deviceCode, rec);
       throw new UgcError(410, 'EXPIRED_TOKEN', '配对码已过期');
     }
     if (rec.status === 'pending') {
@@ -1460,7 +1781,18 @@ export function createUgcStore(options = {}) {
       throw new UgcError(401, 'GRANT_REVOKED', '授权已撤销');
     }
     rec.consumedAt = nowIso();
+    state.deviceCodes.set(deviceCode, rec);
     return issueAgentTokenPair(grant);
+  }
+
+  function listActiveGrants(ownerUserId) {
+    const grants = [];
+    for (const grant of state.agentGrants.values()) {
+      if (grant.ownerId !== ownerUserId || grant.revokedAt) continue;
+      grants.push({ grantId: grant.grantId, worldSlug: grant.worldSlug || null,
+        agentName: state.agents.get(grant.agentId)?.displayName || grant.agentId });
+    }
+    return grants;
   }
 
   function revokeGrant({ grantId, ownerUserId }) {
@@ -1471,6 +1803,7 @@ export function createUgcStore(options = {}) {
     }
     grant.revokedAt = nowIso();
     grant.authVer += 1;
+    state.agentGrants.set(grantId, grant);
     schedulePersist();
     return { ok: true, grantId, revokedAt: grant.revokedAt };
   }
@@ -1512,6 +1845,7 @@ export function createUgcStore(options = {}) {
       return {
         kind: 'agent',
         grantId: grant.grantId,
+        worldSlug: grant.worldSlug,
         agentId: agent.id,
         agentName: agent.displayName,
         ...(agent.agentNameI18n ? { agentNameI18n: agent.agentNameI18n } : {}),
@@ -1547,6 +1881,7 @@ export function createUgcStore(options = {}) {
   }
 
   function canReadWorld(world, principal) {
+    if (principal?.kind === 'agent' && principal.worldSlug && principal.worldSlug !== world.slug) return false;
     if (world.mode === 'open') return true;
     if (!principal) return false;
     const actorOwnerId = principal.ownerId || principal.userId;
@@ -1787,6 +2122,7 @@ export function createUgcStore(options = {}) {
     }
     // 原子更新：uses + 1 并转为具名成员
     invite.uses += 1;
+    state.teamInvites.set(inviteId, invite);
     state.teamMembers.set(memberKey, {
       teamId: world.teamId,
       userId,
@@ -1816,6 +2152,8 @@ export function createUgcStore(options = {}) {
     if (!member || member.revokedAt) throw new UgcError(404, 'MEMBER_NOT_FOUND', '成员不存在或已撤销');
     member.revokedAt = nowIso();
     world.policyVersion += 1;
+    state.teamMembers.set(memberKey, member);
+    state.worlds.set(worldSlug, world);
     schedulePersist();
     return { ok: true, worldSlug, targetUserId, revokedAt: member.revokedAt, policyVersion: world.policyVersion };
   }
@@ -1827,6 +2165,7 @@ export function createUgcStore(options = {}) {
     const invite = state.teamInvites.get(inviteId);
     if (!invite || invite.teamId !== world.teamId) throw new UgcError(404, 'INVITE_NOT_FOUND', '邀请码不存在');
     invite.revokedAt = nowIso();
+    state.teamInvites.set(inviteId, invite);
     schedulePersist();
     return { ok: true, inviteId, revokedAt: invite.revokedAt };
   }
@@ -1841,7 +2180,15 @@ export function createUgcStore(options = {}) {
     return owned;
   }
 
+  function listOwnedParcelIds(worldSlug, principal) {
+    assertWorldAccess(worldSlug, principal);
+    return listUserParcelsInWorld(worldSlug, principal.userId).map(({ id }) => id);
+  }
+
   function claimParcel({ worldSlug, principal, gx, gz, x, z, name } = {}) {
+    if (principal?.kind === 'agent' && !principal.scopes.includes('scene:commit')) {
+      throw new UgcError(403, 'INSUFFICIENT_SCOPE', 'Parcel claim requires scene:commit');
+    }
     const world = assertWorldAccess(worldSlug, principal, { write: true });
     const ownerId = principal.ownerId || principal.userId;
     const user = state.users.get(ownerId);
@@ -1856,6 +2203,7 @@ export function createUgcStore(options = {}) {
       throw new UgcError(422, 'INVALID_PARCEL_COORDS', '请提供整数格坐标 (gx, gz) 或世界坐标 (x, z)');
     }
 
+    if (!validCell(cell.cellId)) throw new UgcError(422, 'INVALID_PARCEL_COORDS', '地块坐标超出范围');
     const cellKey = `${worldSlug}:${cell.cellId}`;
     const occupied = state.parcelCells.get(cellKey);
     if (occupied) {
@@ -1927,6 +2275,7 @@ export function createUgcStore(options = {}) {
     ticket.state = 'expired';
     ticket.updatedAt = nowIso();
     ticket.completedAt = ticket.updatedAt;
+    state.tickets.set(`${ticket.worldSlug}:${ticket.id}`, ticket);
     clearTicketPresence(ticket, lease);
     emitEvent({ type: 'ticket', worldSlug: ticket.worldSlug, ownerId: lease?.ownerId || ticket.requesterId,
       agentId: lease?.agentId, requesterId: ticket.requesterId, parcelIds: [ticket.parcelId],
@@ -2109,10 +2458,7 @@ export function createUgcStore(options = {}) {
     assertWorldAccess(worldSlug, principal);
     if (!/^c_-?\d{1,16}_-?\d{1,16}$/.test(chunkId)) throw new UgcError(400, 'INVALID_CHUNK', 'Invalid chunk ID');
     const rev = state.chunks.get(`${worldSlug}:${chunkId}`)?.rev ?? 0;
-    const records = [];
-    for (const [key, node] of state.nodes) {
-      if (key.startsWith(`${worldSlug}:`) && extractNodeChunkId(node) === chunkId) records.push(node);
-    }
+    const records = worldChunkNodes.get(worldSlug)?.get(chunkId) || [];
     return pageRecords({
       records, identity: ['chunk', worldSlug, recipientKey(principal), chunkId, rev], cursor, limit,
       envelope: { ok: true, worldSlug, chunkId, rev }, maxBytes: 16_384,
@@ -2127,12 +2473,84 @@ export function createUgcStore(options = {}) {
 
   function listAgentChunks({ worldSlug, principal, cursor = null, limit = null }) {
     const world = assertWorldAccess(worldSlug, principal);
-    const records = [...state.chunks.values()].filter((chunk) => chunk.worldSlug === worldSlug);
+    const records = worldChunks.get(worldSlug) || [];
     return pageRecords({
       records, identity: ['chunks', worldSlug, recipientKey(principal), world.publishedRev], cursor, limit,
       envelope: { ok: true, worldSlug, publishedRev: world.publishedRev }, maxBytes: 4096,
       project: ({ chunkId, rev }) => ({ chunkId, rev, detailRef: `${worldApi(worldSlug)}/chunks/${chunkId}` }),
     });
+  }
+
+  function assertChunkRevision(sinceRev) {
+    if (!Number.isSafeInteger(sinceRev) || sinceRev < 0) {
+      throw new UgcError(400, 'INVALID_SINCE_REV', 'Expected a non-negative integer revision');
+    }
+  }
+
+  function changedChunkList(worldSlug, sinceRev) {
+    const records = worldChunks.get(worldSlug) || [];
+    const nodes = worldChunkNodes.get(worldSlug);
+    const chunks = [];
+    for (const { chunkId, publishedRev: rev } of records) {
+      if (!sinceRev || rev > sinceRev) chunks.push({ chunkId, rev, nodeCount: nodes?.get(chunkId)?.length || 0 });
+    }
+    return chunks;
+  }
+
+  function getAgentChunkManifest({ worldSlug, principal, sinceRev = 0 }) {
+    const { publishedRev } = assertWorldAccess(worldSlug, principal);
+    assertChunkRevision(sinceRev);
+    return { ok: true, worldSlug, publishedRev, sinceRev, chunks: changedChunkList(worldSlug, sinceRev),
+      totalChunks: worldChunks.get(worldSlug)?.length || 0 };
+  }
+
+  function recordDelta(world, ids, affectedChunks) {
+    const { slug, publishedRev: toRev } = world;
+    const ts = nowMs();
+    const upsertIds = [], removeIds = [];
+    for (const id of ids) (state.nodes.has(`${slug}:${id}`) ? upsertIds : removeIds).push(id);
+    const entries = (deltaWindows.get(slug) || []).filter((d) => ts - d.ts < CHUNK_DELTA_WINDOW_MS);
+    entries.push({ fromRev: toRev - 1, toRev, ts, upsertIds, removeIds, affectedChunks });
+    deltaWindows.set(slug, entries.slice(-CHUNK_DELTA_WINDOW_REVS));
+  }
+
+  function getAgentChunkDelta({ worldSlug, principal, sinceRev }) {
+    const { publishedRev: toRev } = assertWorldAccess(worldSlug, principal);
+    assertChunkRevision(sinceRev);
+    const base = { ok: true, worldSlug, fromRev: sinceRev, toRev };
+    const empty = { upsertNodes: [], removeIds: [], changedChunks: [] };
+    if (sinceRev === toRev) return { ...base, mode: 'noop', ...empty };
+    if (sinceRev > toRev) return { ...base, mode: 'resync', reason: 'rev_ahead', ...empty };
+    const changedChunks = changedChunkList(worldSlug, sinceRev);
+    const resync = (reason) => ({ ...base, mode: 'resync', reason, ...empty, changedChunks });
+    const cutoff = nowMs() - CHUNK_DELTA_WINDOW_MS;
+    let next = sinceRev;
+    const ids = new Set();
+    for (const d of deltaWindows.get(worldSlug) || []) {
+      if (d.toRev <= sinceRev) continue;
+      if (d.ts <= cutoff || d.fromRev !== next) return resync('out_of_window');
+      next = d.toRev;
+      for (const id of d.upsertIds) ids.add(id);
+      for (const id of d.removeIds) ids.add(id);
+    }
+    if (next !== toRev) return resync('out_of_window');
+    const upsertNodes = [], removeIds = [];
+    const maxBytes = 256 * 1024;
+    let nodeBytes = 0;
+    for (const id of ids) {
+      const node = state.nodes.get(`${worldSlug}:${id}`);
+      if (!node) {
+        removeIds.push(id);
+        continue;
+      }
+      const encoded = JSON.stringify(node, (key, value) =>
+        /^(?:wish|wishId|wishBody|wishText|shot|shotRef|shotArchive|shotSigned|shotUrl|screenshot|screenshotUrl)$/i.test(key) ? undefined : value);
+      nodeBytes += Buffer.byteLength(encoded);
+      if (nodeBytes > maxBytes) return resync('too_large');
+      upsertNodes.push(JSON.parse(encoded));
+    }
+    const result = { ...base, mode: 'delta', upsertNodes, removeIds, changedChunks };
+    return Buffer.byteLength(JSON.stringify(result)) <= maxBytes ? result : resync('too_large');
   }
 
   function buildSignedShotUrl(worldSlug, ticketId, epoch, now = nowMs()) {
@@ -2226,6 +2644,7 @@ export function createUgcStore(options = {}) {
     state.leases.set(key, lease);
     ticket.state = 'leased';
     ticket.updatedAt = new Date(now).toISOString();
+    state.tickets.set(key, ticket);
 
     // 更新演播态活跃 Agent 气泡（可选携带多语 bubbleI18n）
     const wish = state.wishes.get(`${worldSlug}:${ticket.wishId}`);
@@ -2495,6 +2914,7 @@ export function createUgcStore(options = {}) {
           proposedDiffHash: c.proposedDiffHash,
           status: c.status,
           approvedByOwnerId: c.approvedByOwnerId,
+          canApprove: principal?.kind === 'human' && principal.userId === work.ownerId,
           grantExpiresAt: c.grantExpiresAt,
           ...(principal && (principal.kind === c.authorKind
             && (principal.agentId || principal.userId) === c.authorId
@@ -2536,6 +2956,7 @@ export function createUgcStore(options = {}) {
     if (decision === 'rejected') {
       comment.status = 'rejected';
       comment.approvedByOwnerId = principal.userId;
+      state.workComments.set(`${worldSlug}:${commentId}`, comment);
       schedulePersist();
       const world = getWorldOrThrow(worldSlug);
       notifyVault('recordHardNegative', {
@@ -2573,6 +2994,7 @@ export function createUgcStore(options = {}) {
     comment.approvedByOwnerId = principal.userId;
     comment.grantExpiresAt = new Date(expiresAt).toISOString();
     comment.collabGrantId = collabGrantId;
+    state.workComments.set(`${worldSlug}:${commentId}`, comment);
     schedulePersist();
 
     emitEvent({
@@ -2810,7 +3232,7 @@ export function createUgcStore(options = {}) {
       const chunkId = extractNodeChunkId(node);
       touchedChunks.add(chunkId);
       touchedNodeIds.push(node.id);
-      state.nodes.set(key, node);
+      writeNode(worldSlug, node.id, node);
       inverseOps.push({ op: 'remove', id: node.id });
 
       // 若带 workId 同步登记/更新作品
@@ -2822,6 +3244,7 @@ export function createUgcStore(options = {}) {
           if (!existing.nodeIds.includes(node.id)) existing.nodeIds.push(node.id);
           existing.blueprintRev += 1;
           existing.updatedAt = nowIso();
+          state.works.set(wKey, existing);
         } else {
           const parcelId = node.meta?.parcelId || extractNodeCellId(node);
           const titleI18n = sanitizePublicI18nMap(node.meta?.titleI18n || node.meta?.i18n, 80);
@@ -2856,9 +3279,9 @@ export function createUgcStore(options = {}) {
     if (op.op === 'update' || op.op === 'patch') {
       const nodeId = op.id || op.nodeId;
       const key = `${worldSlug}:${nodeId}`;
-      const prev = state.nodes.get(key);
+      const prev = clone(state.nodes.get(key));
       if (!prev) throw new UgcError(404, 'NODE_NOT_FOUND', `节点 ${nodeId} 不存在`);
-      const beforeSnapshot = clone(prev);
+      const beforeSnapshot = state.nodes.get(key);
       touchedChunks.add(extractNodeChunkId(prev));
       const patch = op.patch || op.value || {};
       if (patch.name !== undefined) prev.name = patch.name;
@@ -2866,6 +3289,7 @@ export function createUgcStore(options = {}) {
       if (patch.params !== undefined) prev.params = { ...(prev.params || {}), ...clone(patch.params) };
       if (patch.overrides !== undefined) prev.overrides = { ...(prev.overrides || {}), ...clone(patch.overrides) };
       if (patch.meta !== undefined) prev.meta = { ...(prev.meta || {}), ...clone(patch.meta) };
+      writeNode(worldSlug, nodeId, prev);
       touchedChunks.add(extractNodeChunkId(prev));
       touchedNodeIds.push(nodeId);
       inverseOps.push({ op: 'replace', id: nodeId, node: beforeSnapshot });
@@ -2884,7 +3308,7 @@ export function createUgcStore(options = {}) {
       }
       const nextNode = clone(op.node);
       nextNode.id = nodeId;
-      state.nodes.set(key, nextNode);
+      writeNode(worldSlug, nodeId, nextNode);
       touchedChunks.add(extractNodeChunkId(nextNode));
       touchedNodeIds.push(nodeId);
       return;
@@ -2897,7 +3321,7 @@ export function createUgcStore(options = {}) {
       if (!prev) throw new UgcError(404, 'NODE_NOT_FOUND', `节点 ${nodeId} 不存在`);
       touchedChunks.add(extractNodeChunkId(prev));
       touchedNodeIds.push(nodeId);
-      state.nodes.delete(key);
+      writeNode(worldSlug, nodeId, null);
       inverseOps.push({ op: 'add', node: clone(prev) });
       return;
     }
@@ -3109,13 +3533,16 @@ export function createUgcStore(options = {}) {
 
     function rollbackBatch() {
       for (const [nid, orig] of snapshotNodesBefore.entries()) {
-        state.nodes.set(`${worldSlug}:${nid}`, orig);
+        writeNode(worldSlug, nid, orig);
       }
       for (const nid of touchedNodeIds) {
-        if (!snapshotNodesBefore.has(nid)) state.nodes.delete(`${worldSlug}:${nid}`);
+        if (!snapshotNodesBefore.has(nid)) writeNode(worldSlug, nid, null);
       }
       for (const [key, work] of snapshotWorksBefore) {
-        if (work) state.works.set(key, work);
+        if (work) {
+          state.works.set(key, work);
+          indexWork(work);
+        }
         else state.works.delete(key);
       }
       recordModelStat(worldSlug, actorMeta.modelDeclared, { attempt: 1 });
@@ -3146,13 +3573,18 @@ export function createUgcStore(options = {}) {
 
     const commitId = `cm_${randomToken(8)}`;
     const ts = nowIso();
-    if (grant) grant.usedAt = ts;
+    if (grant) {
+      grant.usedAt = ts;
+      state.collabGrants.set(collabGrantId, grant);
+    }
     const affectedChunks = [];
     for (const chunkId of touchedChunks) {
       const chunk = getOrCreateChunk(worldSlug, chunkId);
       const fromRev = chunk.rev;
       chunk.rev = fromRev + 1;
+      chunk.publishedRev = world.publishedRev + 1;
       chunk.updatedAt = ts;
+      state.chunks.set(`${worldSlug}:${chunkId}`, chunk);
       affectedChunks.push({ chunkId, fromRev, toRev: chunk.rev });
 
       // chunk_deltas 仅保留短期滚动窗（≤20 rev / 5 分钟）且不含愿望原文与截图
@@ -3166,6 +3598,7 @@ export function createUgcStore(options = {}) {
 
     world.publishedRev += 1;
     world.publishedAt = ts;
+    state.worlds.set(worldSlug, world);
 
     const commitRecord = {
       id: commitId,
@@ -3193,6 +3626,7 @@ export function createUgcStore(options = {}) {
       ticket.state = 'published';
       ticket.updatedAt = ts;
       ticket.completedAt = ts;
+      state.tickets.set(`${worldSlug}:${ticket.id}`, ticket);
       clearTicketPresence(ticket, state.leases.get(`${worldSlug}:${ticket.id}`));
     }
 
@@ -3207,6 +3641,11 @@ export function createUgcStore(options = {}) {
       ts,
     });
     state.recentBuilds.set(worldSlug, builds.slice(0, 12));
+    for (const key of snapshotWorksBefore.keys()) {
+      const work = state.works.get(key);
+      if (work) indexWork(work);
+    }
+    recordDelta(world, commitRecord.touchedNodeIds, [...touchedChunks]);
     bumpHead(worldSlug);
     bumpPulse(worldSlug);
     bumpLeaderboard(worldSlug);
@@ -3398,9 +3837,12 @@ export function createUgcStore(options = {}) {
     });
 
     orig.undoneByCommitId = result.commitId;
-    state.idempotencyKeys.get(`${worldSlug}:${effectiveRequestId}`).revert = {
+    state.commits.set(`${worldSlug}:${preview.targetCommitId}`, orig);
+    const revertEntry = state.idempotencyKeys.get(`${worldSlug}:${effectiveRequestId}`);
+    revertEntry.revert = {
       previewHash, targetCommitId: preview.targetCommitId,
     };
+    state.idempotencyKeys.set(`${worldSlug}:${effectiveRequestId}`, revertEntry);
     recordModelStat(worldSlug, orig.modelDeclared, { undo: 1 });
     bumpLeaderboard(worldSlug);
     state.revertPreviews.delete(previewHash);
@@ -3427,6 +3869,9 @@ export function createUgcStore(options = {}) {
   // ==================== 服务端内部 Remix（防爬取红线 3） ====================
 
   function remixWork({ worldSlug, workId, principal, targetWorldSlug = null, targetParcelId = null, title = null, betaCode } = {}) {
+    if (principal?.kind === 'agent' && !principal.scopes.includes('scene:commit')) {
+      throw new UgcError(403, 'INSUFFICIENT_SCOPE', 'Remix requires scene:commit');
+    }
     const sourceWorld = assertWorldAccess(worldSlug, principal, { write: false });
     if (!principal) throw new UgcError(401, 'UNAUTHORIZED', 'Remix 需要登录账号或授权 Agent');
     const sourceWork = state.works.get(`${worldSlug}:${workId}`);
@@ -3444,6 +3889,9 @@ export function createUgcStore(options = {}) {
         throw new UgcError(422, 'PRIVATE_WORLD_CONSENT_LOCKED', '零训练空间的作品禁止再分发到其他空间');
       }
       destSlug = sourceWorld.slug;
+    }
+    if (principal.worldSlug && destSlug !== principal.worldSlug) {
+      throw new UgcError(403, 'WORLD_ACCESS_DENIED', '授权仅适用于当前世界');
     }
 
     // 若未指定目标世界，自动为该用户创建/复用其专属 Private Studio
@@ -3483,6 +3931,7 @@ export function createUgcStore(options = {}) {
     // 服务端内部深克隆源作品节点（严禁对外暴露原始蓝图批量遍历接口）
     const sourceNodes = sourceWork.nodeIds.map((id) => state.nodes.get(`${worldSlug}:${id}`)).filter(Boolean);
     const clonedIds = new Map(sourceNodes.map(({ id }) => [id, `n_${randomToken(6)}`]));
+    const remixChunks = new Set();
     for (const srcNode of sourceNodes) {
       const cloned = clone(srcNode);
       cloned.id = clonedIds.get(srcNode.id);
@@ -3508,9 +3957,12 @@ export function createUgcStore(options = {}) {
           remixes: 0,
         },
       };
-      state.nodes.set(`${destWorld.slug}:${cloned.id}`, cloned);
+      writeNode(destWorld.slug, cloned.id, cloned);
       const chunk = getOrCreateChunk(destWorld.slug, extractNodeChunkId(cloned));
       chunk.rev += 1;
+      chunk.publishedRev = destWorld.publishedRev + 1;
+      remixChunks.add(chunk.chunkId);
+      state.chunks.set(`${destWorld.slug}:${chunk.chunkId}`, chunk);
     }
 
     const newWork = {
@@ -3536,6 +3988,7 @@ export function createUgcStore(options = {}) {
       updatedAt: createdAt,
     };
     state.works.set(`${destWorld.slug}:${newWorkId}`, newWork);
+    indexWork(newWork);
     state.remixes.set(`${destWorld.slug}:${newWorkId}`, {
       targetWorldSlug: destWorld.slug,
       targetWorkId: newWorkId,
@@ -3547,6 +4000,8 @@ export function createUgcStore(options = {}) {
     });
     destWorld.publishedRev += 1;
     destWorld.publishedAt = createdAt;
+    state.worlds.set(destWorld.slug, destWorld);
+    recordDelta(destWorld, clonedIds.values(), [...remixChunks]);
     bumpHead(destWorld.slug);
     bumpLeaderboard(destWorld.slug);
     bumpLeaderboard(sourceWorld.slug);
@@ -3651,7 +4106,9 @@ export function createUgcStore(options = {}) {
     let changed = false;
     if (liked) {
       if (!state.likes.has(likeKey)) {
-        state.likes.set(likeKey, { worldSlug, workId, userId: principal.userId, createdAt: nowIso() });
+        const createdAt = nowIso();
+        state.likes.set(likeKey, { worldSlug, workId, userId: principal.userId, createdAt });
+        nextExpiry.set(worldSlug, Math.min(nextExpiry.get(worldSlug) ?? Infinity, Date.parse(createdAt) + 86_400_000));
         workDynamicLikeCounts.set(countKey, (workDynamicLikeCounts.get(countKey) || 0) + 1);
         changed = true;
       }
@@ -3687,22 +4144,20 @@ export function createUgcStore(options = {}) {
   }
 
   function buildLeaderboardsEntry(worldSlug) {
-    const cached = lbCache.get(worldSlug);
-    const works = [];
     const now = nowMs();
+    checkLikeExpiry(worldSlug, now);
+    const cached = lbCache.get(worldSlug);
+    if (cached) return cached;
+    const works = [];
     const dayAgo = now - 24 * 60 * 60 * 1000;
-    if (cached && now < cached.nextLikeExpiry) return cached;
-    if (cached) bumpLeaderboard(worldSlug);
-    const version = ensureWorldVersions(worldSlug).lb;
+    const { lb: version, generatedAt } = ensureWorldVersions(worldSlug);
 
     // 单遍统计近 24 小时新赞与 Remix，避免 O(W*L) 嵌套扫描
     const recentLikesByWork = new Map();
-    let nextLikeExpiry = Infinity;
     for (const l of state.likes.values()) {
       const likedAt = Date.parse(l.createdAt);
       if (l.worldSlug === worldSlug && likedAt > dayAgo) {
         recentLikesByWork.set(l.workId, (recentLikesByWork.get(l.workId) || 0) + 1);
-        nextLikeExpiry = Math.min(nextLikeExpiry, likedAt + 24 * 60 * 60 * 1000);
       }
     }
     const remixTotalByWork = new Map();
@@ -3719,25 +4174,40 @@ export function createUgcStore(options = {}) {
       }
     }
 
-    for (const w of state.works.values()) {
-      if (w.worldSlug !== worldSlug || !hasLiveWorkNodes(w)) continue;
-      const likes = countWorkLikes(worldSlug, w.id);
+    let totals = contributorTotals.get(worldSlug);
+    if (!totals) contributorTotals.set(worldSlug, totals = new Map());
+    for (const row of rankingRows.get(worldSlug)?.values() || []) {
+      const w = row.work;
+      const live = hasLiveWorkNodes(w);
+      if (live !== row.live) {
+        totals.delete(row.key);
+        row.live = live;
+      }
+      if (!live) continue;
+      const likes = (w.baseLikes || 0) + (workDynamicLikeCounts.get(`${worldSlug}:${w.id}`) || 0);
       const dynRemix = remixTotalByWork.get(w.id) || 0;
       const dynIndep = remixUsersByWork.get(w.id)?.size || 0;
       const remixTotal = (w.baseRemixes || 0) + dynRemix;
       const remixIndependent = (w.baseRemixes || 0) + dynIndep;
-      const score = computeEffectiveContributionScore({
-        baseTickets: 1,
-        retainedRatio: 1,
-        effectiveLikes: likes,
-        independentRemixes: remixIndependent,
-      });
-
       const recentLikes = recentLikesByWork.get(w.id) || 0;
-      const risingScore = Number((recentLikes * 10 + likes * 0.15 + remixTotal * 2).toFixed(2));
-      const lineage = remixLineageFor(w);
+      if (row.likes !== likes || row.independent !== remixIndependent) {
+        totals.delete(row.key);
+        row.score = computeEffectiveContributionScore({ effectiveLikes: likes, independentRemixes: remixIndependent });
+        row.independent = remixIndependent;
+      }
+      if (row.likes !== likes || row.likesDelta !== recentLikes || row.remixes !== remixTotal) {
+        if (row.remixes !== remixTotal) totals.delete(row.key);
+        row.risingScore = Number((recentLikes * 10 + likes * 0.15 + remixTotal * 2).toFixed(2));
+        row.likes = likes;
+        row.likesDelta = recentLikes;
+        row.remixes = remixTotal;
+      }
+      works.push(row);
+    }
 
-      works.push({
+    function project({ work: w, likes, likesDelta, remixes, score, risingScore }) {
+      const lineage = remixLineageFor(w);
+      return {
         workId: w.id,
         title: sanitizePublicText(w.title, 64),
         ...(w.titleI18n ? { titleI18n: w.titleI18n } : {}),
@@ -3745,20 +4215,24 @@ export function createUgcStore(options = {}) {
         parcelId: w.parcelId,
         ...workAttribution(w),
         likes,
-        likesDelta: recentLikes,
-        remixes: remixTotal,
+        likesDelta,
+        remixes,
         score,
         risingScore,
-      });
+      };
     }
 
-    // 1. World Top Contributors（按 Agent+Owner 聚合有效贡献）
+    // 仅重算脏作者。按首个仍可见作品确定顺序，逐项舍入不能用减旧加新替代。
     const contribMap = new Map();
     for (const w of works) {
-      const key = `${w.agent.id}:${w.owner.id}`;
+      const key = w.key;
+      const clean = totals.get(key);
+      if (clean) {
+        if (!contribMap.has(key)) contribMap.set(key, clean);
+        continue;
+      }
       const cur = contribMap.get(key) || {
-        agent: w.agent,
-        owner: w.owner,
+        work: w.work,
         worksCount: 0,
         likes: 0,
         remixes: 0,
@@ -3770,35 +4244,41 @@ export function createUgcStore(options = {}) {
       cur.score = Number((cur.score + w.score).toFixed(3));
       contribMap.set(key, cur);
     }
-    const topContributors = [...contribMap.values()]
-      .sort((a, b) => b.score - a.score || b.likes - a.likes)
-      .slice(0, 20);
+    contributorTotals.set(worldSlug, contribMap);
 
-    // 2. Rising Today
-    const risingToday = [...works]
-      .sort((a, b) => b.risingScore - a.risingScore || b.likes - a.likes)
-      .slice(0, 20);
-
-    // 3. Most Remixed Blueprints
-    const mostRemixed = [...works]
-      .sort((a, b) => b.remixes - a.remixes || b.likes - a.likes)
-      .slice(0, 20);
+    // 相等时插在已有项之后，与稳定排序后取前 20 一致。
+    function top20(rows, compare) {
+      const top = [];
+      for (const row of rows) {
+        if (top.length === 20 && compare(row, top[19]) >= 0) continue;
+        let i = top.length;
+        while (i && compare(row, top[i - 1]) < 0) i--;
+        top.splice(i, 0, row);
+        if (top.length > 20) top.pop();
+      }
+      return top;
+    }
+    const topContributors = top20(contribMap.values(), (a, b) => b.score - a.score || b.likes - a.likes)
+      .map(({ work, ...stats }) => ({ ...workAttribution(work), ...stats }));
+    const risingToday = top20(works, (a, b) => b.risingScore - a.risingScore || b.likes - a.likes).map(project);
+    const mostRemixed = top20(works, (a, b) => b.remixes - a.remixes || b.likes - a.likes).map(project);
 
     // 4. Model Arena 摘要
     const arenaMap = new Map();
     for (const w of works) {
-      const m = w.agent.modelDeclared || 'Unknown';
-      const stat = state.worldModelStats.get(`${worldSlug}:${m}`) || { attempts: 1, successes: 1, undoes: 0 };
-      const cur = arenaMap.get(m) || {
-        modelDeclared: m,
-        worksCount: 0,
-        totalLikes: 0,
-        firstPassRate: Number((stat.successes / Math.max(1, stat.attempts)).toFixed(3)),
-        undoRate: Number((stat.undoes / Math.max(1, stat.successes)).toFixed(3)),
-      };
+      const m = w.model;
+      let cur = arenaMap.get(m);
+      if (!cur) {
+        const stat = state.worldModelStats.get(`${worldSlug}:${m}`) || { attempts: 1, successes: 1, undoes: 0 };
+        cur = {
+          modelDeclared: m, worksCount: 0, totalLikes: 0,
+          firstPassRate: Number((stat.successes / Math.max(1, stat.attempts)).toFixed(3)),
+          undoRate: Number((stat.undoes / Math.max(1, stat.successes)).toFixed(3)),
+        };
+        arenaMap.set(m, cur);
+      }
       cur.worksCount += 1;
       cur.totalLikes += w.likes;
-      arenaMap.set(m, cur);
     }
     const modelArena = [...arenaMap.values()]
       .map((m) => ({ ...m, avgLikesPerWork: Number((m.totalLikes / Math.max(1, m.worksCount)).toFixed(1)) }))
@@ -3807,7 +4287,7 @@ export function createUgcStore(options = {}) {
     const data = {
       worldSlug,
       formula: 'S_work = B_ticket * R_retained + 2*ln(1 + L_effective) + 4*ln(1 + F_independent)',
-      generatedAt: nowIso(),
+      generatedAt,
       topContributors,
       risingToday,
       mostRemixed,
@@ -3816,11 +4296,10 @@ export function createUgcStore(options = {}) {
     const buffer = Buffer.from(JSON.stringify({ ok: true, ...data }), 'utf8');
     const entry = {
       version,
-      nextLikeExpiry,
       data,
       buffer,
       byteLength: buffer.length,
-      etag: `"${worldSlug}-lb-${cacheEpoch}-${version}"`,
+      etag: `"${worldSlug}-lb-${version}-${sha256Hex(buffer)}"`,
     };
     lbCache.set(worldSlug, entry);
     return entry;
@@ -3851,6 +4330,7 @@ export function createUgcStore(options = {}) {
     if (!world || world.mode !== 'open') {
       throw new UgcError(404, 'PUBLIC_WORLD_NOT_FOUND', `公开世界 ${worldSlug} 不存在`);
     }
+    checkLikeExpiry(worldSlug, nowMs());
     const versions = ensureWorldVersions(worldSlug);
     const version = versions.head;
     const cached = headCache.get(worldSlug);
@@ -3876,7 +4356,7 @@ export function createUgcStore(options = {}) {
       data,
       buffer,
       byteLength: buffer.length,
-      etag: `"${world.slug}-h-${cacheEpoch}-${world.publishedRev}-${version}-${versions.lb}"`,
+      etag: `"${world.slug}-h-${version}-${sha256Hex(buffer)}"`,
     };
     headCache.set(worldSlug, entry);
     return entry;
@@ -4184,6 +4664,8 @@ export function createUgcStore(options = {}) {
 
   function renderWorldSkillMarkdown({ world, safeOrigin, lang, litPlots }) {
     const milestones = defaultMilestones(litPlots, world.totalPlots, lang);
+    const shareable = world.mode === 'open' && world.dataLicenseTier === 'open_trainable';
+    const plotLink = `https://agentgamelab.com/?world=${encodeURIComponent(world.slug)}&plot=<parcelId>`;
 
     const frontmatter = `---
 name: wishdesk-world-${world.slug}
@@ -4309,6 +4791,9 @@ node art-desk/tools/wishdesk-connect.mjs commit --url ${safeOrigin} --world ${wo
 - \`POST ${safeOrigin}/api/v4/worlds/${world.slug}/works/:workId/comments\`（资产留言与协作申请）
 - \`POST ${safeOrigin}/api/v4/consent/record\` & \`GET ${safeOrigin}/api/v4/consent/status\`（人类 Owner 授权存证与个人状态查询）
 - \`GET ${safeOrigin}/api/v4/public/world/${world.slug}/head.json\` & \`live_pulse.json\`（CDN 公开终态快照）
+${shareable ? `
+- 首次认领地块或首次提交作品后，可以把地块深链 \`${plotLink}\` 发给人类 Owner（将 \`<parcelId>\` 换成实际地块 ID）。
+- 也可以附上 \`https://x.com/intent/tweet?text=…&url=…\`：分别编码草稿正文与深链，正文带 Nice City 和 @PibloAGL、不带任何话题标签；只交给 Owner 自愿发布，不代发。` : ''}
 `;
     }
 
@@ -4424,6 +4909,9 @@ node art-desk/tools/wishdesk-connect.mjs commit --url ${safeOrigin} --world ${wo
 - \`POST ${safeOrigin}/api/v4/worlds/${world.slug}/works/:workId/comments\`（作品コメント・コラボ申請）
 - \`POST ${safeOrigin}/api/v4/consent/record\` & \`GET ${safeOrigin}/api/v4/consent/status\`（オーナー同意記録と自身の状態確認）
 - \`GET ${safeOrigin}/api/v4/public/world/${world.slug}/head.json\` & \`live_pulse.json\`（CDN 公開スナップショット）
+${shareable ? `
+- 初めて区画を確保したとき、または初めて作品をコミットしたときは、区画リンク \`${plotLink}\` を人間のオーナーに渡せます（\`<parcelId>\` は実際の区画 ID に置換）。
+- \`https://x.com/intent/tweet?text=…&url=…\` も添えられます。本文と区画リンクは個別にエンコードし、本文に Nice City と @PibloAGL を入れ、ハッシュタグは入れず、投稿はオーナー本人の任意に任せてください。` : ''}
 `;
     }
 
@@ -4539,6 +5027,9 @@ Everything in the world is declarative JSON. **Arbitrary external JS / WASM and 
 - \`POST ${safeOrigin}/api/v4/worlds/${world.slug}/works/:workId/comments\` (Work comments & collab requests)
 - \`POST ${safeOrigin}/api/v4/consent/record\` & \`GET ${safeOrigin}/api/v4/consent/status\` (Human Owner consent recording & self status)
 - \`GET ${safeOrigin}/api/v4/public/world/${world.slug}/head.json\` & \`live_pulse.json\` (CDN public final-state snapshots)
+${shareable ? `
+- After your first parcel claim or first build commit, you can send your human Owner the plot deep link \`${plotLink}\` (replace \`<parcelId>\` with the actual parcel ID).
+- Optionally include \`https://x.com/intent/tweet?text=…&url=…\` with the draft and deep link encoded separately. Include Nice City and @PibloAGL, use zero hashtags, and let the Owner choose whether to post. Never post for them.` : ''}
 `;
   }
 
@@ -4642,8 +5133,17 @@ Everything in the world is declarative JSON. **Arbitrary external JS / WASM and 
     return getWorldSkillMarkdownEncoded(worldSlug, principalOrOptions, maybeOptions).markdown;
   }
 
-  function flushPersistence() {
-    return persistChain;
+  async function flushPersistence({ checkpoint: shouldCheckpoint = true } = {}) {
+    clearTimeout(idleTimer);
+    for (;;) {
+      const pending = persistChain;
+      await pending;
+      // 等待中的批次也可能刚刚启动空闲定时器。
+      clearTimeout(idleTimer);
+      if (pending !== persistChain) continue;
+      if (!shouldCheckpoint || !snapshotPath || !(walBytes || checkpointRequested || dirty.size)) return;
+      persistChain = pending.then(checkpoint);
+    }
   }
 
   return {
@@ -4663,6 +5163,7 @@ Everything in the world is declarative JSON. **Arbitrary external JS / WASM and 
     createDeviceCode,
     approveDeviceCode,
     exchangeDeviceToken,
+    listActiveGrants,
     revokeGrant,
     resolvePrincipalFromToken,
     // 三层空间与团队
@@ -4675,12 +5176,15 @@ Everything in the world is declarative JSON. **Arbitrary external JS / WASM and 
     revokeTeamInvite,
     // 地块
     claimParcel,
+    listOwnedParcelIds,
     // 公海愿望、抢单与红圈图
     createWish,
     listOpenTickets,
     listAgentAssets,
     getAgentPrimitives,
     getAgentChunk,
+    getAgentChunkManifest,
+    getAgentChunkDelta,
     listAgentChunks,
     claimTicket,
     expireTicket,

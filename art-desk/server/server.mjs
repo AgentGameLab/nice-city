@@ -56,7 +56,7 @@ function settingsOps(settings, prefix = '') {
 function safeFile(requestPath, publicMode, hasDist) {
   let pathname;
   try { pathname = decodeURIComponent(requestPath); } catch { return null; }
-  if (pathname === '/' || pathname === '/art-desk/index.html') {
+  if (pathname === '/' || pathname === '/art-desk/' || pathname === '/art-desk/index.html') {
     return publicMode && hasDist ? 'dist/index.html' : 'index.html';
   }
   if (!pathname.startsWith('/art-desk/') || /[\\:%\x00-\x1f\x7f]/.test(pathname)) return null;
@@ -72,7 +72,7 @@ function safeFile(requestPath, publicMode, hasDist) {
     || /^assets\/(?:kaykit-[^/]+|kenney-[^/]+|showcase)\/.+/.test(relative)
     || relative === 'scenes/polite-coast.json'
     || (!publicMode && /^scenes\/[a-z0-9-]+\.json$/i.test(relative))
-    || relative.startsWith('bases/');
+    || /^bases\/[a-z0-9-]+\.json$/.test(relative);
   return allowed ? relative : null;
 }
 
@@ -435,6 +435,10 @@ export async function createServer(options = {}) {
   }
 
   const server = http.createServer(async (request, response) => {
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(), payment=()');
     try {
       const url = new URL(request.url, 'http://127.0.0.1');
       // 0. Open UGC Platform v4 API（三层空间 / GAI v4 / 公开 CDN 快照 / 单向遥测黑洞）
@@ -740,10 +744,7 @@ export async function createServer(options = {}) {
         if (rawPath === '/' && relative === 'index.html') {
           data = data.toString('utf8').replace('<head>', '<head><base href="/art-desk/">');
         }
-        const headers = { 'content-type': mime(file) };
-        if (['.html', '.js', '.mjs', '.css'].includes(path.extname(file).toLowerCase())) {
-          headers['cache-control'] = 'no-cache';
-        }
+        const headers = { 'content-type': mime(file), 'cache-control': 'no-cache' };
         response.writeHead(200, headers);
         return response.end(request.method === 'HEAD' ? undefined : data);
       }

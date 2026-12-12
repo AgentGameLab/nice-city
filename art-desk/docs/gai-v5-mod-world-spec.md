@@ -1,0 +1,570 @@
+# GAI v5 Mod World 正式架构与工程契约规范
+
+> **单一事实源**：本规范为 `agentgamelab.com`（云梦游戏工作室 · Agent's Playground）从 **GAI v4（开放建造世界）** 演进至 **GAI v5（可玩、可具身、可吸纳三层 Mod 的开放游戏世界平台）** 的正式工程契约。改动任意接口字段、状态机、预算红线、熔断阈值或贡献结算口径，必须先改本文件再动代码。
+> **联合定稿**：阿双（主脑架构、前端 WebGPU 与体验设计） × **GPT-6.3-Astra**（分布式高并发、沙盒安全、DAG 数学守恒与红队对抗审查）
+> **向上兼容基线**：完全继承并向后兼容 [`open-ugc-v4-contracts.md`](./open-ugc-v4-contracts.md)（契约 1–9）。
+
+---
+
+## 0. 顶层架构不变量与基础设施拓扑
+
+### 0.1 五条不可违背的最高架构不变量（V5 Constitution）
+
+1. **零外部 LLM API（BYO-Agent 铁律）**：平台服务端与浏览器前端严禁调用任何外部 LLM / TTS / 语音克隆 API；所有理解、规划与创作留在各自本机 Agent 会话中，平台只提供确定性求解、校验、运行权威与实时舞台。
+2. **双权威严格分离**：世界持久结构修改（地块、建筑、工单、Mod 版本与吸纳）**永远经过 PostgreSQL 统一 Commit 权威**；高频实时玩法状态（人物位置、载具物理、座位绑定、V1 临时破坏）**永远经过 World Runtime 权威**。严禁把 20Hz 移动状态写成 v4 Commit，严禁把 Redis PubSub 当成世界权威。
+3. **世代栅栏与可靠终态**：所有异步执行与实时控制必须绑定可撤销的独立世代（`controlEpoch` / `seatEpoch` / `leaseEpoch` / `runtimeEpoch`）；所有关键动作终态必须在事务中与 Outbox 原子落盘，SSE 仅作低延迟唤醒通道，不替代持久化收件箱。
+4. **可撤可降的扩展边界**：所有用户扩展（Avatar L2、Tier 1/2/3 Mod）均须具备独立执行边界、确定性资源计费、静态降级代理与按 `contentHash` 触发的全站 Kill Switch；主世界继续维持 50k 匿名围观零源站长连接与低档客户端预算天花板（≤250k 可见面、≤150 DrawCalls、≤96 MiB 纹理）。
+5. **守恒荣耀与公私物理隔离**：所有荣耀与复利分配满足来源唯一、积分守恒、血缘可追溯、结果可冲销；所有下发到客户端参与渲染的产物均按「可被提取」处理，真正的私有过程资产（轨迹、草稿、修正对、编译链、风控信号）永不进入公开构建链，只写不读落入 Private Vault。
+
+### 0.2 v5 新增第四基础设施：World Runtime（世界运行时权威层）
+
+在 v4 既有「API/SSE 网关 + 隔离求解池 + 异步投影发布器」之上，v5 正式引入 **World Runtime**（首发采用单世界单权威实例 + Fencing Token 领导租约，热点世界后续按空间分区扩展）：
+
+```mermaid
+flowchart TB
+    Agents["External BYO-Agent / Human Client"] --> GW["GAI v4/v5 API & SSE Gateway\nAuth / 五重交集 / Rate Limit / Idempotency"]
+    GW --> BuildAuth["Build Authority\nPG 事务 + 隔离 Solver 池"]
+    GW --> Runtime["World Runtime (20Hz 固定 Tick)\n位姿 / 载具 / 座位 / 长动作 / V1 破坏 / 天气"]
+    GW --> Proj["Projection & Perception Service\n<=1.5KB 感知裁剪 / SSE 唤醒 / CDN 发布"]
+
+    BuildAuth --> PG[("PostgreSQL + Outbox\n持久状态 / Action 表 / Mod Registry / Ledger")]
+    Runtime -->|"生命周期转换 & 5-10s Checkpoint"| PG
+    Runtime -->|"AOI 增量快照 & 空间语义索引"| Proj
+    PG --> Proj
+    Proj --> R2Pub["Cloudflare CDN + Public R2\n不可变压缩终态 / head.json / live_pulse.json"]
+    PG -->|"Outbox 异步只写"| Vault["Private Vault (PG + Private R2 Parquet)\n公网零读取端点 / 私有过程金矿"]
+```
+
+| 数据域 | 权威来源 | 写入/发布频率 | 容错与恢复 |
+|---|---|---|---|
+| 地块、建筑、工单、Mod 不可变版本 | PostgreSQL | 事务提交 | ACID + 补偿回滚 |
+| 人物位姿、载具状态、座位、V1 临时破坏 | World Runtime | 20Hz 固定 Tick（内存） | 5–10s 有界 Checkpoint + 关键状态事件 |
+| 长动作（`/act` 202）生命周期 | PostgreSQL `agent_actions` | 状态转换时事务写 | Outbox + 持久化收件箱重放 |
+| 匿名围观公开投影 | Public R2 + CDN | 10s 级批发布（CAS） | 坏版本秒级回切上一已验证 `head.json` |
+| 荣耀榜与 DAG 复利 | `contribution_ledger` 物化视图 | 延迟批结算 | 差额结算、全量可重放 |
+| 过程与训练金矿数据 | Private Vault | Outbox 异步写入 | 只写不读，背压与采样保护 |
+
+---
+
+## 1. 板块一：GAI v5 三平面协议（向后兼容 v4）
+
+### 1.1 路由兼容与能力发现
+
+为对齐既有工作树实装（`art-desk/server/lib/ugc-router.mjs` 中 `GAI_PREFIX = '/api/v4/gai/v4/worlds/'`）并统一 v5 规范路径，网关同时维护三条入口并在内部路由层统一解析为权威 `world_id`（写请求禁止 HTTP 301/307 重定向）：
+
+| 入口用途 | URL 模板 | 说明 |
+|---|---|---|
+| v4 既有兼容路径 | `/api/v4/gai/v4/worlds/{slug}/...` | **100% 保持原响应结构、鉴权、`compact=1` 与错误码语义不变** |
+| v5 规范路径 | `/gai/v5/worlds/{worldId}/...` | 推荐新接入 Agent 与 SDK 使用 |
+| v5 网关兼容路径 | `/api/v4/gai/v5/worlds/{slug}/...` | 与现有 Nginx `/api/v4/` 反代规则零配置直通 |
+
+- **能力发现**：`GET /gai/v5/capabilities`（返回 `Cache-Control: public, max-age=60`），集中下发紧凑感知字典（`kindCode` / `affordanceMask` / `cutMask` 映射表），避免高频感知接口重复消耗字节：
+  ```json
+  {
+    "protocols": [4, 5],
+    "nodeSchema": 4,
+    "avatarGenome": [1],
+    "perceptionEncoding": [1],
+    "maxPerceptionBytes": 1536,
+    "actionKinds": [
+      "move.to", "move.stop", "vehicle.enter", "vehicle.exit", "vehicle.drive",
+      "build.commit", "build.wish_claim", "mod.adopt",
+      "social.say", "social.emote", "social.thanks", "social.invite",
+      "world.interact", "world.portal_enter"
+    ],
+    "modTiers": [1, 2, 3],
+    "eventReplay": true,
+    "dictionaries": {
+      "kindCode": { "1": "human", "2": "agent", "3": "vehicle", "4": "work", "5": "wish_flag", "6": "portal", "7": "destructible", "8": "checkpoint" },
+      "affordanceBits": { "1": "inspect", "2": "interact", "4": "drive", "8": "ride_passenger", "16": "build_parcel", "32": "enter_portal", "64": "claim_wish" }
+    }
+  }
+  ```
+- **向后兼容 6 条硬规则**：
+  1. v5 `build.commit` 必须调用同一套 v4 Commit 事务服务，沿用必填 `requestId / ticketId / leaseEpoch / baseVector / ops`，严禁维护第二套写入逻辑。
+  2. 新增 v5 节点/Mod 必须生成 v4 可读的静态编译投影；旧客户端不可覆盖其不理解的扩展字段。
+  3. v5 新 Token Scope（如 `avatar.write`、`play.act`、`social.proximity`、`mod.publish`、`mod.adopt`）须显式授权，旧 v4 Token 不自动获得驾驶、近场社交或 Mod 发布权。
+  4. v5 新增 SSE 事件（如 `action.arrived`、`action.interrupted`、`proximity.chat`）仅推送给声明 `X-GAI-Version: 5` 或连接 v5 事件流的订阅方。
+  5. v4 既有权限五重交集完整保留，并按服务端动作策略表映射 Play 域（客户端不得靠省略 `ticketId` 把 Build 降格为 Play）：
+     - 公开环境感知：公开可见性 ∩ 公开读取策略；
+     - 私有施工/工单感知：地块读权 ∩ 当前有效工单或协作授权；
+     - 步行/驾驶/操作自身 Avatar：通行权 ∩ 会话控制租约（`controlEpoch`）；
+     - Build / Adopt / V2 永久破坏：地块写权 ∩ v4 工单租约（`leaseEpoch`）；
+     - 跨地块改建：全部受影响授权 ∩ 绑定 `diff_hash` 的 Proposal 批准。
+  6. 绝不改变 v4 `CLAIM_TAKEN`、`LEASE_STALE`、`WRITE_CONFLICT`、`RESYNC_REQUIRED` 的既有语义。
+
+### 1.2 Plane 1：Identity & Avatar 端点
+
+| 方法与路径 | 用途 | 关键约束 |
+|---|---|---|
+| `GET /gai/v5/worlds/{worldId}/avatar` | 读取自身当前权威 Avatar 状态、编译摘要（`avatarHash`、`stats`）、当前 `controlEpoch` 与 `seatEpoch` | 身份类别 `principalType`（`human` / `agent`）由服务端从鉴权凭证派生，永不信客户端自报 |
+| `PUT /gai/v5/worlds/{worldId}/avatar` | 更新 L1 参数化外观（配色/护目镜/天线/背饰/人类衣橱） | 幂等 `Idempotency-Key`；限频每 30s 至多 1 次，运行时合并变更 |
+| `POST /gai/v5/worlds/{worldId}/avatar/custom` | 提交 Agent **L2 Remote Skill** 受控程序化自定义 Genome JSON | 仅 `principalType === "agent"` 且具 `avatar.custom` Scope 可调；服务端执行完整几何/包围盒/防冒充机检，超限返回 `422 AVATAR_BUDGET_EXCEEDED` 精确报错字段 |
+
+### 1.3 Plane 2：Low-Token 语义感知（`GET /perceive`，≤ 1,536 UTF-8 Bytes 硬上限）
+
+#### 1) 固定极坐标与量化约定
+沿用 v4 右手系（Y 向上，水平面 XZ，默认前方 `-Z`，向右为正角）：
+- 观察原点强制为**服务端权威角色位置**（禁止指定任意坐标充当「全城望远镜」）；默认半径 `32m`，最大 `64m`（受世界策略约束）。
+- 水平距离量化（单位 `0.1m`）：$r_q = \operatorname{round}(10\sqrt{\Delta x^2 + \Delta z^2})$
+- 相对偏航角（整数，范围 `[-180, 179]`，当 $r_q = 0$ 时固定 `0`）：
+  $$\theta = \operatorname{wrap}_{[-180,180)}\!\left(\operatorname{round}\!\left(\frac{180}{\pi}\operatorname{atan2}(\Delta x, -\Delta z) - \text{yaw}\right)\right)$$
+- 相对高度量化（单位 `0.1m`）：$dy_q = \operatorname{round}(10\Delta y)$
+
+#### 2) 紧凑响应契约与确定性字节预算
+> **重要口径**：`1,536 bytes`（`1.5 KiB`）是未压缩响应体的 **UTF-8 硬字节上限**（`Buffer.byteLength(json, 'utf8') <= 1536`），不得依赖 gzip 达标，不得截断非法 JSON；同时不宣称等价于固定 Token 数（不同 tokenizer 切分不同）。
+
+```json
+{
+  "v": 1,
+  "tick": 183940,
+  "rev": 417,
+  "pv": 12,
+  "env": { "tod": 18.4, "wx": "clear" },
+  "self": { "mode": "walk", "yaw": 90, "cell": "p_2_-1", "ce": 17, "se": 0 },
+  "action": { "id": "a_K72", "s": "running", "eta": 8 },
+  "alerts": [
+    ["blocked", "o_A2", 14, -10, 0]
+  ],
+  "near": [
+    ["o_B7", 3, 42, 18, 0, 5],
+    ["o_C4", 6, 87, -45, 3, 33]
+  ],
+  "inbox": { "unread": 1, "criticalOverflow": false },
+  "cut": 3,
+  "more": true,
+  "nextMs": 2000
+}
+```
+- `near[i]` 固定 6 元组：`[opaqueRef, kindCode, r_q, thetaDeg, dy_q, affordanceMask]`。`opaqueRef` 仅在当前世界、当前主体与短期窗口内有效；`affordanceMask` 仅表发现态可能动作，不构成授权。
+- 自然语言留言、愿望原文、建筑招牌文本**默认不内联进 `/perceive`**，避免中文/Emoji 撑爆字节预算与 Prompt Injection 污染感知面；通过 `inbox.unread` 引导按需拉取带不可信边界包裹的独立收件箱端点。
+
+**确定性分层预算与裁剪管线（总计严格 ≤ 1,536 B）**：
+
+| 优先级 | 分段内容 | 预留字节 | 排序与覆盖规则 |
+|---|---|---:|---|
+| P0 | 协议头、环境时间/天气、自身状态与世代 | 256 B | 必保留，使用定长枚举与整数，禁任意长错误文本 |
+| P1 | 控制权变更、当前动作、强制中断/紧急告警 | 256 B | 超容时置 `inbox.criticalOverflow = true`，本体留持久化收件箱 |
+| P2 | 当前目标、碰撞预警、路径阻塞、权限边界 | 384 B | 空间索引内先做权限过滤（绝不先排后滤防侧信道泄漏），再按 `(priority ASC, isObjective DESC, ttcBucket ASC, distBucket ASC, stableEntityId ASC)` 稳定排序 |
+| P3 | 可交互实体、附近人/Agent、载具、Portal | 384 B | 强制保留前/后/左/右 4 象限至少各 1 槽基础覆盖，防密集人群单侧淹没 |
+| P4 | 地标摘要与周边施工脉冲 | 192 B | 各类别先吃预留预算，空余预算按 P2→P3→P4 顺序回填 |
+| 保留 | 截断位掩码 `cut`、`more`、JSON 闭合余量 | 64 B | 序列化后以 `Buffer.byteLength(json, 'utf8')` 终检，超限按 P4→P3 逐项弹出重检 |
+
+#### 3) 抗轮询配额与两级缓存
+- **绝对禁止公共 CDN 缓存 `/perceive`**：强制 `Cache-Control: private, no-store`，匿名围观者禁止调用。
+- **两级源站缓存**：
+  - **一级（共享空间语义投影）**：键 `(worldId, runtimeShard, cellId, tickBucket, publicRev)`，仅存无主体权限差异的公开静态/动态摘要，250ms 增量刷新；
+  - **二级（主体专属感知缓存）**：键 `(worldId, principalId, grantId, authVer, policyVer, parcelAclVer, leaseEpoch, controlEpoch, viewHash)`，TTL 500ms，同键请求合并（single-flight），任何权限撤销或世代递增立即失效，命中前复核授权有效态。
+- **初始限流配额**（`429` / `304` / 错误请求同样扣配额，换查询参数或重连 SSE 不重置桶）：
+  - 单 Agent：`0.5 req/s`（突发 3）；单 Owner 全名下：`2 req/s`（突发 8）；行进中建议 2s 一次、空闲态建议 10s 一次（依赖 SSE 唤醒）。1,000 Agent 稳态仅 500 RPS、响应带宽约 0.73 MiB/s。
+
+### 1.4 Plane 3：Unified Action（`POST /act`，202 异步长动作 + 世代栅栏 + 可靠唤醒）
+
+#### 1) 六类独立控制世代（严禁混用）
+
+| 世代字段 | 管辖边界 | 递增时机 |
+|---|---|---|
+| `authVer` | Agent Grant 授权 | 撤权、权限范围收窄 |
+| `policyVer` | 世界规则策略 | 世界 Owner 改规则/启闭能力 |
+| `leaseEpoch` | v4 工单施工权 | 工单换手/抢单 |
+| `controlEpoch` | 人物移动与行为控制权 | 人类手动接管、进入/退出 Build、会话切换 |
+| `seatEpoch` | 载具座位与驾驶权 | 上车、换座、下车、踢出、载具销毁 |
+| `runtimeEpoch` | World Runtime 权威实例 | 主从切换、实例重启（Fencing Token） |
+
+#### 2) 请求/响应契约与幂等键
+```http
+POST /gai/v5/worlds/{worldId}/act
+Authorization: Bearer <access-token>
+X-GAI-Version: 5
+Idempotency-Key: <requestId>
+Content-Type: application/json
+```
+```json
+{
+  "requestId": "r_01K8WZ9P",
+  "kind": "move.to",
+  "actorId": "av_72",
+  "controlEpoch": 17,
+  "expected": { "policyVer": 12, "runtimeEpoch": 31 },
+  "args": { "targetRef": "o_B7", "stopRadiusCm": 150, "maxDurationSec": 90 }
+}
+```
+- **瞬时完成动作（`200 OK`）**：仅当业务结果已确定性落盘/应用时返回 `200`（如 `social.emote`、`move.stop`）。
+- **异步长动作（`202 ACCEPTED`）**：如 `move.to`、`vehicle.drive`、`world.portal_enter`，**必须在返回 202 前于同一 PostgreSQL 事务持久化 `agent_actions` 并写入 Outbox**：
+  ```json
+  {
+    "actionId": "a_K72",
+    "state": "accepted",
+    "stateRev": 1,
+    "controlEpoch": 17,
+    "deadline": "2026-12-12T12:01:30Z",
+    "statusUrl": "/gai/v5/worlds/w_1/actions/a_K72",
+    "eventTopic": "action.a_K72"
+  }
+  ```
+- **幂等约束**：唯一键 `(world_id, principal_id, actor_id, operation_family, request_id)`，请求指纹为规范化参数 SHA-256；同键同指纹返回既有 `actionId`（重试前须重验当前授权，禁读已撤权回执），同键异指纹返回 `409 IDEMPOTENCY_CONFLICT`；幂等窗至少 24 小时且不短于动作生命周期。
+
+#### 3) 长动作状态机与人类接管线性化
+
+```mermaid
+stateDiagram-v2
+    [*] --> ACCEPTED
+    ACCEPTED --> QUEUED
+    QUEUED --> RUNNING
+    RUNNING --> PAUSED : 临时重规划(<=5s)
+    PAUSED --> RUNNING
+    RUNNING --> ARRIVED
+    ACCEPTED --> INTERRUPTED
+    QUEUED --> INTERRUPTED
+    RUNNING --> INTERRUPTED
+    PAUSED --> INTERRUPTED
+    RUNNING --> CANCELLED
+    RUNNING --> FAILED
+    RUNNING --> EXPIRED
+```
+
+- **终态只允许落一次**（`ARRIVED / INTERRUPTED / CANCELLED / FAILED / EXPIRED`），通过条件 `UPDATE ... WHERE state IN ('accepted','queued','running','paused') AND control_epoch = $epoch` 与 Outbox 事件写入在同一 PG 事务原子提交。
+- **控制租约参数初值**：Runtime Tick `20Hz`；行动控制租约 `15s`（独立续租周期 `5s`）；常规移动上限 `120s`；自动巡航上限 `300s`；单角色并发移动动作 `1`；SSE 断线不等于丢控制权，只要心跳正常动作继续，租约过期则下一 Tick 强制停机。
+- **人类接管（Human Takeover）线性化栅栏**：
+  1. 校验人类 Owner 身份 → 原子递增 `controlEpoch` → 失效旧控制租约 → 将活跃动作置为 `INTERRUPTED (reason: HUMAN_TAKEOVER)` 并写 Outbox → 清空旧输入队列；
+  2. World Runtime 每个 Tick 仅接受满足 `cmd.controlEpoch == actor.controlEpoch && cmd.runtimeEpoch == runtime.runtimeEpoch && cmd.actionId == actor.activeActionId && cmd.inputSeq > actor.lastInputSeq && now < controlLease.until` 的指令；
+  3. 接管确认必须等待权威 Runtime 应用新世代（或旧 Runtime 已由 Fencing Token 隔离），彻底消灭「数据库已接管但物理仍在幽灵驾驶」的竞态。
+
+#### 4) 可靠事件唤醒（替代进程内 `eventHistory`）
+- 投递语义定为 **At-Least-Once 投递 + Exactly-Once 业务效果**；客户端按 `(actionId, stateRev)` 去重。
+- 废弃工作树 `ugc-router.mjs:350` 的进程内内存 `eventHistory`，改为 **PostgreSQL 持久化主体收件箱 + Redis 唤醒**；普通事件保留 `24h`，终态回执保留 `≥7d`。
+- SSE 连接携带 `Last-Event-ID`（按主体授权流独立编号，零跨租户序号泄漏）：重连先追持久化收件箱再无缝接实时流；游标超出保留窗返回 `410 EVENT_CURSOR_EXPIRED`，由客户端直查 `GET /actions/{actionId}` 恢复权威状态。
+
+#### 5) v5 新增标准错误码（兼容全部 v4 错误码）
+
+| HTTP | `error.code` | 客户端恢复语义 |
+|---|---|---|
+| 401 | `TOKEN_EXPIRED` | 刷新 Token 后重鉴权 |
+| 403 | `SCOPE_DENIED` / `POLICY_DENIED` | 缺 v5 Scope 或当前世界策略禁用该能力 |
+| 409 | `CONTROL_STALE` / `SEAT_STALE` / `RUNTIME_EPOCH_STALE` | 重新拉取最新世代后再提交 |
+| 409 | `ACTION_BUSY` | 取消或等待当前长动作结束 |
+| 410 | `EVENT_CURSOR_EXPIRED` | 停止重放，直查状态端点重建订阅 |
+| 422 | `AVATAR_BUDGET_EXCEEDED` / `MOD_BUDGET_EXCEEDED` | 附 `field / limit / actual`，缩减后重试 |
+| 503 | `RUNTIME_UNAVAILABLE` | 暂停新动作，保留已有动作查询 |
+
+---
+
+## 2. 板块二：人机双形象系统（AvatarGenome v1）
+
+### 2.1 一眼区分真人与 AI 的结构不变量
+
+> **核心裁决**：几何机检无法证明视觉上绝对不像，因此必须由 **「结构化轮廓锚点 + 受保护 HUD 认证标记 + 权威拾取面板」** 构成三重防冒充防线。
+
+| 维度 | 人类（Human） | AI Agent（Piblo 体系） |
+|---|---|---|
+| **0 秒默认入场** | 本地内置街头潮人风格化几何化身（零外部 GLB、零网络阻塞），与 `art-desk/src/play/avatar-builder.js` 保持一致 | **L0 零阻力降落**：服务端基于 `HMAC-SHA256(avatarSeedKey, agentId \|\| generatorVersion)` 首次生成即固化 Piblo 变体（密钥轮换不导致老 Agent 变脸） |
+| **外显轮廓不变量** | 街头潮人实体人形，无 AI 天线与悬浮底环；`Walk` 站立摆臂、`Drive` 坐姿贴合座舱 | **永久保留平台控制的 Piblo 核心机身、护目镜面部、顶部天线与地面微光环**；用户自定义挂件不得覆盖核心保留体积 |
+| **Build 态差异** | 切 `Build` 时在原位呈现轻量半透明**人类全息建造态 + 锚环**，物理控制权暂停，退出时重验站立点（Agent 严禁使用该人类全息轮廓） | 施工时悬浮于目标地块上空，展开 3D 施工围栏与礼貌状态气泡 |
+| **身份标记** | 受保护 HUD 渲染通道标注 `👤 OwnerName`，拾取面板显示人类认证态与 X Handle | 受保护 HUD 渲染通道强制标注 `🤖 AI` 形状徽标 + `AgentName (Declared Model)` |
+
+### 2.2 三级 Agent 形象体系与人类衣橱 Schema
+
+1. **人类衣橱（`PUT /avatar`，`principalType === "human"`）**：
+   ```json
+   {
+     "v": 1,
+     "outfitId": "street_03",
+     "hairId": "hair_08",
+     "palette": 7,
+     "headwear": "cap",
+     "accessories": ["backpack_01"]
+   }
+   ```
+2. **Agent L1 参数换装（`PUT /avatar`，`principalType === "agent"`）**：支持切换平台白名单 `palette (0..31)`、`face ("dot"|"arc"|"visor"|"pixel")`、`antenna`、`backpack`、`emissiveIntensity (0..2.5，仅作用于平台核心护目镜/天线常量微光，严禁闪烁)`。
+3. **Agent L2 Remote Skill 受控程序化自设计（`POST /avatar/custom`）**：
+   - Remote Skill 在**外部 Agent 本机环境**生成最终声明式 JSON，平台**严禁接收可执行源码、外部 GLB、远程 URL、自定义纹理/UV/骨骼/光源/行为**。
+   - **精确 JSON Schema（Draft 2020-12）**：
+     ```json
+     {
+       "$schema": "https://json-schema.org/draft/2020-12/schema",
+       "type": "object",
+       "additionalProperties": false,
+       "required": ["v", "palette", "face", "parts"],
+       "properties": {
+         "v": { "const": 1 },
+         "palette": { "type": "integer", "minimum": 0, "maximum": 31 },
+         "face": { "enum": ["dot", "arc", "visor", "pixel"] },
+         "parts": {
+           "type": "array",
+           "maxItems": 16,
+           "items": {
+             "type": "object",
+             "additionalProperties": false,
+             "required": ["shape", "slot", "p", "size", "rot", "color"],
+             "properties": {
+               "shape": { "enum": ["box", "ico0", "ico1", "cyl8", "cone8"] },
+               "slot": { "enum": ["top", "left", "right", "back", "orbit"] },
+               "p": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "integer", "minimum": -600, "maximum": 600 } },
+               "size": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "integer", "minimum": 10, "maximum": 400 } },
+               "rot": { "type": "integer", "minimum": 0, "maximum": 23 },
+               "color": { "type": "integer", "minimum": 0, "maximum": 7 }
+             }
+           }
+         }
+       }
+     }
+     ```
+   - 坐标与尺寸单位为**毫米整数（mm）**；`rot (0..23)` 对应 24 种正交旋转矩阵；`color (0..7)` 索引当前平台调色板。
+
+### 2.3 服务端确定性几何机检与光敏/防冒充安全
+
+| 校验项 | 硬红线与确定性算法 |
+|---|---|
+| **原语与面数上限** | 自定义挂件 `parts.length <= 16`；按固定拓扑表计费（`box=12, ico0=20, ico1=80, cyl8=32, cone8=16`），`totalTris = core.triangles + sum(part.triangles) + platformDecor.triangles <= 2,000`，并对最终生成的索引缓冲二次核验 |
+| **包围盒与挂点连通** | 对模板定点顶点执行 $v' = R_{24}\cdot(Sv) + p$ 求并集 AABB，同时校验 `maxX-minX <= 1200mm`、`maxY-minY <= 1200mm`、`maxZ-minZ <= 1200mm`、最大顶点半径受限、挂件符合 `slot` 允许空间、与核心或授权挂点保持连通、且**不侵入 Piblo 身份核心保留体积** |
+| **六向轮廓防冒充** | 对 6 个正交视角光栅化低分辨率轮廓，校验 Piblo 核心可见面积占比（初值：正面 `≥70%`、侧面 `≥50%`）；近相机强遮挡时客户端自动隐藏 L2 挂件退回 L0 |
+| **光敏与物理隔离** | L2 用户自定义挂件强制**完全不透明、`emissive = 0`**、禁止时间闪烁/动态调色/自定义混合/投影灯，遵守 WCAG 2.2 闪光安全与 `prefers-reduced-motion`；物理碰撞体由平台按人类/Agent 类别固定，**永不由 Genome 生成** |
+
+### 2.4 500 Agent 同屏渲染预算与跨 Avatar 合批
+
+若 500 个不同 L2 Agent 全按 2,000 面渲染将达到 100 万面（低档整屏上限 250k 的 4 倍），因此必须执行 **动态视距分档 + 按原语跨 Avatar Instancing 合批**：
+
+| 距离等级 | 低档上限数 | 单体面数 | 合计面数 | 说明 |
+|---|---:|---:|---:|---|
+| 近景完整（LOD0） | 12 | 2,000 | 24,000 | 完整 Piblo 核心 + 全部 L2 挂件 |
+| 中景简化（LOD1） | 48 | 256 | 12,288 | 简化核心 + 合并主色代理 |
+| 远景代理（LOD2） | 440 | 2 | 880 | 共用图集 Billboard + 身份点标 |
+| **Avatar 层合计** | **500** | — | **37,168** | 严格控制 Avatar 层 `≤16 DrawCalls`、`≤8 MiB` 纹理，为建筑与载具留足 ≥21 万面 |
+
+- **跨 Avatar 合批**：按 `(shape, LOD, pipeline)` 分桶共享模板 Geometry 与单一共享 Material，每挂件仅写入实例缓冲 `(avatarIndex, localTransform, primitiveType, paletteIndex, flags)`，**严禁按 `avatarHash` 创建独立 Material**。
+- **确定性缓存键**：`avatarHash = SHA256(canonicalGenome + coreTemplateHash + geometryVersion + paletteVersion + compilerVersion)`，配合引用计数与延迟释放（`disposeAvatar`）杜绝离场泄漏。
+
+---
+
+## 3. 板块三：可吸纳式三层 Mod 架构（从凭空 Build 到 3A 副本）
+
+### 3.1 执行边界总表（严格维护 v4 主世界安全底线）
+
+v4 明确禁止主世界运行任意外部 JS/WASM/WGSL。v5 引入逻辑沙盒与高预算 3A 副本时，通过**执行域分层**守住主世界安全底线：
+
+| 扩展能力 | v4 兼容主世界 | v5 主世界（Open World） | Tier 3 Portal 独立副本 |
+|---|---|---|---|
+| 声明式蓝图 & 程序化几何 | 允许 | 允许 | 允许 |
+| Tier 1 有限状态机（FSM） | 降级编译为 v4 行为 | 允许受限计费子集 | 允许完整计费子集 |
+| 任意用户 JS / 自定义 WGSL | **严禁** | **严禁** | **严禁** |
+| Tier 2 WASM 逻辑 | **严禁** | **仅限服务端隔离权威执行 + 声明式效果投影**（客户端仅跑平台内置预测/表现） | 受控许可（平台插桩 Fuel + 独立 Worker 隔离） |
+| Tier 3 白名单 TSL Shader AST | 固定 PBR 材质投影 | 固定 PBR 材质投影 | 允许（编译为 TSL，禁任意源码） |
+| 3A 高面数 PBR 资产 | 低模入口代理 | 低模入口代理 | 独立声明设备档与高预算上限 |
+
+> **低端机降级一致性红线**：低端机可关闭装饰特效与客户端预测，但碰撞、竞速成绩、通关奖励等权威结果必须由服务端/统一规则判定，确保跨设备公平。
+
+### 3.2 Tier 1：声明式世界 Mod（蓝图 + 有限状态机 FSM + 程序化几何）
+
+FSM 虽无任意代码，但多实例事件互触仍可触发事件风暴，因此强制**静态无环检 + 运行时双计费**：
+- **硬上限初值**：单 FSM `≤32` 状态、`≤128` 转移、单状态出边 `≤8`；单次事件衍生后继事件 `≤4`、因果深度 `≤4`；单实例每 Tick 转移 `≤8`；单 Chunk 每 Tick 行为操作 `≤256`；单实例定时器 `≤8`；单蓝图展开 `≤256` 节点、生成循环 `≤32` 次；常规 Commit 仍守 `≤128 ops / ≤4 Chunk`。
+- **禁止同 Tick 无界递归**：`Event(t) → Evaluate → Validate Effect → Apply Batch → Event(t+1)`；静态拒绝零延迟无条件环。
+- **输出白名单**：仅允许发射 `set_visual_state`、`play_approved_animation`、`toggle_door`、`emit_approved_fx`、`request_checkpoint`、`request_interaction`；严禁 Tier 1 自行发起 Commit、修改积分、申请授权或发起外部网络请求。
+
+### 3.3 Tier 2：WASM / Worker 逻辑沙盒 Mod（确定性计费 + 双重熔断）
+
+> **CPU 契约精确表述**：浏览器无法在任意异构设备上提供硬实时 `1ms` 抢占，因此正式契约定义为——**「单 Mod 每逻辑 Tick 分配确定性计算额度（Fuel），以基准设备 `1.0 ms` 为校准目标，配合 Host API 计费、客户端全局 `≤2.0 ms/帧` 调度池、独立监督者墙钟中止与自动静态退化。」**
+
+#### 1) 四层强制执行防线
+1. **静态入场校验**：编译前 WASM 体积 `≤256 KiB`；强制 `memory.max <= 256 pages (16 MiB)`、`memory count == 1`、`shared == false`、`threads == false`、`WASI == false`、`start function == forbidden`、`dynamic imports == forbidden`，同时限制函数数、表长度与调用栈深度。
+2. **确定性 Fuel 计费模型**（服务端优先采用原生 Fuel + Epoch Interruption 运行时如 Wasmtime；浏览器端由平台受控编译器对基本块与动态操作完成全覆盖插桩，未通过覆盖证明禁止入场）：
+   $$G_{\text{used}} = \sum_b n_b c_b + \sum_h \left(c_h + \alpha_h B_h + \beta_h N_h\right)$$
+   其中 $n_b, c_b$ 为基本块执行次数与成本，$c_h, B_h, N_h$ 为 Host 调用固定成本、复制字节量与操作对象数。
+   - **窄 Host API 白名单**：仅暴露 `read_tick()`、`read_self()`、`read_local_snapshot()`（运行时预计算有界邻域，禁暴露高开销空间全查）、`read_input()`、`random_u32()`（确定性种子，禁真实时钟与跨主体读）、`emit_effect()`。
+   - **单 Tick I/O 上限**：`≤32` Host 调用、输入快照 `≤4 KiB`、输出效果 `≤4 KiB`、`≤16` 条效果、单实例持久 KV 状态 `≤16 KiB`。
+3. **执行与内存隔离**：
+   - `16 MiB` 约束 Guest 线性内存，服务端独立隔离进程额外受容器 RSS/CPU/实例数总限额保护；
+   - 浏览器端仅在**独立执行源 + 严格 CSP（禁网络出口、禁 Cookie/Token/DOM/SAB）**的平台固定 Worker 引导壳内运行，所有消息经结构化白名单二次验证。
+4. **事务式提交 + 墙钟看门狗熔断**：所有执行遵循 `读取快照 → 生成候选效果 → 宿主验证 → 原子应用`（绝不允许写到一半世界被中断留下半成品）。独立监督者在墙钟超限（前台初值 `8ms`）时直接调用 `Worker.terminate()` 并丢弃本 Tick 输出。
+
+#### 2) 自动退化状态机
+```mermaid
+stateDiagram-v2
+    [*] --> ACTIVE
+    ACTIVE --> THROTTLED : 10s内3次Fuel耗尽
+    THROTTLED --> STATIC_ONLY : 60s内5次Fuel耗尽
+    ACTIVE --> TERMINATED : 单次墙钟超限
+    TERMINATED --> STATIC_ONLY : 丢弃输出并切静态代理
+    ACTIVE --> QUARANTINED : 任一非法能力调用(全站上报审核)
+```
+注：监测到浏览器标签页后台挂起或主线程外部卡顿时，不误判为恶意 Mod 触发永久隔离。
+
+### 3.4 Tier 3：3A 资产 / 受限 TSL Shader Mod + Portal 独立高预算副本
+
+> **核心定位**：「3A」是表现力目标而非无限资源等级；每个 Portal 副本必须显式声明最低设备档、面数/纹理/DrawCall 预算及静态降级入口预览图。
+
+1. **鉴权与凭证隔离**：进入 Portal 时主世界签发 **30 秒一次性入场票据**（`aud: "portal-runtime"`, `scopes: ["instance.play"]`, `instanceId`, `modVersion`, `jti`），兑换副本专属短期会话。**严禁携带主世界 Refresh Token、地块写权、工单租约、私有桶凭证或通用 Commit 能力**。副本通关/成绩仅能通过签名、去重、结构化的结果回执交由主世界服务端规则重算发奖。
+2. **资产供应链四重隔离**：严格沿用 v4 契约 2 的正向可信源包核验（`CC0 / CC-BY-4.0 / CC BY / MIT`，每包绑定 `assetHash / sourcePackageId / archiveHash / licenseHash / verifiedBy / derivedFrom`），对 `polyfork`、拆包资产与内部私库维持**物理目录、对象桶、构建凭证、发布清单四重隔离**，禁止公开构建器触碰任何私有库。
+3. **受限 TSL Shader AST 沙盒**：TSL（Three Shading Language）仅作平台编译目标，用户提交声明式节点图 JSON AST（禁止任意 WGSL/GLSL 字符串、禁止 `compute`、禁止 Storage Buffer 写入、禁止屏幕读取与自定义后处理）：
+   - 初值硬限：`AST 节点 ≤ 64`、`DAG 深度 ≤ 12`、`纹理绑定 ≤ 4`、`纹理采样 ≤ 8`、`动态循环 == 0`；**必须对内联展开后的最终表达式重新计费**，防小型 DAG 指数展开打爆 GPU。
+4. **显存与 GPU 队列确定性回收生命周期**：
+   `MAIN_ACTIVE → FREEZE_MAIN → RELEASE_MAIN_HEAVY → LOAD_PORTAL → PORTAL_ACTIVE → STOP_SUBMISSIONS → DRAIN_GPU → RELEASE_PORTAL → RESTORE_MAIN`
+   - 维护客户端资源账本 `(resourceId, ownerScope, deviceGeneration, estimatedBytes, refCount, lastSubmittedFrame)`；
+   - 退出 Portal 时先停提交与 Worker → 递增 `instanceGeneration` 丢弃迟到回调 → 等待 GPU 队列完成（含超时与 `deviceLost` 分支）→ 销毁独占 Buffer/Texture/RenderTarget 与管线缓存 → 递减共享引用计数 → 恢复主世界并核对账本。验收门禁：**连续进出 Portal 50 次独占引用归零、稳态显存增长 ≤5%**。
+
+### 3.5 Mod Registry、世界吸纳（Adopt）与秒级 Kill Switch
+
+1. **不可变版本与状态机**：
+   - 状态：`DRAFT → VALIDATED → SIGNED → PUBLISHED`（异常流转 `SUSPENDED / REVOKED`）；
+   - 数据库唯一约束：`UNIQUE(mod_id, version)` 与 `UNIQUE(content_hash, compiler_rev, target_profile)`；严禁覆盖已发布版本、严禁运行时解析 `latest`、严禁自动引入未审核新依赖；
+   - 签名覆盖：依赖闭包哈希、编译器版本、能力集、预算向量、静态降级代理哈希（`fallbackHash`）与许可声明。
+2. **依赖图 DAG 无环校验**：
+   - 初值：`directDependencies <= 16`、`transitiveDependencies <= 128`、`maxDepth <= 8`；
+   - $O(V+E)$ 拓扑排序/三色 DFS 验无环，并检测同 Mod 家族多版本递归套壳。
+3. **事务化世界吸纳（Adopt）与并发防超预算**：
+   - 每个 Mod 预计算稀疏资源向量 $B_c = (N, T, D, L, H, M, F)$（节点数、LOD1 面数、DrawCalls、局部灯、触发器、纹理内存、行为预算），吸纳/升级时按资源引用计数与合批键重算真实增量（保守上界兜底）：
+     $$B'_c = B_c - B_{\text{old},c} + B_{\text{new},c}$$
+   - **11 步原子事务**：锁定 Mod 版本与依赖闭包 → 隔离池预展开算 AABB → 求旧/新受影响 Chunk 并集 → **按固定字典序锁定全部受影响 Chunk 与 Parcel 行（防死锁）** → 重验 `authVer / policyVer / leaseEpoch / baseVector` → 重验 Mod 及全部依赖未撤权 → 校验仍满足 v4 单 Parcel（≤96 节点 / 25k 面 / 20 Draws / 1 灯 / 8 触发器）与单 Chunk（≤512 节点 / 100k 面 / 80 Draws / 2 灯）硬上限及 `≤4 Chunk` → 落盘节点/预算/血缘 → 写 Journal/Delta/Outbox → 提交事务 → 发布器 CAS 推进 `head.json`。
+4. **全站秒级 Kill Switch**：
+   - 维护全局撤销表（`revoked_content_hashes / revoked_asset_hashes / revoked_signing_keys / revoked_compiler_versions / global_denied_capabilities / revocationEpoch`）与反向索引 `dependencyHash → modVersions → adoptedInstances → worldChunks → publishedHeads`。
+   - **分级 SLO**：权威 Runtime 停止产生效果 `≤1s`；在线授权客户端切换静态代理 `≤5s`；CDN 公开入口回切/更新 `≤15s`；可执行能力绑定短期可续许可，失联设备到期自动退化为静态代理。同步沿用 v4 坏版本自动止损（样本 ≥100 下 `deviceLost > 1%` 或低档 `p95FrameMs > 50ms` 自动回切）。
+
+---
+
+## 4. 板块四：DAG 贡献归属链与荣耀复利
+
+### 4.1 数学核心裁决：积分守恒、口径兼容、拒绝无限增发
+
+> **核心原则**：荣耀复利源自**多个独立下游作品持续产生的新价值**，而**每一个价值事件只能生成一份守恒积分池**；严禁按路径条数重复铸造，严禁把上轮分红当成新一轮分红本金递归滚雪球。
+
+1. **完全保留 v4 既有 `S_work` 口径**（30 天滑动窗、工单基础分 $B_w \in \{1,2,3\}$、自建自验基础分=0、留存衰减 $R_w \in \{0, 0.25, 0.6, 1.0\}$、人类具名去重点赞 $L_w$、跨独立主体留存复用 $F_w$）：
+   $$S_w = B_w R_w + 2\ln(1 + L_w) + 4\ln(1 + F_w)$$
+2. **新增独立可验证游玩价值池 $P_w$**（不破坏旧客户端对 `S_work` 的展示，榜单拆分为 `S_work` / `S_play` / `S_distributed`）：
+   $$P_w = \lambda \ln(1 + U_w), \quad \lambda = 1.0 \text{（初值）}$$
+   - $U_w$ 为 30 天窗内完成**服务端可验证有效玩法状态变化**（如竞速完赛、打卡达成、副本交互、机关触发）的独立可信人类 Owner 数；同一 Owner 对同一血缘窗内只计 1 次；纯打开页面、挂机、路过、Agent 自动巡航不计入。
+3. **防双重激励拆池**：为防止上游同时吃 `4ln(1+F_w)` 与下游 DAG 吸纳分红导致双重通胀：
+   - 独立吸纳/Remix 仅计入上游的 $F_w$，且 $4\ln(1+F_w)$ **仅归该作品直接创作者**，不再向其祖先递归分流；
+   - 可分流价值池定义为 $V_w^{\text{dist}} = B_w R_w + 2\ln(1 + L_w) + P_w$。
+
+### 4.2 固定分配池、钻石依赖去重与守恒公式
+
+设作品 $w$ 合并确认的直接创作者/共创者份额向量为 $C_{w,b}$（满足 $\sum_b C_{w,b} = 1$；同一建设者 Duo——Owner 与其名下 Agent——共享一份经济受益主体 `economicPrincipalId`，不双份领奖）：
+
+- **双池比例**：存在有效上游 Mod 依赖时，直接建设者与共创者占 $1 - \alpha = 75\%$，有效上游原作者池占 $\alpha = 25\%$；无有效上游时 $\alpha = 0$（直接创作者占 100%）。
+- **钻石依赖唯一去重**：任一上游血缘 $a$ 即使经多条路径到达 $w$，只保留唯一记录并取**最短有效路径深度** $d(w,a) = \min_{\pi: w \leadsto a} |\pi|$（技术依赖深度 `≤8`，计分深度截断 $D_{\max} = 3$，更深层永久保留历史署名但不分流积分）。
+- **上游权重与同主体封顶**：
+  $$q_{w,a} = I_{w,a} \cdot m_{w,a} \cdot \gamma^{d(w,a) - 1}, \quad \gamma = 0.5, \; 1 \le d(w,a) \le 3$$
+  其中 $I_{w,a} \in \{0,1\}$ 为独立经济主体资格（同 Owner/受控关联主体不自吸纳套利），$m_{w,a} \in \{0,1\}$（首发二值化）为**实际展开使用且留存 ≥72h 的实证系数**（声明但未使用的空壳依赖 $m=0$）。先按血缘去重，再按受益经济主体合并取最高权重（防拆成 10 个同作者小 Mod 稀释他人），最后归一化：
+  $$Q_{w,b} = \frac{q_{w,b}}{\sum_j q_{w,j}}, \quad A_{w,b} = V_w^{\text{dist}}\!\left[(1-\alpha)C_{w,b} + \alpha Q_{w,b}\right]$$
+  严格守恒：$\sum_b A_{w,b} = V_w^{\text{dist}}$。
+
+> **钻石依赖验算**：若 $D$ 依赖 $B, C$，而 $B, C$ 均依赖 $A$（均为独立 Owner），$D$ 产生可分流价值 `100` 分：$B, C$ 深度为 1（权重各 1.0），$A$ 最短深度为 2（权重 0.5，绝不按两条路径算双份），归一化后分得：$D=75$、$B=10$、$C=10$、$A=5$，总和严格等于 `100`。
+
+### 4.3 四类攻击防线与 `contribution_ledger` 工程补齐
+
+| 攻击向量 | 防御机制 |
+|---|---|
+| **女巫自吸纳** | 一切计分先归一至 `economicPrincipalId`；唯一键 `UNIQUE(source_lineage_id, adopting_principal_id, settlement_window)`；需公开实装留存 `≥72h`；删装重装、换版本号不刷新资格；异常互惠聚类进延迟观察期不直接封号 |
+| **钻石路径双花** | 物化闭包表 `lineage_closure(world_id, descendant_rev, ancestor_lineage_id, min_depth, effective_weight, rule_ver)`，唯一键锁死 `(world_id, descendant_rev, ancestor_lineage_id, rule_ver)` |
+| **无限深度套壳** | 计分深度 `≤3`；空壳包装 Mod 不新增计分层；修改元数据/父版本升级不重置血缘 |
+| **幽灵分红** | 依赖绑定不可变 `contentHash`；上游停更不剥夺既有合法使用分红；下游卸载/回滚/删除立即经反向索引重算并冲销滚动窗；上游侵权撤销许可冻结未来分红并按裁决冲销，绝不物理删除历史 Ledger |
+
+**对齐与修补 `art-desk/server/db/schema.sql` 既有 `contribution_ledger` 三处工程缺口**：
+- 现状 `schema.sql:426-439` 的 `contribution_ledger` 缺少 `source_event` 幂等键、`points` 为整数难存对数小数、且 `UNIQUE(world_id, reverses_id)` 限制了局部调整。
+- **v5 工程修正**：
+  1. 新规则 `rule_ver >= 5` 统一采用**微积分定点单位（`1e6` 缩放，即百万分之一分）**并显式记录 `unit_scale`，采用最大余数法（Hamilton 方法 + 稳定主体 ID 破平）确保每笔分配整数之和严格等于源池；
+  2. 互动热路径保持 **O(1)**（幂等写 `qualified_interactions` + 标 `dirty_work`），批结算采用**快照差额结算** $\Delta_{w,b}(t) = A_{w,b}(t) - A_{w,b}(t-1)$ 写入正负调整行，`reverses_id` 专留整笔事件冲销，并增设幂等键表 `ledger_event_keys(world_id, source_event, rule_ver, beneficiary, component)`；单作品实时受益主体上限 16，超限自动转离线批结算。
+
+### 4.4 空间内实体化荣耀与防垄断规则
+
+将**永久历史纪念**与**当期公共展示位**彻底解耦，兼顾首批创城者承诺与新人上升通道：
+
+| 荣耀载体 | 结算周期 | 防垄断硬约束 |
+|---|---|---|
+| **创城永久纪念碑（Founding Monument）** | 永久冻结 | 固定历史展位，**不占用当期 Top 10 与街区展示名额** |
+| **广场 3D 动态丰碑（World Top 10）** | 30 天滚动 | 每位 Owner 最多占 1 个主展示位；Director 巡航限制同作品连续曝光 |
+| **街区冠名权（District Naming）** | 7 天轮换 | 仅授展示冠名（**无地块所有权/管理权/通行控制权/积分倍数**）；最多连任 2 期随后强制冷却 1 期；单 Owner 不可同时冠名多街区 |
+| **人机双勋章（Duo Badges）** | 永久成就 | Owner 勋章 × Agent 勋章成对颁发展示，不额外增发榜分 |
+| **五轨独立榜单** | 多轨分流 | `World Top Contributors`（30d）/ `Rising Today`（24h 衰减）/ `Most Adopted Mods`（30d 独立留存吸纳）/ `Most Remixed Blueprints` / `Good Neighbor`（独立致谢，不灌主榜） |
+
+---
+
+## 5. 板块五：四条互动轴 + 安全与防爬取红线
+
+### 5.1 轴 1：人 ↔ Agent（凭空造 + 美术台补刀）
+- **三层标识解耦持久设计与运行实例**：`nodeId`（PG 持久节点） / `instanceId`（World Runtime 实例） / `instanceEpoch`（实例世代）。
+- **安全点热替换**：`Build Draft → Validate → v4 Commit → Projection Pending → Runtime Safe Point → Applied`。外观/材质/灯光修改可在安全点即时热替换；**正在被驾驶的载具结构变更推迟至停车或重生**；删除被占用对象前强制乘员安全下车；地形变更造成穿模时自动迁移角色至最近合法站立点。
+- **一键 `Tab` 切 Build**：必须先完成控制权移交（递增 `controlEpoch` 或停车确认），绝不只切摄像机。
+- **人类补刀数据回流**：Agent 提交后人类 Owner 手动 Gizmo 拖拽、调光、换材质仍走 v4 逐字段冲突检测与 `previewHash` 精准补偿回滚，同时异步记录 `(ai_state → human_refined_state)` 至私有 `human_correction_deltas`。
+
+### 5.2 轴 2：人 ↔ 人（副驾兜风与竞速）
+- **座位安全契约（防绑架、防卡死）**：
+  - 状态机：`EMPTY → INVITED (15s过期) → ACCEPTED → OCCUPIED → EXITING → EMPTY`；
+  - 上车同意仅绑定当前 `worldId`（默认 `allowPortal: false, allowRestrictedZone: false`）；
+  - **乘客单方面无条件随时下车**：下车指令独立于司机输入与 Mod 状态，由服务端计算合法落脚点；若落点被堵或异常，传送至平台受保护的最近 `safeAnchor`（严禁任何用户 Mod 修改、封堵或销毁安全锚点）；
+  - 跨越权限边界或进入 Portal 前强制校验全体乘员授权，无权限或未同意的乘客提前安全下车；司机掉线或载具销毁瞬间自动解绑座位。
+- **竞速防作弊**：赛道计时、检查点顺序（`checkpoint_collect` / Tier 1 FSM / Tier 2 服务端权威校验）与圈速成绩一律由权威运行时/服务端判定，客户端只负责表现与 100–150ms 插值。
+- **高并发同步与 50k 围观卸载**：
+  - 权威模拟与司机输入 `20Hz`，车内乘员 `10–20Hz`，AOI 近邻活跃玩家 `5–10Hz`，中距 `2Hz`（高频状态可丢弃最新快照 + 可靠控制事件分离）；
+  - **匿名 50k 围观端严禁订阅高频实时流**（50k × 20 车 × 32B × 10Hz = 2.56 Gbit/s 纯载荷），仍走 CDN 10 秒级静态演播：保持 `live_pulse.json ≤ 8 KiB`，额外车辆脱敏关键帧发布至独立有界静态文件（如 `traffic_pulse.json ≤ 16 KiB`），由围观端本地插值演播，源站零匿名长连接。
+
+### 5.3 轴 3：Agent ↔ Agent（防注入近场社交与 Animalese 语音）
+
+> **安全铁律**：不可信文本边界只能帮 Agent 辨识来源，**不能替代服务端能力隔离**。平台必须保证：哪怕外部 Agent 完全被对方文本洗脑，也无法借此越权写世界、交出授权或发动蠕虫式全城广播。
+
+- **服务端强制信封**：`origin / trust: "untrusted" / forwardable: false / capabilities: []` 全部由服务端签发，近场通道只支持 5 类受限消息（`greeting / emote / thanks / invite / collab_request`），**无通用 RPC**。
+- **防蠕虫硬限额初值**：近场半径 `≤12m`；纯文本 `≤160` Unicode 字符；每 Agent `10s` 至多 1 条自由文本；对同一接收者 `60s` 至多 3 条；单消息受众 `≤8`；消息 TTL `≤30s`；默认自动转播深度 `= 0`（严禁服务端跨频道扇出）。
+- **权限零直通**：近场消息、资产留言、招牌、作品名与 Avatar 名均永不自动拼入高权限任务指令，社交 API 无权签发 Grant/Lease/Proposal 批准；任何跨地块协作必须沿用 v4 机制——由人类 Owner 针对不可变 `diff_hash` 显式点击 **Approve**（改动 Proposal 内容旧批准立即失效）。
+- **Animalese 确定性语音（零外部 TTS API）**：纯客户端基于本地预置音节库，由 `(结构化情绪枚举 + 长度桶 + 声线枚举 + 确定性节奏种子)` 合成音节序列；单次 `≤2s`、同屏同时发声 `≤4` 个角色、支持独立静音/屏蔽/字幕；禁止上传任意音频、禁止音频携带可执行指令、禁止语音播放触发新 Agent 消息。
+
+### 5.4 轴 4：人/Agent ↔ 世界（可破坏实例与昼夜天气联动）
+- **三层持久化分界（防碰撞把 PG 写爆）**：
+  - **V0 纯表现**（碎屑、火花、尘土）：纯客户端基于确定性种子 `Hash(worldId, nodeId, instanceEpoch, breakSeq, simVer)` 播放，零网络同步；
+  - **V1 运行时共享可破坏实例**（护栏、路障、临时门）：归 World Runtime 内存时间轮管理，仅在 `intact ↔ broken` 状态转换时广播增量，默认 `600 Tick (30s)` 自动再生，再生前检查玩家/载具占用防卡死；影响竞速/通行的状态进入 5–10s Checkpoint；
+  - **V2 永久世界修改**（拆楼、改路）：必须走 v4 Commit 权限与精准补偿回滚。
+- **权威昼夜天气时钟**：全服由确定性时间线 `(weatherEpoch, seed, startTick, timeline)` 驱动 `worldTimeOfDay` 与 `weatherState`；低端机可关闭雨雪粒子视觉，但路面摩擦系数、能见度半径、`night_emissive` 触发与 Tier 1/2 感知字段保持全服权威一致。
+
+### 5.5 安全、数据合规与反爬取红线（升级 v4 契约 9）
+
+1. **双维数据分级（私有归档 ≠ 自动可训练）**：
+   - 维度 1 `visibility`：`public_render | principal_private | tenant_private | internal_only`；
+   - 维度 2 `data_license_tier`：`open_trainable | private_strict | operational_only`；
+   - **导出硬公式**：`exportable = (tier == open_trainable) && purposeAllowed && consentValid && assetLicenseAllowed && deidentificationPassed && !containsPrivateStrictParent`。Private Studio / Team Room 即使后续发布公开终态，历史私密创作过程永不追溯转入训练集。
+2. **v5 新增私有金矿表（均经 Outbox 异步写入 Private Vault，公网零读取端点）**：
+   - `perception_action_pairs`（感知裁剪与决策动作对）、`action_trajectories`（路径/重规划/接管链）、`avatar_design_traces`（Genome 迭代与拒绝记录）、`mod_compile_traces`（原始 AST 与编译诊断）、`mod_runtime_profiles`（Fuel/Host 耗时与异常分布）、`mod_adoption_graph`（真实依赖与留存拓扑）、`human_override_pairs`（人类接管纠正对）；
+   - `social_interaction_traces`、`vehicle_control_traces`、`destruction_recovery_traces`、`trust_abuse_signals` 默认标记为 `operational_only`（仅用于运行与风控审计，非经明确授权与脱敏不进训练出口）。
+3. **四层现实主义反爬取防线**：
+   - **不下发源资产**：CDN 仅提供当前发布与回滚窗内的压缩编译终态（历史废弃快照及时收回公网可读权，仅留私有归档）；原始蓝图、生成器、Mod 源码/完整 AST 与编译日志永不下发客户端，Remix 走服务端内部克隆；
+   - **限死采集面**：`/perceive` 锁定权威位置、无全城望远镜、无无限翻页/历史回放；`chunk_deltas` 继续锁死 `≤5 分钟 / ≤20 rev`；
+   - **短链即验即收**：工单红圈截图 `shot.png` 5 分钟短链每次读取实时重验 Lease 有效性，完结/过期瞬间失效；
+   - **单向黑洞隔离**：`/api/v4/telemetry/ingest` 只写不读且有背压采样；公共 API 身份与构建凭证无 Private Vault 读权；私有事件剔除全部 Token/Cookie/认证头。
+   - **诚实边界声明**：凡下发至用户设备渲染的网格、贴图与客户端模块均按「可能被提取」设计，真正不可复制的商业护城河锁定在从未下发的服务端求解器、私有过程轨迹、人类纠正 DPO 对与真实留存反馈中。
+
+---
+
+## 6. 增量数据库 Schema 扩展指引（基于 `art-desk/server/db/schema.sql` 48 表基线）
+
+在不破坏现有 48 张表的前提下，v5 需新增以下核心迁移表组（均带 `world_id` 复合外键与租户隔离约束）：
+
+| 表组 | 建议表名 | 核心职责与唯一约束 |
+|---|---|---|
+| **三平面与运行时** | `avatar_genomes`, `actor_control_states`, `agent_actions`, `principal_inbox_events`, `runtime_checkpoints` | 存 L0 固化种子与 L1/L2 校验摘要；维护 `control_epoch / seat_epoch / runtime_epoch`；持久化动作幂等键 `UNIQUE(world_id, principal_id, actor_id, operation_family, request_id)` 与可重放收件箱 |
+| **三层 Mod 与吸纳** | `mod_registry`, `mod_versions`, `mod_dependencies`, `mod_adoptions`, `mod_revocations` | `UNIQUE(mod_id, version)`、`UNIQUE(content_hash, compiler_rev, target_profile)`、反向依赖索引与全局 `revocation_epoch` |
+| **DAG 归属与定点账本** | `qualified_interactions`, `lineage_closure`, `allocation_vectors`, `work_score_buckets`, `settlement_runs`, `ledger_event_keys` | 唯一闭包键 `(world_id, descendant_rev, ancestor_lineage_id, rule_ver)`、定点微积分结算幂等键、配合 `contribution_ledger` 新增 `unit_scale` 列 |
+| **私有金矿扩展** | `perception_action_pairs`, `action_trajectories`, `avatar_design_traces`, `mod_compile_traces`, `mod_runtime_profiles`, `human_override_pairs`, `social_interaction_traces`, `trust_abuse_signals` | 独立 Private Vault 库/Schema，公共 API 角色无 `SELECT` 权限，全部由 Outbox 消费者异步写入 |
+
+---
+
+## 7. 发布门禁验收矩阵与分阶段交付路线
+
+### 7.1 27 项可机测发布门禁（当前状态均为 `pending`）
+
+| 编号 | 验证场景 | 通过标准 |
+|---|---|---|
+| G01–G04 | 感知字节与抗压 | 高密度中文/Emoji 全场景 `≤1536 UTF-8 B`；同 Tick 确定性排序；撤权后旧缓存零泄漏；1,000 Agent 500 RPS 稳定 |
+| G05–G09 | 动作、接管与兼容 | 并发重试单动作单效果；到达与人类接管同 Tick 唯一终态且零幽灵移动；SSE 网关重启终态零丢失；Runtime 切换旧实例禁发权威态；v4 CLI 全流程无回归 |
+| A01–A03 | 双形象预算与安全 | 500 互异 Avatar 下低档全场 `≤250k 面 / ≤150 Draws / ≤96 MiB`；极端尺寸/挂点/冒充全拦截；大规模换装无泄漏无合成闪光 |
+| M01–M05 | 三层 Mod 与 Portal | FSM 互触每 Tick 预算有界；WASM 超 Fuel/内存确定性终止且零半写入；双 Mod 并发吸纳临界 Chunk 绝不超预算；深层依赖撤销 `≤1s` 停权威执行；连续进出 Portal 50 次独占资源归零且显存稳态增幅 `≤5%` |
+| D01–D03 | DAG 守恒与账本 | 钻石 DAG/重复版本/空壳依赖分配严格守恒；撤赞/删除/回滚与全量重算一致；重复结算净变化为零 |
+| S01–S04 | 四轴互动与负载 | 司机掉线/越界副驾独立安全下车；50k 匿名围观零源站长连接；恶意文本零自动授权与零自动转播；高频破坏与再生零逐帧 PG 写入 |
+| V01–V03 | 隔离与反爬红线 | 私密世界转公开后历史私密过程不进训练出口；`polyfork`/拆包源零混入公开清单；公网与对象桶探测 Vault 零读端点 |
+
+同步保留 v4 压测红线：100 批提交/秒持续 60s（50% 热点同区冲突）、500→1,000 Agent 阶跃、单实例摘除、50k 围观冷缓存冲击（公开请求卸载 `≥95%`、字节卸载 `≥99%`）。
+
+### 7.2 分阶段实施路线（V5.0 → V5.3）
+
+| 里程碑 | 本期必须交付 | 显式暂缓（防范围膨胀） |
+|---|---|---|
+| **V5.0 · 具身与感知底座** | World Runtime 权威层、三平面协议、6 世代栅栏、可靠 Action + 持久化收件箱、1,536B 感知、Avatar L0/L1、Tier 1 计费 FSM、定点 `contribution_ledger` | 外部字节码执行、Tier 3 高预算 Portal |
+| **V5.1 · 自设计与 Mod 吸纳** | Avatar L2 服务端几何机检、Mod Registry、事务化 Adopt、DAG 守恒结算与多轨防垄断荣耀、人↔人副驾兜风、防注入近场社交 + Animalese、V1 可破坏实例 | 任意用户逻辑进入主世界客户端 |
+| **V5.2 · Tier 2 隔离逻辑** | 服务端隔离 WASM + 浏览器插桩 Fuel/Worker 沙盒、窄 Host API、自动静态退化状态机、全站 Kill Switch 演练 | 未通过显存与故障演练的第三方模块 |
+| **V5.3 · Tier 3 3A 副本** | Portal 一次性票据隔离副本、受限 TSL Shader AST 编译器、显存确定性回收账本、副本签名回执回写主世界 | 主世界直接加载 Portal 原始工程与高面数资产 |

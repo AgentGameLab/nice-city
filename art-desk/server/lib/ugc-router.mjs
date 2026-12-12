@@ -28,7 +28,7 @@ const TELEMETRY_405_BUF = Buffer.from(
   'utf8',
 );
 const METHOD_405_GET_BUF = Buffer.from(
-  JSON.stringify({ ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '仅支持 GET' } }),
+  JSON.stringify({ ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '仅支持 GET / HEAD' } }),
   'utf8',
 );
 
@@ -551,12 +551,12 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         if (slash > 0 && rest.indexOf('/', slash + 1) === -1) {
           const file = rest.slice(slash + 1);
           if (file === 'head.json' || file === 'live_pulse.json') {
-            if (method !== 'GET') {
+            if (method !== 'GET' && method !== 'HEAD') {
               res.writeHead(405, {
                 'content-type': 'application/json; charset=utf-8',
                 'content-length': METHOD_405_GET_BUF.length,
                 'cache-control': 'no-store',
-                allow: 'GET',
+                allow: 'GET, HEAD',
               });
               res.end(METHOD_405_GET_BUF);
               return true;
@@ -680,6 +680,13 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             const entry = store.getLeaderboardsEncoded(worldSlug, principal);
             const cc = entry.mode === 'open' ? CACHE_LB_PUBLIC_HEADER : 'no-store, private';
             sendPreEncoded(req, res, entry, cc);
+            return true;
+          }
+
+          if (sub === 'parcels/mine' && method === 'GET') {
+            const human = requireHuman(req);
+            const parcelIds = store.listOwnedParcelIds(worldSlug, human);
+            sendJson(res, 200, { ok: true, parcelIds }, { 'cache-control': 'no-store, private' });
             return true;
           }
 
@@ -883,6 +890,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             providers: store.providers,
             principalKind: principal?.kind || null,
             user: principal?.kind === 'human' ? principal.user : null,
+            ...(principal?.kind === 'human' ? { grants: store.listActiveGrants(principal.userId) } : {}),
             agent: principal?.kind === 'agent' ? {
               agentId: principal.agentId,
               agentName: principal.agentName,
@@ -929,6 +937,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           const result = store.approveDeviceCode({
             userCode: data.userCode ?? data.user_code,
             deviceCode: data.deviceCode ?? data.device_code,
+            worldSlug: data.worldSlug,
             ownerUserId: human.userId,
             scopes: data.scopes,
             agentId: data.agentId,
@@ -1152,6 +1161,17 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           if (sub === 'chunks' && method === 'GET') {
             const principal = requireAgentScope(resolvePrincipal(req), 'world:read');
             sendBudgetJson(res, 200, store.listAgentChunks({ worldSlug, principal, ...paging }), 4096);
+            return true;
+          }
+
+          if ((sub === 'chunks/manifest' || sub === 'chunks/delta') && method === 'GET') {
+            const manifest = sub === 'chunks/manifest';
+            const principal = requireAgentScope(manifest ? resolvePrincipal(req) : requirePrincipal(req), 'world:read');
+            const raw = query.get('sinceRev') ?? (manifest ? '0' : '');
+            const sinceRev = /^\d+$/.test(raw) && query.getAll('sinceRev').length <= 1 ? Number(raw) : NaN;
+            const args = { worldSlug, principal, sinceRev };
+            sendJson(res, 200, manifest ? store.getAgentChunkManifest(args) : store.getAgentChunkDelta(args),
+              { 'cache-control': 'private, no-store' });
             return true;
           }
 
