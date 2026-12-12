@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { root, desk, ensureDirs, stateDir, scenesDir, atomicWrite, isSceneId } from './lib/common.mjs';
 import { getScene, listHistory, readSceneRev, rollbackScene, submitOps, undo, redo } from './lib/store.mjs';
@@ -90,6 +90,7 @@ const mime = (file) => ({
 }[path.extname(file)] || 'application/octet-stream');
 
 export async function createServer(options = {}) {
+  const originKey = Buffer.from(options.originKey ?? '');
   const publicMode = options.publicMode ?? options.ugcStore?.publicFeatures().publicMode ?? (process.env.UGC_PUBLIC_MODE === '1');
   if (!publicMode) await ensureDirs();
   const auth = publicMode ? null : createAuthService(options);
@@ -441,11 +442,14 @@ export async function createServer(options = {}) {
     response.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(), payment=()');
     try {
       const url = new URL(request.url, 'http://127.0.0.1');
-      // 0. Open UGC Platform v4 API（三层空间 / GAI v4 / 公开 CDN 快照 / 单向遥测黑洞）
-      if (url.pathname.startsWith('/api/v4/')) {
-        const handled = await ugcRouter(request, response, url);
-        if (handled) return;
+      if (url.pathname === '/_agl_ugc_origin_check') {
+        const received = Buffer.from(request.headers['x-agl-origin-key'] ?? '');
+        const authorized = originKey.length > 0 && received.length === originKey.length && timingSafeEqual(received, originKey);
+        response.writeHead(authorized ? 204 : 403, { 'cache-control': 'no-store' });
+        return response.end();
       }
+      // 0. Open UGC Platform v4 API and Remote Skill shortcuts
+      if (await ugcRouter(request, response, url)) return;
       if (publicMode && (url.pathname === '/api' || url.pathname.startsWith('/api/'))) {
         if (request.method === 'GET' && url.pathname === '/api/auth/me') {
           return send(response, 200, { authenticated: false, publicMode: true, feishuEnabled: false, members: [] });
@@ -798,7 +802,7 @@ export async function createServer(options = {}) {
 export async function start(argv = process.argv) {
   const index = argv.indexOf('--port');
   const port = index >= 0 ? Number(argv[index + 1]) : 8790;
-  const server = await createServer();
+  const server = await createServer({ originKey: process.env.ORIGIN_KEY });
   server.listen(port, '127.0.0.1', () => process.stdout.write(`art-desk listening on 127.0.0.1:${port}\n`));
   return server;
 }

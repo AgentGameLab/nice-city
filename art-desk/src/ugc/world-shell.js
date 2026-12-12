@@ -9,6 +9,7 @@ const CONSENT_VERSION = 'v1.0-open-ugc';
 const AGENT_PROFILE_KEY = 'agl:agentProfile';
 const WELCOME_SEEN_KEY = 'agl:niceCityWelcomeSeen';
 const POLITE_STARS_KEY = 'agl:politeStars';
+const WARDROBE_KEY_PREFIX = 'agl:wardrobe:';
 const V4_AGENT_SCOPES = ['world:read', 'wish:read', 'ticket:claim', 'scene:commit', 'comment:write'];
 
 function escapeHtml(str) {
@@ -86,6 +87,24 @@ function iconSvg(kind, cls = 'ugc-ic') {
     more: '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
     camera: '<path d="M4 7h3l2-2h6l2 2h3a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4 7z"/><circle cx="12" cy="13.5" r="3.5"/>',
     x: '<path d="M4 4l6.8 8.3L4.4 20h2.2l5.2-6 4.4 6H20l-7.1-8.8L19 4h-2.2l-4.8 5.5L8 4H4z" fill="currentColor" stroke="none"/>',
+    pin: '<path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
+    bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.7.5 1 1.2 1 2.1h5c0-.9.3-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+    hanger: '<path d="M12 7a2 2 0 1 0-2-2"/><path d="M12 7v2.2l8.2 5.1a1.5 1.5 0 0 1-.8 2.7H4.6a1.5 1.5 0 0 1-.8-2.7L12 9.2"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.1 0l2.1-2.1a5 5 0 0 0-7.1-7.1L10.8 5"/><path d="M14 11a5 5 0 0 0-7.1 0l-2.1 2.1a5 5 0 0 0 7.1 7.1l1.3-1.3"/>',
+    sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/>',
+    acc_cap: '<path d="M5 14a7 7 0 0 1 14 0H5z"/><path d="M4 14h17.5a1.5 1.5 0 0 1 0 3H14"/><circle cx="12" cy="7" r="1"/>',
+    acc_headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="3.5" height="6" rx="1.5"/><rect x="17.5" y="13" width="3.5" height="6" rx="1.5"/>',
+    acc_visor: '<rect x="3" y="9" width="18" height="7" rx="2.5"/><path d="M7 12.5h3.5M13.5 12.5H17"/>',
+    acc_ramen: '<path d="M4 12h16a8 8 0 0 1-16 0z"/><path d="M9 20h6M7 9c0-1.5 1-2.5 1-4M12 9c0-1.5 1-2.5 1-4M16 6l4-2"/>',
+    acc_jetpack: '<rect x="6" y="6" width="5" height="11" rx="2.5"/><rect x="13" y="6" width="5" height="11" rx="2.5"/><path d="M11 10h2M11 14h2M7.5 17l1 3.5 1-3.5M14.5 17l1 3.5 1-3.5"/>',
+    acc_cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+    acc_beanie: '<path d="M5 15a7 7 0 0 1 14 0v2H5v-2z"/><rect x="4" y="15" width="16" height="3.5" rx="1.5"/><circle cx="12" cy="6.5" r="1.8"/>',
+    acc_sunglasses: '<rect x="3" y="10" width="7.5" height="5.5" rx="2"/><rect x="13.5" y="10" width="7.5" height="5.5" rx="2"/><path d="M10.5 12h3M3 11.5L1.5 10M21 11.5L22.5 10"/>',
+    acc_bucket: '<path d="M6.5 14l1.5-6h8l1.5 6"/><path d="M3 14.5c3 2.5 15 2.5 18 0"/>',
+    acc_crown: '<path d="M4 17l1.5-9 4.5 4 2-5 2 5 4.5-4L20 17H4z"/><path d="M4 19.5h16"/>',
+    acc_ears: '<path d="M5 16V7l4.5 4.5h5L19 7v9"/><path d="M7 16a5 5 0 0 1 10 0"/>',
+    acc_halo: '<ellipse cx="12" cy="8.5" rx="7.5" ry="2.6"/><path d="M7 15.5a5 5 0 0 1 10 0"/>',
+    acc_surf: '<path d="M6 18C9 9 14 5 18.5 5.5 19 10 15 15 6 18z"/><path d="M8.5 15.5l7-7"/>',
   };
   return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${paths[kind] || ''}</svg>`;
 }
@@ -242,6 +261,10 @@ export function mountWorldShell({
   onMoreAction = () => {},
   onOpenPostcard = () => {},
   onAuthChange = () => {},
+  onWardrobeToggle = () => {},
+  onWardrobeChange = () => {},
+  onMinimapFocus = () => {},
+  onLayerOpen = () => {},
   onToast = () => {},
 } = {}) {
   const host = mountEl || document.body;
@@ -292,18 +315,120 @@ export function mountWorldShell({
     betaUnlocked: false,
   };
 
-  // Welcome / Arrival + X Sign-In Modal State
+  // 首屏 0 秒直入日落霓虹海岸：默认不再弹出居中模糊欢迎弹窗（仍可通过右上角账号/登录入口或 API 随时打开）
   let welcomeOpen = false;
+  let welcomeAuthReason = '';
+  let pendingWardrobeTab = null;
+  let loadedWardrobeUserId = '';
   try {
     const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
-    const xLoginReturn = params?.get('x_login') === 'ok';
-    const seen = typeof sessionStorage !== 'undefined' && sessionStorage.getItem(WELCOME_SEEN_KEY) === '1';
-    welcomeOpen = !seen && !xLoginReturn;
-    if (xLoginReturn && typeof sessionStorage !== 'undefined') {
+    if (params?.get('x_login') === 'ok' && typeof sessionStorage !== 'undefined') {
       sessionStorage.setItem(WELCOME_SEEN_KEY, '1');
     }
+    if (params?.get('open_wardrobe') === '1') {
+      pendingWardrobeTab = 'human';
+      const cleaned = new URL(location.href);
+      cleaned.searchParams.delete('open_wardrobe');
+      history.replaceState?.(null, '', cleaned.pathname + cleaned.search + cleaned.hash);
+    }
   } catch {
-    welcomeOpen = true;
+    welcomeOpen = false;
+  }
+
+  // 实景内嵌选角 & Agent 衣橱状态（人类 4 穿搭/6 色盘/6 头饰 + Piblo 8 色盘/5 表情/8 挂件，登录后定制与绑定保存）
+  const WARDROBE_HUMAN_STYLES = [
+    { id: 'bomber_street', labelKey: 'wardrobe.style.bomber_street' },
+    { id: 'hoodie_chill', labelKey: 'wardrobe.style.hoodie_chill' },
+    { id: 'techwear_neon', labelKey: 'wardrobe.style.techwear_neon' },
+    { id: 'coastal_resort', labelKey: 'wardrobe.style.coastal_resort' },
+  ];
+  const WARDROBE_HUMAN_PALETTES = [
+    { id: 'sunset-coral', labelKey: 'wardrobe.pal.sunset-coral', colors: ['#2ee6d6', '#ff6b57', '#f6efe4'] },
+    { id: 'miami-mint', labelKey: 'wardrobe.pal.miami-mint', colors: ['#ff5c93', '#f7ca59', '#34d8a7'] },
+    { id: 'amber-street', labelKey: 'wardrobe.pal.amber-street', colors: ['#23314c', '#e6b45c', '#f3efe6'] },
+    { id: 'cobalt-volt', labelKey: 'wardrobe.pal.cobalt-volt', colors: ['#1f2937', '#fbbf24', '#34d399'] },
+    { id: 'terracotta-sage', labelKey: 'wardrobe.pal.terracotta-sage', colors: ['#7da88b', '#d96b43', '#3b73f5'] },
+    { id: 'violet-cream', labelKey: 'wardrobe.pal.violet-cream', colors: ['#2d4059', '#faf3e6', '#ff6b78'] },
+  ];
+  const WARDROBE_HUMAN_HEADWEAR = [
+    { id: 'cap', labelKey: 'wardrobe.acc.cap', iconKey: 'acc_cap' },
+    { id: 'headphones', labelKey: 'wardrobe.acc.headphones', iconKey: 'acc_headphones' },
+    { id: 'beanie', labelKey: 'wardrobe.acc.beanie', iconKey: 'acc_beanie' },
+    { id: 'cyber_visor', labelKey: 'wardrobe.acc.cyber_visor', iconKey: 'acc_visor' },
+    { id: 'sunglasses', labelKey: 'wardrobe.acc.sunglasses', iconKey: 'acc_sunglasses' },
+    { id: 'bucket_hat', labelKey: 'wardrobe.acc.bucket_hat', iconKey: 'acc_bucket' },
+  ];
+  const WARDROBE_AGENT_PALETTES = [
+    { id: 'cream-gold', labelKey: 'wardrobe.pal.cream-gold', colors: ['#f8f4ea', '#e6b45c', '#38e8ff'] },
+    { id: 'deep-cyan', labelKey: 'wardrobe.pal.deep-cyan', colors: ['#1e3554', '#38e8ff', '#101c30'] },
+    { id: 'sunset-coral', labelKey: 'wardrobe.pal.sunset-coral', colors: ['#ff7b6b', '#ffd166', '#ff6ba8'] },
+    { id: 'matcha-latte', labelKey: 'wardrobe.pal.matcha-latte', colors: ['#d7ecd8', '#52c48c', '#6ef5b0'] },
+    { id: 'cyber-violet', labelKey: 'wardrobe.pal.cyber-violet', colors: ['#312654', '#c084fc', '#171229'] },
+    { id: 'arctic-silver', labelKey: 'wardrobe.pal.arctic-silver', colors: ['#e6eef8', '#60a5fa', '#58e8ff'] },
+    { id: 'sakura-milk', labelKey: 'wardrobe.pal.sakura-milk', colors: ['#ffe6f0', '#ff6ba8', '#ff85bd'] },
+    { id: 'obsidian-gold', labelKey: 'wardrobe.pal.obsidian-gold', colors: ['#1e222e', '#f5c451', '#ffd260'] },
+  ];
+  const WARDROBE_AGENT_EXPRESSIONS = [
+    { id: 'smile', labelKey: 'wardrobe.expr.smile' },
+    { id: 'happy_arc', labelKey: 'wardrobe.expr.happy_arc' },
+    { id: 'wink', labelKey: 'wardrobe.expr.wink' },
+    { id: 'star_eyes', labelKey: 'wardrobe.expr.star_eyes' },
+    { id: 'cool_shades', labelKey: 'wardrobe.expr.cool_shades' },
+  ];
+  const WARDROBE_AGENT_ACCESSORIES = [
+    { id: 'ramen_hat', labelKey: 'wardrobe.acc.ramen_hat', iconKey: 'acc_ramen' },
+    { id: 'mini_jetpack', labelKey: 'wardrobe.acc.mini_jetpack', iconKey: 'acc_jetpack' },
+    { id: 'companion_cube', labelKey: 'wardrobe.acc.companion_cube', iconKey: 'acc_cube' },
+    { id: 'cyber_visor', labelKey: 'wardrobe.acc.cyber_visor', iconKey: 'acc_visor' },
+    { id: 'crown_pixel', labelKey: 'wardrobe.acc.crown_pixel', iconKey: 'acc_crown' },
+    { id: 'cat_ears_neon', labelKey: 'wardrobe.acc.cat_ears_neon', iconKey: 'acc_ears' },
+    { id: 'halo_angel', labelKey: 'wardrobe.acc.halo_angel', iconKey: 'acc_halo' },
+    { id: 'surfboard_mini', labelKey: 'wardrobe.acc.surfboard_mini', iconKey: 'acc_surf' },
+  ];
+  const wardrobeState = {
+    open: false,
+    tab: 'human', // 'human' | 'agent'
+    humanStyle: 'bomber_street',
+    humanPaletteId: 'sunset-coral',
+    humanHeadwear: 'headphones',
+    agentPaletteId: 'cream-gold',
+    agentExpression: 'smile',
+    agentAccessory: 'ramen_hat',
+  };
+
+  function loadUserWardrobe(userId) {
+    if (!userId) return;
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(WARDROBE_KEY_PREFIX + userId) : null;
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (WARDROBE_HUMAN_STYLES.some((st) => st.id === parsed?.humanStyle)) wardrobeState.humanStyle = parsed.humanStyle;
+      if (WARDROBE_HUMAN_PALETTES.some((pl) => pl.id === parsed?.humanPaletteId)) wardrobeState.humanPaletteId = parsed.humanPaletteId;
+      if (WARDROBE_HUMAN_HEADWEAR.some((a) => a.id === parsed?.humanHeadwear)) wardrobeState.humanHeadwear = parsed.humanHeadwear;
+      if (WARDROBE_AGENT_PALETTES.some((pl) => pl.id === parsed?.agentPaletteId)) wardrobeState.agentPaletteId = parsed.agentPaletteId;
+      if (WARDROBE_AGENT_EXPRESSIONS.some((ex) => ex.id === parsed?.agentExpression)) wardrobeState.agentExpression = parsed.agentExpression;
+      if (WARDROBE_AGENT_ACCESSORIES.some((a) => a.id === parsed?.agentAccessory)) wardrobeState.agentAccessory = parsed.agentAccessory;
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function saveUserWardrobe() {
+    const uid = authState.user?.id;
+    if (!authState.authenticated || !uid) return;
+    try {
+      if (typeof localStorage !== 'undefined') return;
+      localStorage.setItem(WARDROBE_KEY_PREFIX + uid, JSON.stringify({
+        humanStyle: wardrobeState.humanStyle,
+        humanPaletteId: wardrobeState.humanPaletteId,
+        humanHeadwear: wardrobeState.humanHeadwear,
+        agentPaletteId: wardrobeState.agentPaletteId,
+        agentExpression: wardrobeState.agentExpression,
+        agentAccessory: wardrobeState.agentAccessory,
+      }));
+    } catch {
+      // ignore storage errors
+    }
   }
 
   // Device Flow + Agent Persona + Clickwrap Consent State
@@ -336,48 +461,100 @@ export function mountWorldShell({
   const root = document.createElement('div');
   root.className = 'ugc-root ugc-world-shell';
   root.innerHTML = `
-    <div class="ugc-shell-top nc-topbar" role="region" data-el="shell-top">
-      <div class="nc-bar-left">
-        <button type="button" class="ugc-milestone-pill" data-el="capsule" aria-expanded="false" aria-controls="ugc-plaza-drawer">
-          <span class="ugc-milestone-dot" aria-hidden="true"></span>
+    <div class="ugc-shell-top nc-topbar nc-corner-hud" role="region" data-el="shell-top">
+      <div class="nc-bar-left nc-corner-tl">
+        <button type="button" class="ugc-milestone-pill nc-brand-pill" data-el="capsule" aria-expanded="false" aria-controls="ugc-plaza-drawer">
+          <span class="nc-pin-icon" aria-hidden="true">${iconSvg('pin', 'ugc-ic ugc-ic-sm')}</span>
           <span class="ugc-milestone-text" data-el="capsule-text">
-            <span class="ugc-milestone-world" data-el="cap-world">Nice City</span>
-            <span class="ugc-milestone-plots ugc-tabular" data-el="cap-plots">8/64</span>
+            <span class="ugc-milestone-world" data-el="cap-world">Nice City · Polite Coast</span>
           </span>
-          <span class="ugc-milestone-chevron" aria-hidden="true">${iconSvg('chevron', 'ugc-ic ugc-ic-sm')}</span>
+        </button>
+        <button type="button" class="nc-plots-pill" data-el="plots-pill" aria-controls="ugc-plaza-drawer">
+          <span class="nc-plots-row">
+            <span class="nc-bulb-icon" aria-hidden="true">${iconSvg('bulb', 'ugc-ic ugc-ic-xs')}</span>
+            <span class="ugc-milestone-plots ugc-tabular" data-el="cap-plots">8/64 Plots Lit</span>
+          </span>
           <span class="ugc-milestone-track" aria-hidden="true"><span class="ugc-milestone-fill" data-el="capsule-fill"></span></span>
         </button>
       </div>
 
-      <div class="nc-bar-center">
-        <div class="nc-mode-pill" role="radiogroup" data-el="mode-group">
-          <button type="button" class="nc-mode-btn" role="radio" data-nc-mode="drive" aria-checked="false" data-el="mode-drive">Drive</button>
-          <button type="button" class="nc-mode-btn" role="radio" data-nc-mode="build" aria-checked="true" data-el="mode-build">Build</button>
-          <span class="nc-keycap" aria-hidden="true">Tab</span>
+      <div class="nc-bar-right nc-corner-tr">
+        <div class="nc-tr-row">
+          <div class="nc-mode-pill" role="radiogroup" data-el="mode-group">
+            <button type="button" class="nc-mode-btn" role="radio" data-nc-mode="drive" aria-checked="false" data-el="mode-drive">Play</button>
+            <button type="button" class="nc-mode-btn" role="radio" data-nc-mode="build" aria-checked="true" data-el="mode-build">Build</button>
+          </div>
+          <button type="button" class="nc-wardrobe-btn" data-el="wardrobe-btn" aria-expanded="false" aria-controls="nc-wardrobe-panel" title="Wardrobe">
+            ${iconSvg('hanger', 'ugc-ic ugc-ic-sm')}
+            <span class="nc-wardrobe-btn-label" data-el="wardrobe-btn-label">Wardrobe</span>
+          </button>
+          <div class="nc-more-wrap" data-el="more-wrap">
+            <button type="button" class="nc-icon-pill" data-el="more-btn" aria-haspopup="menu" aria-expanded="false">${iconSvg('more', 'ugc-ic')}</button>
+            <div class="nc-more-menu" data-el="more-menu" role="menu" hidden></div>
+          </div>
         </div>
-      </div>
-
-      <div class="nc-bar-right">
-        <button type="button" class="nc-polite-pill ugc-tabular" data-el="polite-pill"></button>
-        <button type="button" class="ugc-connect-cta" data-el="connect-btn">
-          ${iconSvg('bolt', 'ugc-ic ugc-ic-sm')}
-          <span data-el="connect-btn-label"></span>
-        </button>
-        <div class="nc-x-wrap" data-el="x-wrap">
-          <button type="button" class="nc-x-btn" data-el="x-btn" data-signed-in="false"></button>
-          <div class="nc-x-menu" data-el="x-menu" role="menu" hidden></div>
-        </div>
-        <button type="button" class="nc-icon-pill" data-el="lang-btn" title="EN / 中 / 日">EN</button>
-        <div class="nc-more-wrap" data-el="more-wrap">
-          <button type="button" class="nc-icon-pill" data-el="more-btn" aria-haspopup="menu" aria-expanded="false">${iconSvg('more', 'ugc-ic')}</button>
-          <div class="nc-more-menu" data-el="more-menu" role="menu" hidden></div>
+        <div class="nc-tr-row nc-tr-sub">
+          <button type="button" class="ugc-connect-cta nc-connect-pill" data-el="connect-btn">
+            <span class="nc-link-ic" aria-hidden="true">${iconSvg('link', 'ugc-ic ugc-ic-sm')}</span>
+            <span data-el="connect-btn-label">Connect Agent</span>
+          </button>
+          <div class="nc-x-wrap" data-el="x-wrap">
+            <button type="button" class="nc-x-btn nc-x-compact" data-el="x-btn" data-signed-in="false"></button>
+            <div class="nc-x-menu" data-el="x-menu" role="menu" hidden></div>
+          </div>
+          <button type="button" class="nc-icon-pill nc-lang-mini" data-el="lang-btn" title="EN / 中 / 日">EN</button>
+          <button type="button" class="nc-polite-pill ugc-tabular" data-el="polite-pill" hidden></button>
         </div>
       </div>
     </div>
 
-    <div class="nc-drive-bar" data-el="drive-bar" hidden>
-      <span data-el="drive-hint"></span>
+    <button type="button" class="nc-minimap" data-el="minimap" aria-label="Coastal minimap · Click to focus" title="Nice City Minimap · Click to focus">
+      <svg class="nc-minimap-svg" viewBox="0 0 120 120" aria-hidden="true">
+        <defs>
+          <linearGradient id="nc-sea-grad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#226e8c"/>
+            <stop offset="100%" stop-color="#133d57"/>
+          </linearGradient>
+          <linearGradient id="nc-sand-grad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#e5c89b"/>
+            <stop offset="100%" stop-color="#c9a574"/>
+          </linearGradient>
+        </defs>
+        <circle cx="60" cy="60" r="58" fill="#232c3d"/>
+        <path d="M 74 2 C 56 32, 54 68, 78 118 L 120 118 L 120 2 Z" fill="url(#nc-sand-grad)"/>
+        <path d="M 86 2 C 68 34, 66 68, 90 118 L 120 118 L 120 2 Z" fill="url(#nc-sea-grad)"/>
+        <path d="M 52 4 C 38 40, 40 76, 56 116" fill="none" stroke="#536079" stroke-width="8" stroke-linecap="round"/>
+        <path d="M 52 4 C 38 40, 40 76, 56 116" fill="none" stroke="#d5dce8" stroke-width="1.2" stroke-dasharray="4 5"/>
+        <circle class="nc-mm-dot nc-mm-cyan" cx="46" cy="34" r="3.4"/>
+        <circle class="nc-mm-dot nc-mm-pink" cx="42" cy="68" r="3.2"/>
+        <circle class="nc-mm-dot nc-mm-gold" cx="62" cy="54" r="3.5"/>
+        <circle class="nc-mm-dot nc-mm-cyan" cx="50" cy="92" r="3.0"/>
+        <polygon class="nc-mm-arrow" points="50,53 56,68 50,65 44,68"/>
+      </svg>
+    </button>
+
+    <div class="nc-wardrobe-chrome" data-el="wardrobe-chrome" hidden>
+      <div class="nc-wardrobe-header">
+        <button type="button" class="nc-wardrobe-back" data-el="wardrobe-back" aria-label="Back to Nice City">‹</button>
+        <div>
+          <div class="nc-wardrobe-brand">NICE CITY</div>
+          <div class="nc-wardrobe-sub" data-el="wardrobe-sub">CHARACTER &amp; AGENT WARDROBE</div>
+        </div>
+      </div>
+    </div>
+
+    <aside id="nc-wardrobe-panel" class="nc-wardrobe-panel" data-el="wardrobe-panel" role="dialog" aria-label="Character & Agent Wardrobe" hidden></aside>
+
+    <div class="nc-drive-bar" data-el="drive-bar" role="region" aria-label="Play Controls" hidden>
+      <button type="button" class="nc-drive-badge" data-el="drive-mode-badge" title="F"></button>
+      <span class="nc-drive-telemetry ugc-tabular" data-el="drive-telemetry">0 km/h · p_0_0</span>
+      <span class="nc-drive-sep nc-drive-hint-sep" aria-hidden="true"></span>
+      <span class="nc-drive-hint" data-el="drive-hint"></span>
       <span class="nc-drive-sep" aria-hidden="true"></span>
+      <button type="button" class="nc-postcard-btn nc-drive-avatar-btn" data-el="drive-wardrobe-btn">
+        ${iconSvg('hanger', 'ugc-ic ugc-ic-sm')}
+        <span data-el="drive-wardrobe-label"></span>
+      </button>
       <button type="button" class="nc-postcard-btn" data-el="postcard-btn">
         ${iconSvg('camera', 'ugc-ic ugc-ic-sm')}
         <span data-el="postcard-label"></span>
@@ -414,11 +591,19 @@ export function mountWorldShell({
 
   const $shellTop = root.querySelector('[data-el="shell-top"]');
   const $capsule = root.querySelector('[data-el="capsule"]');
+  const $plotsPill = root.querySelector('[data-el="plots-pill"]');
   const $capWorld = root.querySelector('[data-el="cap-world"]');
   const $capPlots = root.querySelector('[data-el="cap-plots"]');
   const $capsuleFill = root.querySelector('[data-el="capsule-fill"]');
   const $modeDrive = root.querySelector('[data-el="mode-drive"]');
   const $modeBuild = root.querySelector('[data-el="mode-build"]');
+  const $wardrobeBtn = root.querySelector('[data-el="wardrobe-btn"]');
+  const $wardrobeBtnLabel = root.querySelector('[data-el="wardrobe-btn-label"]');
+  const $wardrobeChrome = root.querySelector('[data-el="wardrobe-chrome"]');
+  const $wardrobeBack = root.querySelector('[data-el="wardrobe-back"]');
+  const $wardrobeSub = root.querySelector('[data-el="wardrobe-sub"]');
+  const $wardrobePanel = root.querySelector('[data-el="wardrobe-panel"]');
+  const $minimap = root.querySelector('[data-el="minimap"]');
   const $politePill = root.querySelector('[data-el="polite-pill"]');
   const $connectBtn = root.querySelector('[data-el="connect-btn"]');
   const $connectBtnLabel = root.querySelector('[data-el="connect-btn-label"]');
@@ -428,7 +613,11 @@ export function mountWorldShell({
   const $moreBtn = root.querySelector('[data-el="more-btn"]');
   const $moreMenu = root.querySelector('[data-el="more-menu"]');
   const $driveBar = root.querySelector('[data-el="drive-bar"]');
+  const $driveModeBadge = root.querySelector('[data-el="drive-mode-badge"]');
+  const $driveTelemetry = root.querySelector('[data-el="drive-telemetry"]');
   const $driveHint = root.querySelector('[data-el="drive-hint"]');
+  const $driveWardrobeBtn = root.querySelector('[data-el="drive-wardrobe-btn"]');
+  const $driveWardrobeLabel = root.querySelector('[data-el="drive-wardrobe-label"]');
   const $postcardBtn = root.querySelector('[data-el="postcard-btn"]');
   const $postcardLabel = root.querySelector('[data-el="postcard-label"]');
   const $drawer = root.querySelector('#ugc-plaza-drawer');
@@ -561,6 +750,7 @@ export function mountWorldShell({
     `;
   }
 
+  let lastPlayTelemetryText = '';
   function syncModeButtons() {
     const isDriveLike = currentPlayMode === 'drive' || currentPlayMode === 'walk';
     $modeDrive.setAttribute('aria-checked', String(isDriveLike));
@@ -568,8 +758,32 @@ export function mountWorldShell({
     $modeDrive.textContent = currentPlayMode === 'walk' ? t('nav.walk') : t('nav.drive');
     $modeBuild.textContent = t('nav.build');
     $driveBar.hidden = !isDriveLike;
-    $driveHint.textContent = currentPlayMode === 'walk' ? t('nav.walkHint') : t('nav.driveHint');
+    if ($driveModeBadge) {
+      $driveModeBadge.textContent = currentPlayMode === 'walk' ? t('play.badgeWalk') : t('play.badgeDrive');
+      $driveModeBadge.dataset.mode = currentPlayMode;
+      $driveModeBadge.title = currentPlayMode === 'walk' ? t('topbar.modeDriveTitle') : t('topbar.modeWalkTitle');
+    }
+    $driveHint.textContent = currentPlayMode === 'walk' ? t('nav.walkShortHint') : t('nav.driveShortHint');
+    if ($driveWardrobeLabel) $driveWardrobeLabel.textContent = t('nav.wardrobe');
+    if ($driveWardrobeBtn) $driveWardrobeBtn.title = t('nav.wardrobeTitle');
     $postcardLabel.textContent = t('nav.sharePostcard');
+  }
+
+  function updatePlayHud({ mode: m, speedText = '', parcelId = '', checkpointsText = '' } = {}) {
+    if (m && m !== currentPlayMode) {
+      currentPlayMode = m === 'drive' || m === 'walk' ? m : 'build';
+      syncModeButtons();
+    }
+    if (!$driveTelemetry) return;
+    const parts = [];
+    if (speedText) parts.push(speedText);
+    if (parcelId) parts.push(parcelId);
+    if (checkpointsText) parts.push(checkpointsText);
+    const nextText = parts.join(' · ');
+    if (nextText && nextText !== lastPlayTelemetryText) {
+      lastPlayTelemetryText = nextText;
+      $driveTelemetry.textContent = nextText;
+    }
   }
 
   function syncShellChromeLocale() {
@@ -580,6 +794,18 @@ export function mountWorldShell({
     $connectBtn.setAttribute('aria-label', t('shell.connectCta'));
     $modeDrive.parentElement.setAttribute('aria-label', t('topbar.modeGroupAria'));
     $connectBtnLabel.textContent = t('shell.connectCta');
+    if ($wardrobeBtnLabel) $wardrobeBtnLabel.textContent = t('nav.wardrobe');
+    if ($wardrobeBtn) {
+      $wardrobeBtn.title = t('nav.wardrobeTitle');
+      $wardrobeBtn.setAttribute('aria-label', t('nav.wardrobeTitle'));
+    }
+    if ($wardrobeBack) $wardrobeBack.setAttribute('aria-label', t('wardrobe.backAria'));
+    if ($wardrobeSub) $wardrobeSub.textContent = t('wardrobe.sub');
+    if ($wardrobePanel) $wardrobePanel.setAttribute('aria-label', t('wardrobe.dialogAria'));
+    if ($minimap) {
+      $minimap.setAttribute('aria-label', t('nav.minimapAria'));
+      $minimap.title = t('nav.minimapAria');
+    }
     $langBtn.textContent = langShortLabel(lang);
     $moreBtn.setAttribute('aria-label', t('nav.moreAria'));
     $drawer.setAttribute('aria-label', t('plaza.dialogAria'));
@@ -627,8 +853,9 @@ export function mountWorldShell({
     const lit = Math.max(0, Number(ms.litPlots) || 0);
     const total = Math.max(1, Number(ms.totalPlots) || 64);
     const pct = Math.min(100, Math.round((lit / total) * 100));
-    const worldLabel = displayWorldName(headData?.name, activeSlug);
-    const plotsText = `${lit}/${total}`;
+    const baseWorldLabel = displayWorldName(headData?.name, activeSlug);
+    const worldLabel = activeSlug === 'polite-coast' ? `${baseWorldLabel} · Polite Coast` : baseWorldLabel;
+    const plotsText = t('shell.plotsLitCount', { lit, total });
     const nextBadgeClass = `ugc-live-badge${isLiveOnline ? '' : ' is-demo'}`;
     const nextBadgeText = isLiveOnline
       ? t('plaza.badgeLive')
@@ -679,6 +906,13 @@ export function mountWorldShell({
       </form>
     ` : '';
 
+    const authReasonHtml = welcomeAuthReason ? `
+      <div class="nc-auth-reason-banner" role="status">
+        ${iconSvg(welcomeAuthReason === 'wardrobe' ? 'hanger' : 'lock', 'ugc-ic ugc-ic-sm')}
+        <span>${escapeHtml(t(welcomeAuthReason === 'wardrobe' ? 'welcome.authPromptWardrobe' : 'welcome.authPromptAction'))}</span>
+      </div>
+    ` : '';
+
     $welcomeCard.innerHTML = `
       <div class="nc-welcome-top">
         <span class="nc-eyebrow">${escapeHtml(t('welcome.eyebrow'))}</span>
@@ -692,6 +926,7 @@ export function mountWorldShell({
         <h1 id="nc-welcome-title" class="nc-welcome-title">${escapeHtml(t('welcome.title'))}</h1>
         <p class="nc-welcome-sub">${escapeHtml(t('welcome.subtitle'))}</p>
       </div>
+      ${authReasonHtml}
       <div class="nc-ready-wrap">
         <div class="nc-ready-track"><div class="nc-ready-fill" style="width:${readyPct}%"></div></div>
         <div class="nc-ready-label">
@@ -715,16 +950,21 @@ export function mountWorldShell({
     `;
   }
 
-  function openWelcomeModal({ focusAuth = false } = {}) {
+  function openWelcomeModal({ focusAuth = false, authReason = '' } = {}) {
     welcomeOpen = true;
+    welcomeAuthReason = authReason || (focusAuth ? 'action' : '');
+    if (welcomeAuthReason !== 'wardrobe') pendingWardrobeTab = null;
     if (focusAuth && !authState.providers.xOAuth && authState.providers.demoLogin) {
       devXFormOpen = true;
     }
+    try { onLayerOpen('welcome'); } catch {}
     renderWelcomeModal();
   }
 
-  function closeWelcomeModal() {
+  function closeWelcomeModal({ keepPendingWardrobe = false } = {}) {
     welcomeOpen = false;
+    welcomeAuthReason = '';
+    if (!keepPendingWardrobe) pendingWardrobeTab = null;
     devXFormOpen = false;
     $welcomeModal.hidden = true;
     try {
@@ -1098,6 +1338,16 @@ export function mountWorldShell({
     return `node art-desk/tools/wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}`;
   }
 
+  function getSkillUrl() {
+    const origin = getConnectOrigin();
+    if (activeSlug !== 'polite-coast') {
+      return `${origin}/worlds/${encodeURIComponent(activeSlug)}/skill.md`;
+    }
+    const lang = getLang();
+    const prefix = lang === 'zh-CN' ? '/zh' : lang === 'ja' ? '/ja' : '';
+    return `${origin}${prefix}/skill.md`;
+  }
+
   function canApproveDevice() {
     const isCodeReady = Boolean(deviceState.userCode) && worlds.some((w) => w.slug === activeSlug);
     const isApproved = deviceState.step === 'approved';
@@ -1106,9 +1356,8 @@ export function mountWorldShell({
 
   function renderConnectModal() {
     const lang = getLang();
-    const origin = getConnectOrigin();
     const cmd = getConnectCommand();
-    const skillUrl = `${origin}${base}/gai/v4/worlds/${encodeURIComponent(activeSlug)}/skill.md?lang=${encodeURIComponent(lang)}`;
+    const skillUrl = getSkillUrl();
     const isApproved = deviceState.step === 'approved';
     const worldVis = getCurrentWorldVisibility();
     const strict = worlds.find((w) => w.slug === activeSlug)?.dataLicenseTier === 'private_strict';
@@ -1224,6 +1473,13 @@ export function mountWorldShell({
         demoLogin: Boolean(meRes.data.providers?.demoLogin),
       };
       renderXButton();
+      if (authState.authenticated && authState.user?.id && loadedWardrobeUserId !== authState.user.id) {
+        loadedWardrobeUserId = authState.user.id;
+        loadUserWardrobe(authState.user.id);
+        try { onWardrobeChange({ ...wardrobeState }); } catch {}
+      } else if (!authState.authenticated) {
+        loadedWardrobeUserId = '';
+      }
       if (previousUser !== authState.user?.id) onAuthChange({ ...authState });
     }
 
@@ -1421,6 +1677,7 @@ export function mountWorldShell({
     if (authState.providers.xOAuth) {
       const target = new URL(location.href);
       target.searchParams.set('x_login', 'ok');
+      if (pendingWardrobeTab) target.searchParams.set('open_wardrobe', '1');
       const returnTo = target.pathname + target.search;
       location.href = `${base}/auth/x/login?returnTo=${encodeURIComponent(returnTo)}`;
       return;
@@ -1440,6 +1697,7 @@ export function mountWorldShell({
       emitToast(t('auth.signInX'), t('welcome.devXPlaceholder'), 'info');
       return;
     }
+    const resumeWardrobeTab = pendingWardrobeTab;
     const loginRes = await safeFetchJson(`${base}/auth/demo-login`, {
       method: 'POST',
       body: JSON.stringify({
@@ -1456,16 +1714,26 @@ export function mountWorldShell({
       body: JSON.stringify({ xHandle: handle }),
     });
     if (!binding.ok) { await refresh(); return formatApiError(binding, 'X account binding failed.'); }
-    closeWelcomeModal();
+    closeWelcomeModal({ keepPendingWardrobe: Boolean(resumeWardrobeTab) });
     etags.head = '';
     etags.leaderboards = '';
     const world = await refresh();
     if (!authState.authenticated) return formatApiError(null, 'Could not verify session.');
     if (world && (!sceneReady || activeSlug !== 'polite-coast' || world.publishedRev > 1)) {
+      if (resumeWardrobeTab) {
+        const nextUrl = new URL(location.href);
+        nextUrl.searchParams.set('open_wardrobe', '1');
+        location.assign(nextUrl);
+        return;
+      }
       location.reload();
       return;
     }
     emitToast(t('auth.signedInTitle'), t('auth.signedInBody', { handle }), 'done');
+    if (resumeWardrobeTab) {
+      pendingWardrobeTab = null;
+      openWardrobe(resumeWardrobeTab);
+    }
   }
 
   async function handleLogout() {
@@ -1476,6 +1744,7 @@ export function mountWorldShell({
       return;
     }
     closeConnectModal();
+    closeWardrobe();
     Object.assign(deviceState, { step: 'idle', userCode: '', consentAccepted: false, grantId: '' });
     Object.assign(featureState, { betaUnlocked: false, betaCode: '' });
     xMenuOpen = false;
@@ -1498,21 +1767,27 @@ export function mountWorldShell({
     drawerOpen = true;
     $drawer.hidden = false;
     $capsule.setAttribute('aria-expanded', 'true');
+    if (typeof document !== 'undefined') document.body?.classList?.add('nc-drawer-open');
+    try { onLayerOpen('drawer'); } catch {}
     renderDrawerBody();
     $drawerClose.focus();
     ready.then(() => { if (drawerOpen && Date.now() - refreshedAt > 30000) refresh(); });
   }
 
-  function closeDrawer() {
+  function closeDrawer({ restoreFocus = true } = {}) {
+    if (!drawerOpen) return;
     drawerOpen = false;
     $drawer.hidden = true;
     $capsule.setAttribute('aria-expanded', 'false');
-    $capsule.focus();
+    if (typeof document !== 'undefined') document.body?.classList?.remove('nc-drawer-open');
+    if (restoreFocus) $capsule.focus();
   }
 
   function openConnectModal() {
+    closeDrawer({ restoreFocus: false });
     deviceState.open = true;
     $connectModal.hidden = false;
+    try { onLayerOpen('connect'); } catch {}
     renderConnectModal();
     $connectCard.querySelector('[data-pfield="userCode"]')?.focus();
   }
@@ -1539,6 +1814,11 @@ export function mountWorldShell({
   function markSceneReady() {
     sceneReady = true;
     if (welcomeOpen) renderWelcomeModal();
+    if (pendingWardrobeTab && authState.authenticated) {
+      const targetTab = pendingWardrobeTab;
+      pendingWardrobeTab = null;
+      openWardrobe(targetTab);
+    }
   }
 
   function updateOnlineAgents(count) {
@@ -1554,6 +1834,10 @@ export function mountWorldShell({
   $drawerClose.addEventListener('click', closeDrawer);
   $connectBtn.addEventListener('click', openConnectModal);
   $postcardBtn.addEventListener('click', () => onOpenPostcard());
+  $driveModeBadge?.addEventListener('click', () => {
+    onModeSelect(currentPlayMode === 'walk' ? 'drive' : 'walk');
+  });
+  $driveWardrobeBtn?.addEventListener('click', () => openWardrobe('human'));
 
   $modeDrive.addEventListener('click', () => onModeSelect('drive'));
   $modeBuild.addEventListener('click', () => onModeSelect('build'));
@@ -1881,9 +2165,236 @@ export function mountWorldShell({
     }
   });
 
+  function renderWardrobePanel() {
+    if (!$wardrobePanel) return;
+    const isHuman = wardrobeState.tab === 'human';
+    const palettes = isHuman ? WARDROBE_HUMAN_PALETTES : WARDROBE_AGENT_PALETTES;
+    const activePalId = isHuman ? wardrobeState.humanPaletteId : wardrobeState.agentPaletteId;
+
+    const paletteHtml = palettes.map((p) => {
+      const selected = p.id === activePalId;
+      const pName = t(p.labelKey);
+      const grad = `conic-gradient(from -30deg, ${p.colors[0]} 0 120deg, ${p.colors[1]} 120deg 240deg, ${p.colors[2]} 240deg 360deg)`;
+      return `<button type="button" class="nc-w-swatch${selected ? ' is-active' : ''}" data-w-palette="${p.id}" aria-pressed="${selected}" title="${escapeHtml(pName)}" aria-label="${escapeHtml(pName)}" style="background:${grad}"></button>`;
+    }).join('');
+
+    const middleSectionHtml = isHuman
+      ? `
+      <div class="nc-w-section">
+        <div class="nc-w-section-title">${escapeHtml(t('wardrobe.streetOutfit'))}</div>
+        <div class="nc-w-chips">
+          ${WARDROBE_HUMAN_STYLES.map((st) => `
+            <button type="button" class="nc-w-chip${st.id === wardrobeState.humanStyle ? ' is-active' : ''}" data-w-style="${st.id}" aria-pressed="${st.id === wardrobeState.humanStyle}">${escapeHtml(t(st.labelKey))}</button>
+          `).join('')}
+        </div>
+      </div>
+      <div class="nc-w-section">
+        <div class="nc-w-section-title">${escapeHtml(t('wardrobe.accessories'))}</div>
+        <div class="nc-w-acc-grid">
+          ${WARDROBE_HUMAN_HEADWEAR.map((item) => `
+            <button type="button" class="nc-w-acc-card${item.id === wardrobeState.humanHeadwear ? ' is-active' : ''}" data-w-acc="${item.id}" data-w-target="human" aria-pressed="${item.id === wardrobeState.humanHeadwear}">
+              <span class="nc-w-acc-ic" aria-hidden="true">${iconSvg(item.iconKey, 'ugc-ic nc-w-acc-svg')}</span>
+              <span class="nc-w-acc-label">${escapeHtml(t(item.labelKey))}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+      `
+      : `
+      <div class="nc-w-section">
+        <div class="nc-w-section-title">${escapeHtml(t('wardrobe.pixelExpression'))}</div>
+        <div class="nc-w-chips nc-w-chips-5">
+          ${WARDROBE_AGENT_EXPRESSIONS.map((ex) => {
+            const exLabel = t(ex.labelKey);
+            return `
+              <button type="button" class="nc-w-chip${ex.id === wardrobeState.agentExpression ? ' is-active' : ''}" data-w-expr="${ex.id}" aria-pressed="${ex.id === wardrobeState.agentExpression}" title="${escapeHtml(exLabel)}">${escapeHtml(exLabel)}</button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+      <div class="nc-w-section">
+        <div class="nc-w-section-title">${escapeHtml(t('wardrobe.l2Accessories'))}</div>
+        <div class="nc-w-acc-grid nc-w-acc-grid-4">
+          ${WARDROBE_AGENT_ACCESSORIES.map((item) => `
+            <button type="button" class="nc-w-acc-card${item.id === wardrobeState.agentAccessory ? ' is-active' : ''}" data-w-acc="${item.id}" data-w-target="agent" aria-pressed="${item.id === wardrobeState.agentAccessory}">
+              <span class="nc-w-acc-ic" aria-hidden="true">${iconSvg(item.iconKey, 'ugc-ic nc-w-acc-svg')}</span>
+              <span class="nc-w-acc-label">${escapeHtml(t(item.labelKey))}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+      `;
+
+    $wardrobePanel.innerHTML = `
+      <div class="nc-w-tabs" role="tablist" aria-label="${escapeHtml(t('wardrobe.tabsAria'))}">
+        <button type="button" class="nc-w-tab${isHuman ? ' is-active' : ''}" role="tab" aria-selected="${isHuman}" data-w-tab="human">${escapeHtml(t('wardrobe.tabHuman'))}</button>
+        <button type="button" class="nc-w-tab${!isHuman ? ' is-active' : ''}" role="tab" aria-selected="${!isHuman}" data-w-tab="agent">${escapeHtml(t('wardrobe.tabAgent'))}</button>
+      </div>
+
+      <div class="nc-w-section">
+        <div class="nc-w-section-title">${escapeHtml(t('wardrobe.colorSchemes'))}</div>
+        <div class="nc-w-swatches${!isHuman ? ' nc-w-swatches-8' : ''}">${paletteHtml}</div>
+      </div>
+
+      ${middleSectionHtml}
+
+      <button type="button" class="nc-w-skill-btn" data-w-act="self-design">
+        ${iconSvg('sparkle', 'ugc-ic ugc-ic-sm')}
+        <span>${escapeHtml(t('wardrobe.selfDesignBtn'))}</span>
+      </button>
+
+      <button type="button" class="nc-w-enter-btn" data-w-act="enter-city">
+        <span class="nc-w-chev" aria-hidden="true">»</span>
+        <span>${escapeHtml(t('wardrobe.enterBtn'))}</span>
+        <span class="nc-w-chev" aria-hidden="true">«</span>
+      </button>
+    `;
+  }
+
+  function openWardrobe(tab = null) {
+    if (!authState.authenticated) {
+      pendingWardrobeTab = tab === 'agent' ? 'agent' : 'human';
+      closeDrawer({ restoreFocus: false });
+      xMenuOpen = false;
+      $xMenu.hidden = true;
+      moreMenuOpen = false;
+      $moreMenu.hidden = true;
+      $moreBtn.setAttribute('aria-expanded', 'false');
+      openWelcomeModal({ focusAuth: true, authReason: 'wardrobe' });
+      emitToast(t('wardrobe.authRequiredTitle'), t('wardrobe.authRequiredBody'), 'info', 4200);
+      return false;
+    }
+    if (tab === 'human' || tab === 'agent') wardrobeState.tab = tab;
+    wardrobeState.open = true;
+    closeDrawer({ restoreFocus: false });
+    closeConnectModal();
+    closeWelcomeModal();
+    xMenuOpen = false;
+    $xMenu.hidden = true;
+    moreMenuOpen = false;
+    $moreMenu.hidden = true;
+    try { onLayerOpen('wardrobe'); } catch {}
+    $wardrobeBtn?.setAttribute('aria-expanded', 'true');
+    if ($shellTop) $shellTop.hidden = true;
+    if ($minimap) $minimap.hidden = true;
+    if ($driveBar) $driveBar.hidden = true;
+    if ($wardrobeChrome) $wardrobeChrome.hidden = false;
+    if ($wardrobePanel) {
+      renderWardrobePanel();
+      $wardrobePanel.hidden = false;
+    }
+    if (typeof document !== 'undefined') document.body?.classList?.add('nc-wardrobe-open');
+    try { onWardrobeToggle(true, { ...wardrobeState }); } catch {}
+    return true;
+  }
+
+  function closeWardrobe() {
+    if (!wardrobeState.open) return;
+    wardrobeState.open = false;
+    if (typeof document !== 'undefined') document.body?.classList?.remove('nc-wardrobe-open');
+    $wardrobeBtn?.setAttribute('aria-expanded', 'false');
+    if ($shellTop) $shellTop.hidden = false;
+    if ($minimap) $minimap.hidden = false;
+    if ($wardrobeChrome) $wardrobeChrome.hidden = true;
+    if ($wardrobePanel) $wardrobePanel.hidden = true;
+    syncModeButtons();
+    saveUserWardrobe();
+    try { onWardrobeToggle(false, { ...wardrobeState }); } catch {}
+  }
+
+  $plotsPill?.addEventListener('click', () => {
+    if (drawerOpen) closeDrawer();
+    else openDrawer();
+  });
+
+  $wardrobeBtn?.addEventListener('click', () => {
+    if (wardrobeState.open) closeWardrobe();
+    else openWardrobe();
+  });
+
+  $wardrobeBack?.addEventListener('click', () => closeWardrobe());
+
+  $minimap?.addEventListener('click', () => {
+    try { onMinimapFocus(); } catch {}
+  });
+
+  $wardrobePanel?.addEventListener('click', async (e) => {
+    const tabBtn = e.target.closest('[data-w-tab]');
+    if (tabBtn) {
+      wardrobeState.tab = tabBtn.dataset.wTab === 'agent' ? 'agent' : 'human';
+      renderWardrobePanel();
+      try { onWardrobeChange({ ...wardrobeState }); } catch {}
+      return;
+    }
+    const palBtn = e.target.closest('[data-w-palette]');
+    if (palBtn) {
+      const pid = palBtn.dataset.wPalette;
+      if (wardrobeState.tab === 'human') wardrobeState.humanPaletteId = pid;
+      else wardrobeState.agentPaletteId = pid;
+      saveUserWardrobe();
+      renderWardrobePanel();
+      try { onWardrobeChange({ ...wardrobeState }); } catch {}
+      return;
+    }
+    const styleBtn = e.target.closest('[data-w-style]');
+    if (styleBtn) {
+      wardrobeState.humanStyle = styleBtn.dataset.wStyle;
+      saveUserWardrobe();
+      renderWardrobePanel();
+      try { onWardrobeChange({ ...wardrobeState }); } catch {}
+      return;
+    }
+    const exprBtn = e.target.closest('[data-w-expr]');
+    if (exprBtn) {
+      wardrobeState.agentExpression = exprBtn.dataset.wExpr;
+      saveUserWardrobe();
+      renderWardrobePanel();
+      try { onWardrobeChange({ ...wardrobeState }); } catch {}
+      return;
+    }
+    const accBtn = e.target.closest('[data-w-acc]');
+    if (accBtn) {
+      const aid = accBtn.dataset.wAcc;
+      const target = accBtn.dataset.wTarget;
+      if (target === 'human') {
+        wardrobeState.tab = 'human';
+        wardrobeState.humanHeadwear = aid;
+      } else if (target === 'agent') {
+        wardrobeState.tab = 'agent';
+        wardrobeState.agentAccessory = aid;
+      } else {
+        if (wardrobeState.tab === 'human') wardrobeState.humanHeadwear = aid;
+        else wardrobeState.agentAccessory = aid;
+      }
+      saveUserWardrobe();
+      renderWardrobePanel();
+      try { onWardrobeChange({ ...wardrobeState }); } catch {}
+      return;
+    }
+    const actBtn = e.target.closest('[data-w-act]');
+    if (actBtn) {
+      const act = actBtn.dataset.wAct;
+      if (act === 'enter-city') {
+        closeWardrobe();
+      } else if (act === 'self-design') {
+        const skillPrompt = `Read ${getSkillUrl()} and customize your Piblo Agent Avatar via AvatarGenome v1 (<=16 primitives, <=1.2m bbox, emissive <=2.5).`;
+        const ok = await copyText(skillPrompt);
+        emitToast(
+          t('wardrobe.selfDesignToastTitle'),
+          ok ? t('wardrobe.selfDesignToastBody') : skillPrompt,
+          'done',
+          5200,
+        );
+      }
+    }
+  });
+
   function onKeyDown(e) {
     if (e.key === 'Escape') {
-      if (welcomeOpen) {
+      if (wardrobeState.open) {
+        e.preventDefault();
+        closeWardrobe();
+      } else if (welcomeOpen) {
         e.preventDefault();
         closeWelcomeModal();
       } else if (deviceState.open) {
@@ -1903,6 +2414,7 @@ export function mountWorldShell({
     if (welcomeOpen) renderWelcomeModal();
     if (drawerOpen) renderDrawerBody();
     if (deviceState.open) renderConnectModal();
+    if (wardrobeState.open) renderWardrobePanel();
   });
 
   syncShellChromeLocale();
@@ -1920,8 +2432,13 @@ export function mountWorldShell({
     closeConnectModal,
     openWelcomeModal,
     closeWelcomeModal,
+    openWardrobe,
+    closeWardrobe,
+    isWardrobeOpen: () => wardrobeState.open,
+    getWardrobeState: () => ({ ...wardrobeState }),
     setWorldSlug,
     setPlayMode,
+    updatePlayHud,
     canShare,
     markSceneReady,
     updateOnlineAgents,

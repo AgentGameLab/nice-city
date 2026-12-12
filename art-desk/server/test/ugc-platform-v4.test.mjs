@@ -112,13 +112,15 @@ test('X OAuth binds state to the browser, uses S256, upserts by provider ID and 
   let xFailure = false;
   let tokenRequests = 0;
   const callbackUrl = 'https://ugc.example/api/v4/auth/x/callback';
+  const apiBase = 'https://ugc.example/_cf_x_api_relay';
   const srv = await startTestServer({
     publicMode: true,
     allowDemoLogin: false,
     nowFn: () => now,
-    xOAuth: { clientId: 'client', clientSecret: '', redirectUri: callbackUrl },
+    xOAuth: { clientId: 'client', clientSecret: '', redirectUri: callbackUrl, apiBase: `${apiBase}/`, apiRelayKey: 'fixture-relay' },
     fetchImpl: async (url, options) => {
-      if (url === 'https://api.x.com/2/oauth2/token') {
+      assert.equal(options.headers['x-agl-origin-key'], 'fixture-relay');
+      if (url === `${apiBase}/2/oauth2/token`) {
         tokenRequests++;
         assert.equal(options.body.get('grant_type'), 'authorization_code');
         assert.equal(options.body.get('client_id'), 'client');
@@ -128,7 +130,7 @@ test('X OAuth binds state to the browser, uses S256, upserts by provider ID and 
         assert.equal(challenge, authorization.searchParams.get('code_challenge'));
         return Response.json({ access_token: 'x-token' }, { status: xFailure ? 400 : 200 });
       }
-      assert.equal(url, 'https://api.x.com/2/users/me?user.fields=id,name,username,profile_image_url,verified');
+      assert.equal(url, `${apiBase}/2/users/me?user.fields=id,name,username,profile_image_url,verified`);
       assert.equal(options.headers.authorization, 'Bearer x-token');
       return Response.json({ data: {
         id: '123', username: handle, name: 'Coast Builder', profile_image_url: 'https://images.example/avatar.png', verified: false,
@@ -924,6 +926,7 @@ test('7. Write-Only 遥测黑洞（只写不读）+ 公开终态快照 head.json
     // 公开终态快照 head.json 与 live_pulse.json（带 CDN Cache-Control、<=8KiB、零 ops/undo/私有轨迹）
     const headRes = await jsonReq(srv.baseUrl, 'GET', '/api/v4/public/world/polite-coast/head.json');
     assert.equal(headRes.status, 200);
+    assert.equal(headRes.data.residentArchitect, 'Piblo');
     assert.match(headRes.headers.get('cache-control') || '', /public,\s*max-age=/);
     const headRaw = JSON.stringify(headRes.data);
     for (const forbidden of ['"ops"', 'inverseOps', 'solverRetries', 'private_strict', 'shotArchive', 'undoneByCommitId']) {
@@ -1202,6 +1205,42 @@ test('11. Remote Skill 动态协议 GET /api/v4/gai/v4/worlds/:slug/skill.md（o
     assert.ok(md1.includes('Polite & Respect'));
     assert.ok(md1.includes('<<<UNTRUSTED_USER_COMMENT_START/END>>>'));
 
+    for (const path of ['/skill.md', '/worlds/polite-coast/skill.md']) {
+      for (const method of ['GET', 'HEAD']) {
+        const short = await fetch(srv.baseUrl + path, { method, redirect: 'manual' });
+        assert.equal(short.status, 200, path);
+        for (const header of ['content-type', 'content-length', 'content-language', 'cache-control', 'etag', 'vary']) {
+          assert.equal(short.headers.get(header), s1.headers.get(header), `${method} ${path} ${header}`);
+        }
+        assert.equal(await short.text(), method === 'GET' ? md1 : '');
+        const conditional = await fetch(srv.baseUrl + path, { method, headers: { 'if-none-match': etag1 } });
+        assert.equal(conditional.status, 304, path);
+        assert.equal(conditional.headers.get('etag'), etag1);
+        assert.equal(await conditional.text(), '');
+      }
+    }
+
+    for (const [path, acceptLanguage, expected] of [
+      ['/skill.md', 'en;q=0.2, ja-JP;q=0.9', 'ja'],
+      ['/skill.md?lang=zh-CN', 'ja', 'zh-CN'],
+      ['/zh/skill.md', 'ja', 'zh-CN'],
+      ['/ja/skill.md', 'zh', 'ja'],
+      ['/zh/skill.md?lang=ja', 'en', 'ja'],
+      ['/ja/skill.md?lang=en', 'ja', 'en'],
+      ['/worlds/polite-coast/skill.md', 'zh', 'zh-CN'],
+    ]) {
+      const response = await fetch(srv.baseUrl + path, { headers: { 'accept-language': acceptLanguage } });
+      assert.equal(response.status, 200, path);
+      assert.equal(response.headers.get('content-language'), expected, path);
+      assert.match(await response.text(), new RegExp(`^lang: ${expected}$`, 'm'), path);
+    }
+    const bootstrapQuery = '?section=bootstrap&lang=ja';
+    const shortcutBootstrap = await fetch(`${srv.baseUrl}/skill.md${bootstrapQuery}`);
+    const legacyBootstrap = await fetch(`${srv.baseUrl}/api/v4/gai/v4/worlds/polite-coast/skill.md${bootstrapQuery}`);
+    assert.equal(shortcutBootstrap.status, 200);
+    assert.equal(shortcutBootstrap.headers.get('etag'), legacyBootstrap.headers.get('etag'));
+    assert.equal(await shortcutBootstrap.text(), await legacyBootstrap.text());
+
     // 2) 携带 If-None-Match 返回 304 Not Modified 且零响应体
     const s304 = await fetch(`${srv.baseUrl}/api/v4/gai/v4/worlds/polite-coast/skill.md`, {
       headers: { 'if-none-match': etag1 },
@@ -1226,6 +1265,10 @@ test('11. Remote Skill 动态协议 GET /api/v4/gai/v4/worlds/:slug/skill.md（o
     assert.notEqual(s2.headers.get('etag'), etag1);
     const md2 = await s2.text();
     assert.ok(md2.includes(`**${litPlots + 1} / ${totalPlots}**`));
+    const updatedShort = await fetch(`${srv.baseUrl}/skill.md`, { headers: { 'if-none-match': etag1 } });
+    assert.equal(updatedShort.status, 200);
+    assert.equal(updatedShort.headers.get('etag'), s2.headers.get('etag'));
+    assert.equal(await updatedShort.text(), md2);
 
     // 4) private 世界隔离：未鉴权 401，非 Owner 403，Owner 及其授权 Agent 200 + no-store, private
     const privCreate = await jsonReq(srv.baseUrl, 'POST', '/api/v4/worlds', {
@@ -1241,6 +1284,20 @@ test('11. Remote Skill 动态协议 GET /api/v4/gai/v4/worlds/:slug/skill.md（o
       headers: { authorization: `Bearer ${stranger.token}` },
     });
     assert.equal(strangerPriv.status, 403);
+
+    const privateShortcut = `${srv.baseUrl}/worlds/owner-secret-skill/skill.md`;
+    for (const method of ['GET', 'HEAD']) {
+      for (const [headers, status] of [
+        [{}, 401],
+        [{ authorization: `Bearer ${stranger.token}` }, 403],
+        [{ authorization: `Bearer ${owner.token}` }, 200],
+      ]) {
+        const response = await fetch(privateShortcut, { method, headers });
+        assert.equal(response.status, status);
+        if (status === 200) assert.equal(response.headers.get('cache-control'), 'no-store, private');
+        if (method === 'HEAD') assert.equal(await response.text(), '');
+      }
+    }
 
     const ownerAgent = await issueAgentViaDeviceFlow(srv.baseUrl, owner.token, { agentName: 'SecretAgent' });
     const agentPriv = await fetch(`${srv.baseUrl}/api/v4/gai/v4/worlds/owner-secret-skill/skill.md`, {

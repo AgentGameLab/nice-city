@@ -1,0 +1,501 @@
+import * as THREE from '../../vendor/three/build/three.core.js';
+
+// The browser supplies three/webgpu and three/tsl via its import map. The
+// standalone Node tools ship only the vendored core, without npm resolution.
+const { createStylizedCharMaterial } = await import('../render/stylized-char-material.js')
+  .catch(error => {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND' || !error.message.includes("'three'")) throw error;
+    return { createStylizedCharMaterial: ({ baseColor, roughness, metalness }) =>
+      new THREE.MeshStandardMaterial({ color: baseColor, roughness, metalness }) };
+  });
+
+export const HUMAN_STYLES = Object.freeze([
+  { id: 'bomber_street', name: 'Street Bomber', label: '飞行员夹克' },
+  { id: 'hoodie_chill', name: 'Chill Hoodie', label: '宽松连帽卫衣' },
+  { id: 'techwear_neon', name: 'Neon Techwear', label: '霓虹机能外套' },
+  { id: 'coastal_resort', name: 'Coastal Resort', label: '海滨度假开衫' },
+].map(Object.freeze));
+
+export const HUMAN_PALETTES = Object.freeze([
+  { id: 'sunset-coral', name: 'Sunset Coral', primary: '#df776b', secondary: '#fff0d9', accent: '#68c6bd', skin: '#f2cbb0', hair: '#452b26' },
+  { id: 'miami-mint', name: 'Miami Mint', primary: '#86cbb3', secondary: '#283446', accent: '#f68b96', skin: '#e8bc9c', hair: '#36272b' },
+  { id: 'amber-street', name: 'Amber Street', primary: '#e6b45c', secondary: '#293958', accent: '#fff1cb', skin: '#f1c7a8', hair: '#573831' },
+  { id: 'cobalt-volt', name: 'Cobalt Volt', primary: '#5078ce', secondary: '#e4edf8', accent: '#c5dc72', skin: '#d9a482', hair: '#272332' },
+  { id: 'terracotta-sage', name: 'Terracotta Sage', primary: '#c96c4d', secondary: '#85aa94', accent: '#ffedce', skin: '#ecc2a6', hair: '#65412c' },
+  { id: 'violet-cream', name: 'Violet Cream', primary: '#9476cf', secondary: '#faf3e6', accent: '#ffb669', skin: '#e7ba9b', hair: '#392936' },
+].map(Object.freeze));
+
+export const HUMAN_HEADWEAR = Object.freeze([
+  'cap', 'headphones', 'beanie', 'cyber_visor', 'sunglasses', 'bucket_hat', 'none',
+]);
+
+const sides = [-1, 1];
+const halfPi = Math.PI / 2;
+const clamp = THREE.MathUtils.clamp;
+
+function group(parent, name, x = 0, y = 0, z = 0) {
+  const g = new THREE.Group();
+  g.name = name;
+  g.position.set(x, y, z);
+  parent?.add(g);
+  return g;
+}
+
+function part(parent, material, geometry, x = 0, y = 0, z = 0) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+function oval(parent, mat, x, y, z, rx, ry, rz, n = 8, rows = 5) {
+  const m = part(parent, mat, new THREE.SphereGeometry(1, n, rows), x, y, z);
+  m.scale.set(rx, ry, rz);
+  return m;
+}
+
+// Profiles run from sole to crown. Depth is an independent sagittal scale.
+function turn(parent, mat, x, y, z, depth, profile, n = 12, gap = 0) {
+  const points = profile.map(([r, h]) => new THREE.Vector2(r, h));
+  const m = part(parent, mat, new THREE.LatheGeometry(points, n, gap, 2 * Math.PI - 2 * gap), x, y, z);
+  m.scale.z = depth;
+  return m;
+}
+
+function cord(parent, mat, radius, points, steps = 5, closed = false) {
+  const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)), closed);
+  return part(parent, mat, new THREE.TubeGeometry(curve, steps, radius, 5, closed));
+}
+
+function rib(parent, mat, y, r, h, depth = 1) {
+  return turn(parent, mat, 0, y, 0, depth, [
+    [r * .82, 0], [r, .007], [r, h - .007], [r * .9, h],
+  ]);
+}
+
+function sculptFace(head, m) {
+  turn(head, m.skin, 0, 0, 0, .93, [
+    [0, -.22], [.084, -.211], [.155, -.183], [.205, -.132],
+    [.231, -.074], [.237, 0], [.23, .084], [.19, .157], [.11, .204], [0, .22],
+  ], 20);
+  oval(head, m.skin, 0, -.067, .214, .017, .014, .014);
+  cord(head, m.ink, .005, [[-.04, -.101, .203], [-.021, -.111, .203], [0, -.114, .201], [.021, -.111, .203], [.04, -.101, .203]], 8);
+  for (const s of sides) {
+    oval(head, m.skin, s * .231, -.042, 0, .046, .056, .037);
+    oval(head, m.rose, s * .245, -.043, .029, .019, .026, .009, 6, 4);
+    const eye = group(head, 'eye', s * .089, -.026, .203);
+    eye.rotation.y = s * .36;
+    oval(eye, m.ink, 0, 0, 0, .027, .039, .014, 10, 7);
+    oval(eye, m.glint, -.008, .013, .012, .008, .009, .004, 6, 4);
+    oval(eye, m.glint, .009, -.012, .013, .004, .004, .003, 6, 4);
+    oval(eye, m.rose, s * .046, -.053, -.012, .032, .012, .006).rotation.y = s * .26;
+    cord(eye, m.hair, .008, [[-.035*s, .068, -.001], [0, .078, .001], [.032*s, .07, -.004]]);
+  }
+}
+
+function dressHead(g, m, id) {
+  const hat = ['cap', 'beanie', 'bucket_hat'].includes(id);
+  const phones = id === 'headphones';
+  // Shorter occipital mass and compressed fringe under the three hat shells.
+  oval(g, m.hair, 0, hat ? .004 : .019, -.069, .249, hat ? .18 : .215, .183, 14, 8);
+  if (!hat) oval(g, m.hair, 0, .112, -.014, .256, .139, .237, 16, 7);
+  for (const s of sides) {
+    oval(g, m.hair, s * .202, .052, .087, .042, .104, .067).rotation.z = s * .23;
+    if (!hat) oval(g, m.hair, s * .17, .121, .133, .074, .102, .057).rotation.z = s * .61;
+  }
+  for (const [x, y, width, angle] of [[-.137,.113,.076,.6],[-.046,.132,.10,.42],[.083,.13,.078,-.44],[.154,.112,.058,-.68]]) {
+    const lock = oval(g, m.hair, x, hat ? .095 : y, .19 - x*x*1.75, width, hat ? .031 : .059, hat ? .034 : .054, 10, 5);
+    lock.rotation.set(0, x * 3.7, hat ? angle * .53 : angle);
+  }
+  if (hat) {
+    const knit = id === 'beanie';
+    const cap = id === 'cap';
+    const fabric = cap ? m.dark : m.primary;
+    turn(g, fabric, 0, 0, -.009, 1, [
+      [.238,.081],[.266,.084],[.266,.128],[.252,.177],[.209,.222],[.137,.252],[.067,.266],[0,knit ? .287 : .271],
+    ], 20);
+    if (cap) {
+      oval(g, m.dark, 0, .1, -.246, .211, .018, .136, 16, 6).rotation.x = .11;
+      oval(g, m.accent, 0, .271, -.009, .023, .012, .023);
+      cord(g, m.primary, .012, [[-.097,.106,.241],[0,.106,.259],[.097,.106,.241]], 8);
+      for (const s of sides) {
+        cord(g, m.pants, .004, [[s*.18,.09,.19],[s*.15,.201,.17],[s*.075,.256,.082],[0,.27,0]], 8);
+      }
+    } else if (knit) {
+      turn(g, m.primary, 0, 0, -.009, 1, [[.248,.076],[.277,.083],[.278,.14],[.269,.153],[.247,.151]], 20);
+      for (let i = 0; i < 24; i++) {
+        const a = i * Math.PI / 12;
+        oval(g, m.primary, .275*Math.sin(a), .114, .275*Math.cos(a)-.009, .007,.031,.007, 5, 3);
+      }
+      oval(g, m.secondary, .084,.114,.258,.033,.029,.009).rotation.y = .31;
+    } else {
+      turn(g, m.primary, 0, 0, -.009, 1, [[.25,.088],[.321,.05],[.335,.053],[.333,.064],[.257,.122]], 20);
+      turn(g, m.secondary, 0,0,-.009,1, [[.257,.117],[.273,.119],[.264,.157],[.249,.158]],20);
+    }
+  } else if (phones) {
+    cord(g, m.dark, .023, [[-.273,0,0],[-.24,.154,0],[-.133,.246,0],[0,.272,0],[.133,.246,0],[.24,.154,0],[.273,0,0]], 20);
+    for (const s of sides) {
+      const cup = group(g, 'earcup', s*.264, -.026, 0);
+      cup.rotation.z = -s * halfPi;
+      turn(cup, m.dark, 0,0,0,.91, [[.05,-.038],[.094,-.026],[.098,.006],[.084,.023],[0,.023]]);
+      turn(cup, m.secondary, 0,0,0,.94, [[.082,.014],[.089,.031],[.078,.052],[0,.055]]);
+      oval(cup, m.accent, 0,.056,0,.045,.006,.045);
+    }
+  } else if (id === 'cyber_visor' || id === 'sunglasses') {
+    const cyber = id === 'cyber_visor';
+    for (const s of sides) {
+      cord(g, m.dark, .009, [[s*.17,0,.21],[s*.24,.006,.137],[s*.254,.002,0]]);
+      if (cyber) continue;
+      const lens = group(g, 'lens', s*.099,-.022,.233);
+      lens.rotation.y = s*.29;
+      oval(lens, m.shade, 0,0,0,.084,.067,.011, 14, 5);
+      const frame = part(lens, m.dark, new THREE.TorusGeometry(.084,.009,5,16));
+      frame.scale.y = .8;
+      cord(lens, m.silver, .004, [[-.051,.016,.009],[-.034,.037,.009]], 2);
+    }
+    if (cyber) {
+      const glass = part(g, m.lens, new THREE.CylinderGeometry(.27,.27,.122,18,1,true,-1,2));
+      glass.position.set(0,-.019,-.013);
+      for (const y of [-.08,.042]) {
+        cord(g, y > 0 ? m.dark : m.light, .008, Array.from({length: 9}, (_, i) =>
+          [.27*Math.sin(i/4-1),y,.27*Math.cos(i/4-1)-.013]), 16);
+      }
+    } else cord(g, m.dark, .009, [[-.023,-.011,.254],[0,-.005,.25],[.023,-.011,.254]]);
+  }
+}
+
+function jacket(g, m, { hoodie, tech, beach }) {
+  const waist = hoodie ? .625 : beach ? .659 : .703;
+  const width = hoodie ? .263 : .238;
+  const gap = beach ? .43 : hoodie || tech ? 0 : .16;
+  const profile = [
+    [width-.026,waist],[width,waist+.022],[width+.012,.802],[width-.004,.938],
+    [width,1.054],[.215,1.119],[.152,1.163],[.087,1.177],[0,1.17],
+  ];
+  turn(g, m.primary, 0,0,0,.8, profile, 18, gap);
+  if (gap) {
+    turn(g, m.secondary, 0,0,0,.8, profile.map(([r,y]) => [Math.max(0,r-.019),y-.004]), 16);
+    for (const s of sides) {
+      cord(g, beach ? m.accent : m.silver, beach ? .012 : .007, profile.slice(0,-1).map(([r,y]) =>
+        [s*r*Math.sin(gap),y,r*.8*Math.cos(gap)]), 12);
+    }
+  }
+  if (!beach) {
+    rib(g, hoodie ? m.primary : m.dark, waist-.032,width-.008,.055,.81);
+    if (!hoodie) rib(g, m.accent, waist-.025,width-.004,.025,.81);
+  }
+  if (hoodie) {
+    oval(g, m.primary, 0,1.094,-.15,.239,.149,.132, 14, 7);
+    cord(g, m.primary, .052, [[-.036,1.125,.14],[-.172,1.183,.042],[-.159,1.193,-.147],
+      [0,1.195,-.225],[.159,1.193,-.147],[.172,1.183,.042],[.036,1.125,.14]], 20);
+    oval(g, m.primary, 0,.787,.188,.174,.097,.052, 14, 6);
+    for (const s of sides) {
+      cord(g, m.secondary,.009, [[s*.062,1.158,.167],[s*.072,1.054,.21],[s*.081,.962,.207]]);
+      oval(g,m.silver,s*.081,.956,.207,.012,.021,.012);
+      cord(g,m.secondary,.006, [[s*.093,.855,.212],[s*.13,.809,.222],[s*.154,.758,.206]]);
+    }
+  } else if (tech) {
+    turn(g, m.dark, 0,0,0,.93, [[.136,1.103],[.173,1.14],[.176,1.217],[.164,1.23],[.096,1.216]]);
+    rib(g, m.light,1.184,.178,.022,.93);
+    cord(g, m.dark,.027, [[-.206,.796,.086],[-.124,.874,.175],[.07,1.027,.188],[.177,1.128,.098],[.176,1.139,-.071],[-.147,.838,-.158],[-.226,.79,0]], 20);
+    const bag = group(g, 'sling', 0,.935,.206);
+    bag.rotation.z = .44;
+    turn(bag,m.dark,0,0,0,.31, [[0,-.084],[.132,-.082],[.159,-.055],[.159,.058],[.136,.083],[0,.084]], 14);
+    cord(bag,m.light,.006,[[-.128,.032,.032],[0,.032,.051],[.128,.032,.032]], 8);
+    oval(bag,m.silver,.107,.014,.043,.012,.024,.01);
+    for (const s of sides) cord(g,m.light,.007,[[s*.18,.738,.126],[s*.2,.82,.124],[s*.195,.891,.11]]);
+  } else if (beach) {
+    for (const s of sides) {
+      oval(g,m.primary,s*.112,1.104,.131,.048,.099,.024).rotation.z = s*.36;
+      cord(g,m.silver,.005,[[s*.081,1.179,.072],[s*.056,1.119,.148],[0,1.03,.178]], 8);
+      for (let i = 0; i < 3; i++) {
+        oval(g,m.accent,s*.153,.772+i*.086,.158,.014,.033,.008).rotation.z = s*.61;
+      }
+    }
+    oval(g,m.accent,0,1.014,.181,.022,.027,.011);
+  } else {
+    cord(g,m.dark,.031,[[-.05,1.116,.16],[-.138,1.174,.04],[0,1.182,-.134],[.138,1.174,.04],[.05,1.116,.16]], 18);
+    oval(g,m.silver,-.039,1.068,.198,.015,.036,.009).rotation.z = -.17;
+    const badge = group(g,'wing-badge',.119,1.021,.165);
+    badge.rotation.y = .43;
+    oval(badge,m.dark,0,0,0,.05,.05,.012, 12);
+    oval(badge,m.accent,0,0,.009,.034,.034,.008);
+    cord(badge,m.secondary,.008,[[-.021,0,.017],[0,-.012,.018],[.027,.017,.017]], 4);
+    for (const s of sides) cord(g,m.dark,.009,[[s*.177,.783,.141],[s*.141,.87,.156]]);
+  }
+}
+
+function limbs(arm, leg, m, s, { hoodie, tech, beach }) {
+  const cuff = beach ? -.196 : -.379;
+  const r = hoodie ? .118 : .103;
+  if (beach) part(arm,m.skin,new THREE.CapsuleGeometry(.063,.171,3,9),0,-.291,0);
+  turn(arm,tech ? m.dark : m.primary,0,0,0,1,[
+    [.072,cuff],[r-.009,cuff+.032],[r,cuff+.081],[r-.008,cuff*.44],
+    [r,0],[r*.84,.058],[r*.46,.092],[0,.102],
+  ], 10);
+  rib(arm,m.secondary,cuff-.03,beach ? .103 : .085,.05);
+  rib(arm,tech ? m.light : m.accent,cuff-.022,beach ? .105 : .087,.024);
+  part(arm,m.skin,new THREE.CapsuleGeometry(.059,.047,3,9),0,-.458,.009);
+  oval(arm,m.skin,-s*.034,-.444,.052,.029,.044,.029);
+
+  // Hip pivot is at 0.69 m. Keep the outsole plane exact even with toe-out.
+  const hem = beach ? .319 : tech ? .226 : .177;
+  const pants = beach ? m.secondary : m.pants;
+  const ankle = hoodie || beach ? .116 : .092;
+  turn(leg,pants,0,-.69,0,1.12,[
+    [.069,hem],[ankle,hem+.015],[ankle+.009,hem+.05],[ankle,.421],
+    [.118,.565],[.121,.676],[.09,.727],[0,.75],
+  ], 10);
+  rib(leg,beach ? m.primary : m.dark,hem-.719,ankle,.048,1.1);
+  if (beach) rib(leg,m.skin,-.566,.068,.225);
+  if (!beach && !hoodie) {
+    oval(leg,m.dark,s*.106,-.205,0,.032,.092,.096);
+    cord(leg,tech ? m.light : m.primary,.008,[[s*.126,-.178,-.066],[s*.14,-.178,0],[s*.126,-.178,.066]]);
+  }
+  const shoe = group(leg,'sneaker',0,-.69,0);
+  shoe.rotation.y = s*.078;
+  const sole = tech ? .079 : hoodie || beach ? .044 : .061;
+  const top = tech ? .221 : .154;
+  turn(shoe,tech ? m.dark : m.cream,0,0,.047,1.54,[
+    [0,0],[.091,0],[.11,.012],[.112,sole-.012],[.106,sole],[0,sole],
+  ]);
+  rib(shoe,tech ? m.light : m.accent,.006,.115,.025,1.54).position.z = .047;
+  turn(shoe,hoodie || beach ? m.primary : m.secondary,0,sole,.044,1.53,[
+    [.106,-.006],[.105,.023],[.091,.049],[.074,.062],[0,.067],
+  ]);
+  turn(shoe,tech ? m.dark : m.cream,0,0,-.008,1.17,[
+    [.098,sole],[.097,sole+.035],[.083,top],[.06,top+.006],
+  ], 10);
+  oval(shoe,m.primary,0,sole+.067,.079,.055,.064,.029).rotation.x = -.46;
+  for (let i=0; i<3; i++) {
+    const y = sole+.086-i*.016;
+    const z = .099+i*.012;
+    cord(shoe,m.cream,.006,[[-.043,y,z-.01],[0,y+.003,z+.005],[.043,y,z-.01]], 4);
+  }
+  cord(shoe,tech ? m.light : m.accent,.011,[[s*.087,sole+.035,-.047],[s*.105,sole+.017,.047],[s*.091,sole+.029,.105]]);
+}
+
+function releaseGeometry(g) {
+  const geometries = new Set();
+  g.traverse(o => { if (o.geometry) geometries.add(o.geometry); });
+  for (const geometry of geometries) geometry.dispose();
+  g.clear();
+}
+
+export function buildHumanAvatar(config = {}) {
+  const root = group(null,'human-street-avatar');
+  const body = group(root,'human-body-root');
+  const upper = group(body,'upper-body');
+  const head = group(upper,'head',0,1.452,0);
+  const hair = group(head,'hair-and-headwear');
+  const coat = group(upper,'outerwear');
+  const arms = sides.map(s => group(upper,'arm',s*.266,1.04,0));
+  const legs = sides.map(s => group(body,'leg',s*.124,.69,0));
+  const palette = { ...HUMAN_PALETTES[0] };
+  let paletteIndex = 0;
+  let style, headwear;
+  let visualMode = (config.mode ?? config.visualMode) === 'holo' ? 'holo' : 'solid';
+  let pose = config.pose === 'seated' ? 'seated' : 'standing';
+  let phase = 0, time = 0, disposed = false;
+
+  function vinyl(baseColor, roughness = .62, metalness = .02, sssWarmth = .025) {
+    return createStylizedCharMaterial({
+      baseColor, roughness, metalness, sssWarmth,
+      clearcoat: roughness > .58 ? .05 : .24, rimStrength: .11,
+    });
+  }
+  const m = {
+    primary: vinyl(palette.primary), secondary: vinyl(palette.secondary),
+    accent: vinyl(palette.accent,.38), skin: vinyl(palette.skin,.49,.02,.18),
+    hair: vinyl(palette.hair,.55), pants: vinyl('#384153',.73), dark: vinyl('#212839'),
+    silver: vinyl('#efdbc0',.29,.69), cream: vinyl('#fff7e9',.47),
+    rose: vinyl('#eb917e'), ink: vinyl('#271925',.19),
+    shade: vinyl('#273041',.14,.33),
+    lens: new THREE.MeshStandardMaterial({ color: '#53dbe7', transparent: true, opacity: .32, depthWrite: false, roughness: .14 }),
+    light: new THREE.MeshStandardMaterial({ color: palette.accent, emissive: palette.accent, emissiveIntensity: .58 }),
+    glint: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+  };
+  const originals = new Map();
+  for (const mat of Object.values(m)) {
+    const base = { color: mat.color.clone(), emissiveNode: mat.emissiveNode,
+      opacity: mat.opacity, transparent: mat.transparent, depthWrite: mat.depthWrite,
+      intensity: mat.emissiveIntensity };
+    originals.set(mat,base);
+  }
+  const ring = part(root,new THREE.MeshBasicMaterial({
+    color: '#3be8ff', transparent: true, opacity: .4, side: THREE.DoubleSide, depthWrite: false,
+  }),new THREE.RingGeometry(.46,.56,36),0,.06,0);
+  ring.name = 'human-holo-ring';
+  ring.material.userData.noWeather = true;
+  ring.rotation.x = -halfPi;
+  const tint = new THREE.Color('#4be8ff');
+
+  function shadows(g) {
+    g.traverse(o => { if (o.isMesh) o.castShadow = visualMode === 'solid' && o.material !== m.lens; });
+  }
+  function paint() {
+    const holo = visualMode === 'holo';
+    ring.visible = holo;
+    for (const [mat,base] of originals) {
+      mat.color.copy(base.color);
+      if (holo) mat.color.lerp(tint,.62);
+      if (mat.emissive) {
+        if (mat.isNodeMaterial) mat.emissiveNode = holo ? null : base.emissiveNode;
+        mat.emissive.set(holo ? '#2ad8f0' : mat === m.light ? palette.accent : 0);
+        mat.emissiveIntensity = holo ? .65 : base.intensity;
+      }
+      const transparent = holo || base.transparent;
+      if (mat.transparent !== transparent) mat.needsUpdate = true;
+      mat.transparent = transparent;
+      mat.opacity = holo ? .36 : base.opacity;
+      mat.depthWrite = !holo && base.depthWrite;
+      mat.userData.noWeather = holo || mat === m.light || mat === m.lens;
+    }
+  }
+
+  function setPalette(value) {
+    if (typeof value === 'string') {
+      const index = HUMAN_PALETTES.findIndex(p => p.id === value);
+      if (index < 0) return { ...palette };
+      paletteIndex = index;
+      Object.assign(palette,HUMAN_PALETTES[index]);
+    } else if (value && typeof value === 'object') {
+      palette.id = typeof value.id === 'string' ? value.id : 'custom';
+      palette.name = typeof value.name === 'string' ? value.name : 'Custom';
+      for (const key of ['primary','secondary','accent','skin','hair']) {
+        const color = value[key];
+        if (Number.isFinite(color)) palette[key] = color;
+        else if (typeof color === 'string' && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color.trim())) palette[key] = color.trim();
+      }
+    } else return { ...palette };
+    for (const key of ['primary','secondary','accent','skin','hair']) originals.get(m[key]).color.set(palette[key]);
+    originals.get(m.light).color.set(palette.accent);
+    paint();
+    return { ...palette };
+  }
+
+  function setHeadwear(id) {
+    if (!disposed && id !== headwear && HUMAN_HEADWEAR.includes(id)) {
+      releaseGeometry(hair);
+      dressHead(hair,m,id);
+      shadows(hair);
+      headwear = id;
+    }
+    return headwear;
+  }
+
+  function setStyle(id) {
+    if (!disposed && id !== style && HUMAN_STYLES.some(item => item.id === id)) {
+      const cut = { hoodie: id === 'hoodie_chill', tech: id === 'techwear_neon', beach: id === 'coastal_resort' };
+      hips.material = cut.beach ? m.secondary : m.pants;
+      for (const g of [coat,...arms,...legs]) releaseGeometry(g);
+      jacket(coat,m,cut);
+      sides.forEach((s,i) => limbs(arms[i],legs[i],m,s,cut));
+      shadows(body);
+      style = id;
+    }
+    return style;
+  }
+
+  function rest() {
+    const seated = pose === 'seated';
+    body.position.y = seated ? -.42 : 0;
+    upper.position.y = 0;
+    upper.rotation.y = 0;
+    ring.rotation.z = 0;
+    ring.material.opacity = .4;
+    for (let i=0; i<2; i++) {
+      legs[i].visible = !seated;
+      legs[i].rotation.x = 0;
+      arms[i].rotation.set(seated ? -.85 : 0,0,sides[i]*(seated ? -.12 : .148));
+    }
+  }
+
+  // Both play-mode's (dt, elapsed, options) and the wardrobe's (dt, options).
+  function update(dt = 0, elapsed, options = {}) {
+    if (elapsed && typeof elapsed === 'object') options = elapsed;
+    time = typeof elapsed === 'number' ? elapsed : options.time ?? time + dt;
+    const reduced = options.reducedMotion ?? globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    rest();
+    if (reduced) return;
+    if (visualMode === 'holo') {
+      body.position.y += Math.sin(time*2.1)*.05;
+      ring.rotation.z = time*.65;
+      ring.material.opacity += .06*Math.sin(time*2.8);
+      return;
+    }
+    if (pose === 'seated') return;
+    const speed = options.moving === false ? 0 : Math.abs(options.speed ?? (options.moving ? 3 : 0));
+    if (speed < .15) {
+      upper.position.y = Math.sin(time*2.45)*.006;
+      return;
+    }
+    phase += dt*clamp(speed*1.45,4,14);
+    const swing = Math.sin(phase)*clamp(speed/8,.25,.72);
+    upper.rotation.y = swing*.14;
+    body.position.y = Math.abs(Math.cos(phase))*.045;
+    for (let i=0; i<2; i++) {
+      legs[i].rotation.x = -sides[i]*swing;
+      arms[i].rotation.x = sides[i]*swing*.75;
+    }
+  }
+
+  sculptFace(head,m);
+  part(upper,m.skin,new THREE.CapsuleGeometry(.079,.121,3,12),0,1.21,0);
+  const hips = oval(body,m.pants,0,.672,0,.231,.102,.135,14,6);
+  const preset = HUMAN_PALETTES.find(p => p.id === config.paletteId);
+  if (config.random) setPalette(HUMAN_PALETTES[Math.floor(Math.random()*HUMAN_PALETTES.length)].id);
+  else setPalette(preset?.id ?? config.palette ?? palette.id);
+  paletteIndex = Math.max(0,HUMAN_PALETTES.findIndex(p => p.id === palette.id));
+  setHeadwear(config.headwear) ?? setHeadwear('cap');
+  setStyle(config.style ?? config.styleId) ?? setStyle(HUMAN_STYLES[0].id);
+  rest();
+
+  const api = {
+    setPalette, setHeadwear, setStyle, update,
+    cyclePalette() {
+      return setPalette(HUMAN_PALETTES[(paletteIndex+1)%HUMAN_PALETTES.length].id);
+    },
+    randomizePalette() {
+      const offset = 1 + Math.floor(Math.random()*(HUMAN_PALETTES.length-1));
+      return setPalette(HUMAN_PALETTES[(paletteIndex+offset)%HUMAN_PALETTES.length].id);
+    },
+    cycleStyle() {
+      const index = HUMAN_STYLES.findIndex(item => item.id === style);
+      return setStyle(HUMAN_STYLES[(index+1)%HUMAN_STYLES.length].id);
+    },
+    setVisualMode(value) {
+      const next = value === 'holo' ? 'holo' : 'solid';
+      if (next !== visualMode) {
+        visualMode = next;
+        paint();
+        shadows(body);
+        rest();
+      }
+      return visualMode;
+    },
+    setPose(value) {
+      const next = value === 'seated' ? 'seated' : 'standing';
+      if (next !== pose) {
+        pose = next;
+        rest();
+      }
+      return pose;
+    },
+    getConfig() {
+      return { paletteId: palette.id, palette: { ...palette }, headwear, style, visualMode, pose };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      releaseGeometry(root);
+      for (const mat of originals.keys()) mat.dispose();
+      originals.clear();
+      ring.material.dispose();
+    },
+  };
+  root.userData.avatarKind = 'human';
+  root.userData.avatarApi = api;
+  root.userData.dispose = api.dispose;
+  return root;
+}

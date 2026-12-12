@@ -142,10 +142,13 @@ export function createLivePulseStage({
   // 方案 L：跨 Agent 共享几何模板 + 3 级 LOD 合批渲染器（DrawCalls <= 16，总面 <= 37,168）
   const crowd = createAgentCrowdRenderer(root, { maxAgents: 512 });
 
-  // 共享地面光环与施工光束几何体
+  // 共享地面光环、施工光束与金色全息边界框几何体
+  const boxUnit = new THREE.BoxGeometry(7.2, 4.6, 7.2);
   const sharedGeos = {
     beam: new THREE.ConeGeometry(1.65, HOVER_HEIGHT_M, 20, 1, true),
     groundRing: new THREE.RingGeometry(1.32, 1.56, 32),
+    holoEdges: new THREE.EdgesGeometry(boxUnit),
+    holoBox: boxUnit,
   };
   sharedGeos.groundRing.rotateX(-Math.PI / 2);
 
@@ -197,7 +200,29 @@ export function createLivePulseStage({
     groundRing.position.y = 0.08;
     groundRing.renderOrder = 9;
 
-    group.add(beamMesh, groundRing);
+    // 图 1 活跃施工区金色半透明全息边界框
+    const holoEdgeMat = new THREE.LineBasicMaterial({
+      color: '#ffd87a',
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const holoWire = new THREE.LineSegments(sharedGeos.holoEdges, holoEdgeMat);
+    holoWire.position.y = 2.34;
+    holoWire.renderOrder = 10;
+
+    const holoFillMat = new THREE.MeshBasicMaterial({
+      color: '#ffcf70',
+      transparent: true,
+      opacity: 0.055,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const holoFill = new THREE.Mesh(sharedGeos.holoBox, holoFillMat);
+    holoFill.position.y = 2.34;
+    holoFill.renderOrder = 8;
+
+    group.add(beamMesh, groundRing, holoFill, holoWire);
     root.add(group);
 
     const bubbleUi = createBubbleElement(overlayEl);
@@ -208,6 +233,8 @@ export function createLivePulseStage({
       beamMat,
       groundRing,
       groundMat,
+      holoEdgeMat,
+      holoFillMat,
       bubbleUi,
       basePos: new THREE.Vector3(cx, cy, cz),
       targetPos: new THREE.Vector3(cx, cy, cz),
@@ -227,6 +254,8 @@ export function createLivePulseStage({
     root.remove(entry.group);
     entry.beamMat.dispose();
     entry.groundMat.dispose();
+    entry.holoEdgeMat?.dispose();
+    entry.holoFillMat?.dispose();
     entry.bubbleUi?.el?.remove();
   }
 
@@ -476,6 +505,17 @@ export function createLivePulseStage({
 
       const sx = ((_proj.x + 1) * 0.5) * viewW;
       const sy = ((1 - _proj.y) * 0.5) * viewH;
+
+      // 严格视口安全区约束：顶部留出 >=108px（含气泡高度约 178px）避让四角 HUD，左右留 >=124px 防裁半，底部避让小地图与地标卡
+      const outOfSafeZone = sx < 124 || sx > viewW - 124 || sy < 178 || sy > viewH - 160;
+      if (outOfSafeZone) {
+        if (!entry.lastHidden) {
+          ui.el.hidden = true;
+          entry.lastHidden = true;
+        }
+        continue;
+      }
+
       const dx = sx - entry.lastScreenX;
       const dy = sy - entry.lastScreenY;
       const moved = entry.lastHidden || dx > SCREEN_POS_EPS_PX || dx < -SCREEN_POS_EPS_PX || dy > SCREEN_POS_EPS_PX || dy < -SCREEN_POS_EPS_PX || Number.isNaN(dx);

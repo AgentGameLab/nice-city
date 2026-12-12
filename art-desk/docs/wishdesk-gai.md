@@ -1,6 +1,6 @@
 # WishDesk 标准 GAI 协议规范（v3）
 
-本文档定义云梦共享 3D 许愿台（WishDesk / `art-desk`）面向本机 Agent（Claude Code / Codex / OpenClaw 等）的标准 **GAI（Game Agent Interface）** 协议。
+本文档定义云梦共享 3D 许愿台（WishDesk / `art-desk`）面向本机 Agent（Claude Code、Codex、Grok Build、AGY……或任何 Agent）的标准 **GAI（Game Agent Interface）** 协议。
 
 > 设计约束：零外部 npm 依赖、Node 20+ 兼容、**服务端与页面严禁调用任何模型 API**；所有理解与创作留在各自本机 Agent 会话中，线上服务端只做确定性求解、校验、落盘与实时广播。
 

@@ -18,6 +18,7 @@ import { createInspector } from './ui/inspector.js';
 import { createCollabStage } from './collab/collab-stage.js';
 import { createCollabUI } from './ui/auth-gate.js?v=20261211h';
 import { createPlayMode } from './play/play-mode.js';
+import { buildHumanAvatar, buildAgentAvatar, HUMAN_PALETTES, disposeAvatar } from './play/avatar-builder.js';
 import { mountWorldShell } from './ugc/world-shell.js';
 import { mountPlotHud, recordHumanCorrection, recordPlaySample } from './ugc/plot-hud.js';
 import { createLivePulseStage } from './ugc/live-pulse-stage.js';
@@ -47,6 +48,7 @@ const r2 = (v) => Math.round(v * 1000) / 1000;
 const rad2deg = THREE.MathUtils.radToDeg;
 
 // ---------- 渲染底座（WebGPU，无 WebGPU 或 ?renderer=webgl 时安全退 WebGL2） ----------
+window.__ncPreloader?.setStage?.(36, 'engine');
 const canvas = $('view');
 const renderer = new THREE.WebGPURenderer({
   canvas,
@@ -63,6 +65,7 @@ const isWebGPU = !!renderer.backend?.isWebGPUBackend;
 const quality = new QualityManager();
 await quality.init(renderer);
 renderer.setPixelRatio(quality.getEffectiveDpr());
+window.__ncPreloader?.setStage?.(62, 'world');
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
@@ -215,6 +218,11 @@ renderer.setAnimationLoop(() => {
   buildShow.update(dt);
   collabStage?.tick(dt);
   livePulse?.tick(dt);
+  if (wardrobePreview.open && wardrobePreview.agent) {
+    wardrobePreview.agent.userData?.avatarApi?.update?.(dt, runtime.elapsed, {
+      reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    });
+  }
   if (!legacy && playMode?.isPlaying()) {
     playSampleAccum += dt;
     if (playSampleAccum >= 3.0) {
@@ -743,8 +751,14 @@ gizmo.addEventListener('dragging-changed', async (e) => {
 // ---------- 键盘 ----------
 canvas.tabIndex = -1;
 canvas.addEventListener('pointerdown', () => canvas.focus({ preventScroll: true }));
+function hasOpenModalOrDrawer() {
+  return Boolean(document.querySelector('[role="dialog"]:not([hidden])'));
+}
+
 addEventListener('keydown', async (e) => {
   if (e.defaultPrevented || e.target?.closest?.('[role="dialog"], [role="tablist"]')) return;
+  if (hasOpenModalOrDrawer()) return;
+  if (e.key === 'Escape' && closeTopPanel()) { e.preventDefault(); return; }
   if (playMode?.handleKeyDown(e)) return;
   if (e.key === 'Escape' && collabUI?.closeMenus()) { e.preventDefault(); return; }
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.target.isContentEditable;
@@ -1649,6 +1663,14 @@ collabStage = createCollabStage({
   onLockChange: () => syncGizmoForSelection({ notify: false }),
 });
 
+function closePublicUtilityPopovers(exceptId = '') {
+  for (const id of ['quality-menu', 'view-menu', 'tune', 'help']) {
+    if (id === exceptId) continue;
+    const el = $(id);
+    if (el && !el.hidden) setPanel(id, false);
+  }
+}
+
 playMode = createPlayMode({
   scene,
   camera,
@@ -1656,7 +1678,11 @@ playMode = createPlayMode({
   runtime,
   groundY,
   overlayEl: $('collab-overlay'),
+  publicUi: !legacy,
   onToast: (title, msg, kind, ttl) => showToast(title, msg, kind, ttl),
+  onHudUpdate: (telemetry) => worldShell?.updatePlayHud?.(telemetry),
+  onNearbyWork: (workId) => plotHud?.setActiveWork?.(workId),
+  onCustomizeAvatar: !legacy ? () => worldShell?.openWardrobe?.('human') : null,
   onModeChange: (nextMode) => {
     for (const btn of document.querySelectorAll('#play-mode-switch [data-play-mode]')) {
       btn.setAttribute('aria-checked', String(btn.dataset.playMode === nextMode));
@@ -1664,6 +1690,7 @@ playMode = createPlayMode({
     worldShell?.setPlayMode?.(nextMode);
     plotHud?.setPlayMode?.(nextMode);
     const playing = nextMode !== 'build';
+    document.body.dataset.playActive = String(playing);
     const dock = $('dock');
     if (dock) dock.hidden = !legacy || playing;
     if (playing) {
@@ -1672,8 +1699,11 @@ playMode = createPlayMode({
       gizmo.getHelper().visible = false;
       const studioEl = $('studio');
       if (studioEl) studioEl.hidden = true;
-      const tuneEl = $('tune');
-      if (tuneEl) tuneEl.hidden = true;
+      closePublicUtilityPopovers();
+      if (!legacy) {
+        worldShell?.closeDrawer?.({ restoreFocus: false });
+        plotHud?.closeGuestbook?.();
+      }
     } else {
       gizmo.getHelper().visible = true;
     }
@@ -1699,6 +1729,197 @@ function navigateWorld(slug) {
 $('dock').hidden = !legacy;
 if (!legacy) mountPlayground();
 
+// 海岸霓虹装饰层：为 polite-coast 跳台叠加图 1 同款青/粉双色自发光霓虹箭头灯带（不污染场景节点 ID）
+let coastNeonDecor = null;
+function syncCoastNeonDecor() {
+  if (coastNeonDecor) {
+    scene.remove(coastNeonDecor);
+    disposeAvatar(coastNeonDecor);
+    coastNeonDecor = null;
+  }
+  if (SCENE_ID !== 'polite-coast') return;
+  const rampRec = runtime.nodes.get('n_pc0006');
+  if (!rampRec?.group) return;
+
+  const decor = new THREE.Group();
+  decor.name = 'polite-coast-neon-decor';
+
+  const rampDecor = new THREE.Group();
+  rampDecor.position.copy(rampRec.group.position);
+  rampDecor.rotation.copy(rampRec.group.rotation);
+
+  const cyanMat = new THREE.MeshBasicMaterial({ color: '#38f2ff' });
+  const pinkMat = new THREE.MeshBasicMaterial({ color: '#ff52b8' });
+  // 跳台表面青/粉双色自发光霓虹边框与 3 级向上箭头（沿跳台斜坡面略抬高防遮挡，对应图 1）
+  const rampSize = rampRec.json?.params?.size || [5.2, 1.4, 7.2];
+  const halfW = (Number(rampSize[0]) || 5.2) * 0.5;
+  const topY = (Number(rampSize[1]) || 1.4) * 0.5 + 0.08;
+  const lenZ = Number(rampSize[2]) || 7.2;
+  const railGeo = new THREE.BoxGeometry(0.16, 0.14, lenZ);
+  const railL = new THREE.Mesh(railGeo, cyanMat);
+  railL.position.set(-halfW, topY, 0);
+  const railR = new THREE.Mesh(railGeo, cyanMat);
+  railR.position.set(halfW, topY, 0);
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 0.16, 0.14, 0.16), cyanMat);
+  topBar.position.set(0, topY, -lenZ * 0.5);
+  const botBar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 0.16, 0.14, 0.16), pinkMat);
+  botBar.position.set(0, topY, lenZ * 0.5);
+  rampDecor.add(railL, railR, topBar, botBar);
+
+  const armGeo = new THREE.BoxGeometry(Math.min(1.85, halfW * 0.72), 0.1, 0.28);
+  for (let i = 0; i < 3; i++) {
+    const mat = i === 0 ? pinkMat : cyanMat;
+    const zPos = lenZ * 0.26 - i * (lenZ * 0.25);
+    const leftArm = new THREE.Mesh(armGeo, mat);
+    leftArm.position.set(-0.68, topY + 0.04, zPos);
+    leftArm.rotation.y = 0.52;
+    const rightArm = new THREE.Mesh(armGeo, mat);
+    rightArm.position.set(0.68, topY + 0.04, zPos);
+    rightArm.rotation.y = -0.52;
+    rampDecor.add(leftArm, rightArm);
+  }
+  decor.add(rampDecor);
+
+  // 右侧海滨拉面施工预览金色全息边界框（对应图 1 右侧全息建造框）
+  const holoGeo = new THREE.BoxGeometry(6.8, 4.4, 6.8);
+  const holoEdges = new THREE.EdgesGeometry(holoGeo);
+  const holoWire = new THREE.LineSegments(
+    holoEdges,
+    new THREE.LineBasicMaterial({ color: '#ffd97d', transparent: true, opacity: 0.78, depthWrite: false }),
+  );
+  holoWire.position.set(11.6, 17.3, 12.2);
+  const holoFill = new THREE.Mesh(
+    holoGeo,
+    new THREE.MeshBasicMaterial({ color: '#ffcf70', transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  holoFill.position.copy(holoWire.position);
+  decor.add(holoFill, holoWire);
+
+  scene.add(decor);
+  coastNeonDecor = decor;
+}
+
+const wardrobePreview = {
+  open: false,
+  group: null,
+  human: null,
+  agent: null,
+  savedCamPos: null,
+  savedTarget: null,
+  savedHumanAvatarVisible: true,
+};
+
+function rebuildWardrobePreviewModels(wState) {
+  if (!wardrobePreview.group) return;
+  if (wardrobePreview.human) {
+    wardrobePreview.group.remove(wardrobePreview.human);
+    disposeAvatar(wardrobePreview.human);
+    wardrobePreview.human = null;
+  }
+  if (wardrobePreview.agent) {
+    wardrobePreview.group.remove(wardrobePreview.agent);
+    disposeAvatar(wardrobePreview.agent);
+    wardrobePreview.agent = null;
+  }
+  const human = buildHumanAvatar({
+    style: wState.humanStyle || 'bomber_street',
+    paletteId: wState.humanPaletteId || 'sunset-coral',
+    headwear: wState.humanHeadwear || 'headphones',
+    mode: 'solid',
+    pose: 'standing',
+  });
+  human.position.set(-0.66, 0, 0);
+  human.rotation.y = 0.14;
+
+  const agent = buildAgentAvatar({
+    agentId: 'my-piblo-preview',
+    paletteId: wState.agentPaletteId || 'cream-gold',
+    visor: 'pixel',
+    expression: wState.agentExpression || 'smile',
+    antenna: 'single',
+    accessory: wState.agentAccessory || 'ramen_hat',
+  });
+  agent.position.set(0.64, 0, 0.04);
+  agent.rotation.y = -0.14;
+
+  wardrobePreview.human = human;
+  wardrobePreview.agent = agent;
+  wardrobePreview.group.add(human, agent);
+}
+
+function setWardrobePreviewOpen(open, wState) {
+  if (open) {
+    if (playMode?.isPlaying()) playMode.setMode('build');
+    const playHuman = playMode?.getHumanAvatar?.();
+    if (!wardrobePreview.open) {
+      wardrobePreview.savedCamPos = camera.position.clone();
+      wardrobePreview.savedTarget = orbit.target.clone();
+      wardrobePreview.savedHumanAvatarVisible = playHuman ? playHuman.visible : true;
+    }
+    if (playHuman) {
+      playHuman.userData.suppressedByWardrobe = true;
+      playHuman.visible = false;
+    }
+    wardrobePreview.open = true;
+    if (!wardrobePreview.group) {
+      wardrobePreview.group = new THREE.Group();
+      wardrobePreview.group.name = 'wardrobe-inworld-preview';
+      scene.add(wardrobePreview.group);
+    }
+    // 摆放在东侧海岸观景台边缘，背景为海面落日与棕榈树，两人全身+脚底发光圆环完整入框居中偏左（对齐图 3）
+    const anchorX = 11.2;
+    const anchorZ = 18.6;
+    const anchorY = Number.isFinite(groundY(anchorX, anchorZ)) ? groundY(anchorX, anchorZ) : 15.1;
+    wardrobePreview.group.position.set(anchorX, anchorY, anchorZ);
+    wardrobePreview.group.rotation.y = -0.35;
+    wardrobePreview.group.visible = true;
+    rebuildWardrobePreviewModels(wState);
+
+    // 相机微偏右，把两人放在画面左半区，右侧衣橱面板零重叠
+    const camYaw = -0.35;
+    const fwdX = Math.sin(camYaw);
+    const fwdZ = Math.cos(camYaw);
+    const rightX = Math.cos(camYaw);
+    const rightZ = -Math.sin(camYaw);
+    const tx = anchorX + rightX * 0.92;
+    const tz = anchorZ + rightZ * 0.92;
+    orbit.target.set(tx, anchorY + 0.96, tz);
+    camera.position.set(tx + fwdX * 4.55, anchorY + 1.38, tz + fwdZ * 4.55);
+    camera.lookAt(orbit.target);
+    orbit.update();
+    cameraTouched = true;
+    markShadowsDirty();
+    return;
+  }
+
+  wardrobePreview.open = false;
+  const playHuman = playMode?.getHumanAvatar?.();
+  if (playHuman) {
+    playHuman.userData.suppressedByWardrobe = false;
+    playHuman.visible = wardrobePreview.savedHumanAvatarVisible;
+  }
+  if (wardrobePreview.group) {
+    if (wardrobePreview.human) {
+      wardrobePreview.group.remove(wardrobePreview.human);
+      disposeAvatar(wardrobePreview.human);
+      wardrobePreview.human = null;
+    }
+    if (wardrobePreview.agent) {
+      wardrobePreview.group.remove(wardrobePreview.agent);
+      disposeAvatar(wardrobePreview.agent);
+      wardrobePreview.agent = null;
+    }
+    scene.remove(wardrobePreview.group);
+    wardrobePreview.group = null;
+  }
+  if (wardrobePreview.savedCamPos && wardrobePreview.savedTarget) {
+    camera.position.copy(wardrobePreview.savedCamPos);
+    orbit.target.copy(wardrobePreview.savedTarget);
+    camera.lookAt(orbit.target);
+    orbit.update();
+  }
+}
+
 function mountPlayground() {
   worldShell = mountWorldShell({
     bootFeatures,
@@ -1715,13 +1936,47 @@ function mountPlayground() {
         const next = playMode.setParcelGridVisible(!playMode.isParcelGridVisible());
         $('parcel-grid-btn')?.setAttribute('aria-pressed', String(next));
       } else if (act === 'build-show') buildShow.start();
-      else if (act === 'quality') $('quality-btn')?.click();
-      else if (act === 'view-mode') $('view-btn')?.click();
-      else if (act === 'lighting') $('env-btn')?.click();
-      else if (act === 'help') $('help-btn')?.click();
+      else if (act === 'quality') {
+        closePublicUtilityPopovers('quality-menu');
+        worldShell?.closeDrawer?.({ restoreFocus: false });
+        plotHud?.closeGuestbook?.();
+        $('quality-btn')?.click();
+      } else if (act === 'view-mode') {
+        closePublicUtilityPopovers('view-menu');
+        worldShell?.closeDrawer?.({ restoreFocus: false });
+        plotHud?.closeGuestbook?.();
+        $('view-btn')?.click();
+      } else if (act === 'lighting') {
+        closePublicUtilityPopovers('tune');
+        worldShell?.closeDrawer?.({ restoreFocus: false });
+        plotHud?.closeGuestbook?.();
+        $('env-btn')?.click();
+      } else if (act === 'help') {
+        closePublicUtilityPopovers('help');
+        worldShell?.closeDrawer?.({ restoreFocus: false });
+        plotHud?.closeGuestbook?.();
+        $('help-btn')?.click();
+      }
     },
     onOpenPostcard: () => plotHud?.openShareCard?.(),
     onAuthChange: () => plotHud?.clearSessionLikes?.(),
+    onLayerOpen: () => {
+      closePublicUtilityPopovers();
+      plotHud?.closeGuestbook?.();
+    },
+    onWardrobeToggle: (open, wState) => setWardrobePreviewOpen(open, wState),
+    onWardrobeChange: (wState) => {
+      if (wState?.humanStyle) playMode?.getHumanAvatar?.()?.userData?.avatarApi?.setStyle?.(wState.humanStyle);
+      if (wState?.humanPaletteId) playMode?.setHumanAvatarPalette?.(wState.humanPaletteId);
+      if (wState?.humanHeadwear) playMode?.setHumanAvatarHeadwear?.(wState.humanHeadwear);
+      if (wardrobePreview.open) {
+        rebuildWardrobePreviewModels(wState);
+        markShadowsDirty();
+      }
+    },
+    onMinimapFocus: () => {
+      focusLiveTarget({ nodeIds: ['n_pc0004'], center: [1.2, 16.4, 8.0] });
+    },
     onToast: (title, msg, kind, ttl) => showToast(title, msg, kind, ttl),
   });
 
@@ -1737,8 +1992,12 @@ function mountPlayground() {
     onClaim: () => worldShell.refresh(),
     isAuthenticated: () => worldShell.getAuthState().authenticated,
     canShare: () => worldShell.canShare(),
-    onRequireAuth: () => worldShell?.openWelcomeModal?.({ focusAuth: true }),
+    onRequireAuth: () => worldShell?.openWelcomeModal?.({ focusAuth: true, authReason: 'action' }),
     onSocialAction: () => worldShell?.earnPoliteStar?.(),
+    onOpenDrawer: () => {
+      closePublicUtilityPopovers();
+      worldShell?.closeDrawer?.({ restoreFocus: false });
+    },
     getBetaCode: () => worldShell?.getFeatureState?.()?.betaCode || '',
   });
 
@@ -1761,6 +2020,7 @@ function mountPlayground() {
 
 async function startWorld(world) {
   if (!world) {
+    window.__ncPreloader?.done?.();
     showBanner('World unavailable · Check access or choose another world', true);
     worldShell.openDrawer();
     return;
@@ -1768,9 +2028,12 @@ async function startWorld(world) {
   activeWorld = { ...world };
   if (world.visibility === 'open') livePulse.start();
   try {
+    window.__ncPreloader?.setStage?.(78, 'scene');
     const authenticated = worldShell.getAuthState().authenticated;
     const sceneData = await loadWorldScene(world, authenticated);
+    window.__ncPreloader?.setStage?.(90, 'adopt');
     await adopt({ rev: world.publishedRev, scene: sceneData });
+    syncCoastNeonDecor();
     const sharedPlot = URL_PARAMS.get('plot');
     const sharedCell = /^p_(-?\d{1,16})_(-?\d{1,16})$/.exec(sharedPlot || '');
     if (worldShell.canShare() && sharedCell && sharedCell.slice(1).every(coord => Number.isSafeInteger(Number(coord)))) {
@@ -1781,8 +2044,11 @@ async function startWorld(world) {
     }
     plotHud.refreshLandmark();
     plotHud.refreshOwnedParcels();
+    renderFrame();
     worldShell.markSceneReady();
+    window.__ncPreloader?.done?.();
   } catch (error) {
+    window.__ncPreloader?.done?.();
     showBanner(error.message, true);
   }
 }
@@ -1827,6 +2093,7 @@ setUnauthorizedHandler(async () => {
 });
 
 if (legacy) {
+  window.__ncPreloader?.done?.();
   document.body.dataset.publicUi = 'false';
   const initialAuth = await api.authMe();
   if (initialAuth.ok && (initialAuth.data?.authenticated || initialAuth.data?.authDisabled)) {

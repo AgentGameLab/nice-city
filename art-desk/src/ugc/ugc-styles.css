@@ -2423,3 +2423,892 @@ body[data-public-ui="true"] #stage > .hud-menu {
     transition: none !important;
   }
 }
+
+/* ==================== Visual Alignment: Corner Glass HUD, Minimap & In-World Wardrobe ==================== */
+.nc-corner-hud {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  max-width: none !important;
+  box-sizing: border-box;
+  display: flex !important;
+  justify-content: space-between !important;
+  align-items: flex-start !important;
+  padding: 16px 20px !important;
+  pointer-events: none;
+  background: none !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+/* 将地标卡片移至右下角，与左下角圆形小地图彻底零重叠 */
+.nc-landmark-dock,
+.ugc-landmark-card,
+.plot-landmark-card {
+  left: auto !important;
+  right: 20px !important;
+  bottom: 20px !important;
+}
+body.nc-wardrobe-open .nc-corner-hud,
+body.nc-wardrobe-open .nc-minimap,
+body.nc-wardrobe-open .nc-landmark-dock,
+body.nc-wardrobe-open .ugc-landmark-card,
+body.nc-wardrobe-open .plot-landmark-card,
+body.nc-wardrobe-open .ugc-pulse-bubble {
+  display: none !important;
+}
+.nc-corner-tl,
+.nc-corner-tr {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.nc-corner-tl > *,
+.nc-corner-tr .nc-tr-row > * {
+  pointer-events: auto;
+}
+.nc-corner-tr {
+  align-items: flex-end;
+}
+.nc-tr-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nc-tr-sub {
+  gap: 6px;
+}
+.nc-brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 14px;
+  background: rgba(24, 30, 42, 0.72) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #f4f7fb !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.nc-pin-icon,
+.nc-bulb-icon,
+.nc-link-ic {
+  color: #4bf0ff;
+  display: inline-flex;
+  align-items: center;
+}
+.nc-plots-pill {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px;
+  min-width: 176px;
+  border-radius: 12px;
+  background: rgba(24, 30, 42, 0.68);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e8eef7;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+  text-align: left;
+}
+.nc-plots-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.nc-plots-pill .ugc-milestone-track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.nc-plots-pill .ugc-milestone-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #3be8ff, #7df9ff);
+  box-shadow: 0 0 10px rgba(59, 232, 255, 0.7);
+}
+.nc-corner-tr .nc-mode-pill {
+  background: rgba(24, 30, 42, 0.74);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  padding: 4px;
+  gap: 4px;
+}
+.nc-corner-tr .nc-mode-btn {
+  padding: 6px 15px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 13.5px;
+  color: rgba(236, 243, 252, 0.82);
+}
+.nc-corner-tr .nc-mode-btn[aria-checked="true"] {
+  background: linear-gradient(135deg, #4df2ff, #27d3e8) !important;
+  color: #0b1622 !important;
+  box-shadow: 0 0 14px rgba(77, 242, 255, 0.45);
+}
+.nc-wardrobe-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 54px;
+  height: 42px;
+  padding: 4px 10px;
+  border-radius: 13px;
+  background: rgba(24, 30, 42, 0.74);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f6fc;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+.nc-wardrobe-btn:hover,
+.nc-wardrobe-btn:focus-visible {
+  border-color: #4df2ff;
+  outline: none;
+}
+.nc-wardrobe-btn-label {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.9;
+  line-height: 1;
+}
+.nc-connect-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 15px;
+  border-radius: 13px;
+  background: rgba(24, 30, 42, 0.76) !important;
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #f4f7fb !important;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25);
+}
+.nc-connect-pill:hover {
+  border-color: #4df2ff !important;
+}
+.nc-x-compact {
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+  background: rgba(24, 30, 42, 0.68) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+.nc-lang-mini {
+  min-width: 34px;
+  height: 32px;
+  font-size: 11.5px;
+}
+
+/* Bottom-Left Circular Coastal Minimap (Fig. 1) */
+.nc-minimap {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  z-index: 26;
+  width: 118px;
+  height: 118px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(220, 232, 248, 0.34);
+  background: rgba(20, 27, 40, 0.72);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+.nc-minimap:hover,
+.nc-minimap:focus-visible {
+  border-color: #4df2ff;
+  transform: scale(1.03);
+  outline: none;
+}
+.nc-minimap-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.nc-mm-cyan { fill: #4df2ff; }
+.nc-mm-pink { fill: #ff69b4; }
+.nc-mm-gold { fill: #ffd166; }
+.nc-mm-arrow {
+  fill: #72f5ff;
+  stroke: #0b1622;
+  stroke-width: 1.4;
+}
+
+/* In-World Wardrobe Overlay (Fig. 3) */
+.nc-wardrobe-chrome {
+  position: fixed;
+  top: 18px;
+  left: 22px;
+  z-index: 34;
+  pointer-events: auto;
+}
+.nc-wardrobe-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+.nc-wardrobe-back {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: rgba(22, 28, 38, 0.72);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.nc-wardrobe-brand {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+}
+.nc-wardrobe-sub {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  opacity: 0.88;
+}
+.nc-wardrobe-panel {
+  position: fixed;
+  right: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 35;
+  width: min(392px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: 20px;
+  border-radius: 22px;
+  background: rgba(24, 30, 40, 0.84);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.46);
+  color: #f3f7fc;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.nc-wardrobe-panel[hidden] {
+  display: none !important;
+}
+.nc-w-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(12, 16, 24, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.nc-w-tab {
+  padding: 9px 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(226, 234, 246, 0.78);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nc-w-tab.is-active {
+  background: rgba(48, 62, 82, 0.92);
+  border-color: rgba(94, 234, 255, 0.55);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(77, 242, 255, 0.22);
+}
+.nc-w-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nc-w-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(215, 226, 240, 0.82);
+}
+.nc-w-swatches {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nc-w-swatch {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.nc-w-swatch.is-active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(77, 242, 255, 0.85), 0 0 16px rgba(77, 242, 255, 0.5);
+  transform: scale(1.06);
+}
+.nc-w-acc-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.nc-w-acc-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 6px;
+  border-radius: 14px;
+  background: rgba(38, 46, 60, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #eef4fc;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.nc-w-acc-card:hover {
+  border-color: rgba(77, 242, 255, 0.55);
+}
+.nc-w-acc-card.is-active {
+  background: rgba(44, 68, 86, 0.88);
+  border-color: #4df2ff;
+  box-shadow: 0 0 14px rgba(77, 242, 255, 0.25);
+}
+.nc-w-acc-ic {
+  font-size: 26px;
+  line-height: 1;
+}
+.nc-w-acc-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.2;
+}
+.nc-w-skill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: linear-gradient(90deg, #2bd8e6 0%, #5b8ef5 52%, #8b5cf6 100%);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(91, 142, 245, 0.34);
+}
+.nc-w-enter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+  padding: 13px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: linear-gradient(90deg, #ff9d3b 0%, #f4b860 48%, #34d6e8 100%);
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  font-size: 15.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(255, 157, 59, 0.3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .nc-wardrobe-btn,
+  .nc-minimap,
+  .nc-w-swatch,
+  .nc-w-acc-card {
+    transition: none !important;
+  }
+}
+
+/* Wardrobe v3: 8-swatch row, outfit/expression chips & 4-col L2 accessory grid */
+.nc-w-swatches-8 {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+}
+.nc-w-swatches-8 .nc-w-swatch {
+  width: 34px;
+  height: 34px;
+}
+.nc-w-chips {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.nc-w-chips-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+.nc-w-chip {
+  padding: 7px 4px;
+  border-radius: 10px;
+  background: rgba(38, 46, 60, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e8f0fa;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nc-w-chip.is-active {
+  background: rgba(44, 68, 86, 0.92);
+  border-color: #4df2ff;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(77, 242, 255, 0.25);
+}
+.nc-w-acc-grid-4 {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.nc-w-acc-grid-4 .nc-w-acc-card {
+  padding: 9px 4px;
+  gap: 4px;
+}
+.nc-w-acc-grid-4 .nc-w-acc-ic {
+  width: 26px;
+  height: 26px;
+}
+.nc-w-acc-grid-4 .nc-w-acc-svg {
+  width: 20px;
+  height: 20px;
+}
+.nc-w-acc-grid-4 .nc-w-acc-label {
+  font-size: 10.5px;
+}
+
+/* ==================== UX & Zero-Overlap System Pass (2026-12-12) ==================== */
+
+/* 1. Retire duplicate legacy play bars/cards in Public UI — single unified bottom HUD only */
+body[data-public-ui="true"] #play-speed-bar,
+body[data-public-ui="true"] #play-attr-card {
+  display: none !important;
+}
+
+/* 2. Top-center non-colliding system toast (#receipt) & alert (#banner) in Public UI */
+body[data-public-ui="true"] #receipt {
+  position: fixed;
+  top: 18px;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 72;
+  max-width: min(440px, calc(100vw - 32px));
+  background: rgba(24, 22, 30, 0.94);
+  border: 1px solid rgba(240, 180, 90, 0.36);
+  box-shadow: 0 14px 36px rgba(10, 8, 14, 0.5);
+}
+body[data-public-ui="true"] #receipt.fade {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-4px);
+}
+body[data-public-ui="true"] #banner {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 71;
+  width: min(520px, calc(100vw - 32px));
+}
+
+/* 3. Contextual Login Reason Banner inside Welcome / Sign-In Card */
+.nc-auth-reason-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(77, 242, 255, 0.1);
+  border: 1px solid rgba(77, 242, 255, 0.36);
+  color: #dffaff;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 500;
+}
+.nc-auth-reason-banner .ugc-ic {
+  color: #4df2ff;
+  flex: none;
+}
+
+/* 4. Unified Single Bottom Play HUD Pill (.nc-drive-bar) & Proximity Speech Bubble */
+.nc-drive-bar {
+  bottom: 20px;
+  z-index: 24;
+  gap: 10px;
+  height: 44px;
+  padding: 0 8px 0 8px;
+  max-width: min(620px, calc(100vw - 472px));
+  overflow: hidden;
+  background: rgba(22, 26, 36, 0.86);
+  border: 1px solid rgba(243, 239, 230, 0.16);
+}
+.nc-drive-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #f0b45a;
+  color: #18141c;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  flex: none;
+}
+.nc-drive-badge[data-mode="walk"] {
+  background: #4df2ff;
+  color: #0b1622;
+}
+.nc-drive-telemetry {
+  color: #f3efe6;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+.nc-drive-hint {
+  color: #c2bcb0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.nc-drive-bar .nc-postcard-btn {
+  height: 32px;
+  padding: 0 12px;
+  flex: none;
+}
+
+body[data-public-ui="true"] .play-bubble {
+  bottom: 76px;
+  z-index: 25;
+  max-width: min(520px, calc(100vw - 472px));
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: rgba(22, 25, 34, 0.9);
+  border: 1px solid rgba(240, 180, 90, 0.42);
+  box-shadow: 0 12px 30px rgba(10, 8, 14, 0.44);
+  color: #f5f1e8;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+body[data-public-ui="true"] .play-bubble::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #4df2ff;
+  box-shadow: 0 0 8px rgba(77, 242, 255, 0.7);
+  vertical-align: middle;
+}
+
+/* 5. Non-Overlapping Drawers & Utility Menus Below 2-Row Corner HUD (108px top clearance) */
+.nc-corner-tl {
+  align-items: flex-start !important;
+}
+.nc-plots-pill {
+  overflow: hidden;
+}
+.nc-plots-pill .ugc-milestone-track {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+}
+.nc-minimap {
+  width: 112px;
+  height: 112px;
+}
+.nc-landmark-dock {
+  width: min(288px, calc(100vw - 40px));
+}
+.ugc-plaza-drawer {
+  top: 116px !important;
+  left: 20px !important;
+  width: min(660px, calc(100vw - 40px)) !important;
+  max-height: calc(100dvh - 136px) !important;
+  z-index: 38 !important;
+}
+body.nc-drawer-open .nc-minimap {
+  opacity: 0;
+  pointer-events: none;
+}
+body[data-public-ui="true"] .ugc-guestbook-drawer {
+  top: 116px;
+  right: 20px;
+  bottom: 20px;
+  width: min(380px, calc(100vw - 40px));
+  z-index: 38;
+}
+body[data-public-ui="true"] #stage > .hud-menu,
+body[data-public-ui="true"] #tune,
+body[data-public-ui="true"] #help {
+  position: fixed;
+  top: 116px;
+  right: 20px;
+  bottom: auto;
+  max-height: calc(100dvh - 156px);
+  z-index: 44;
+}
+
+/* 6. Wardrobe SVG Icon & Hierarchy Refinement (No AI-Slop Purple Gradient, Clear Primary CTA) */
+.nc-w-acc-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: #9beeff;
+}
+.nc-w-acc-svg {
+  width: 24px;
+  height: 24px;
+}
+.nc-w-acc-card.is-active .nc-w-acc-ic {
+  color: #4df2ff;
+}
+.nc-w-skill-btn {
+  min-height: 44px;
+  background: rgba(30, 44, 60, 0.9);
+  border: 1px solid rgba(77, 242, 255, 0.45);
+  color: #e6faff;
+  box-shadow: none;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.nc-w-skill-btn:hover {
+  background: rgba(40, 60, 82, 0.96);
+  border-color: #4df2ff;
+}
+.nc-w-enter-btn {
+  min-height: 46px;
+  background: #f0b45a;
+  border: 1px solid rgba(255, 232, 190, 0.5);
+  color: #18141c;
+  text-shadow: none;
+  box-shadow: 0 10px 24px rgba(240, 180, 90, 0.28);
+}
+.nc-w-enter-btn:hover {
+  background: #f6c370;
+}
+
+/* 7. Responsive Multi-Viewport Anti-Collision Breakpoints */
+@media (max-width: 1220px) {
+  .nc-drive-hint,
+  .nc-drive-hint-sep {
+    display: none;
+  }
+  .nc-drive-bar {
+    max-width: calc(100vw - 456px);
+  }
+}
+
+@media (max-width: 1023px) {
+  body.nc-drawer-open .nc-landmark-dock {
+    opacity: 0;
+    pointer-events: none;
+  }
+  body[data-play-active="true"] .nc-landmark-dock {
+    display: none !important;
+  }
+  .nc-drive-bar {
+    bottom: 20px;
+    left: 148px;
+    right: 20px;
+    transform: none;
+    width: fit-content;
+    max-width: calc(100vw - 168px);
+    margin-inline: auto;
+  }
+  body[data-public-ui="true"] .play-bubble {
+    bottom: 76px;
+    left: 148px;
+    right: 20px;
+    transform: none;
+    width: fit-content;
+    max-width: calc(100vw - 168px);
+    margin-inline: auto;
+  }
+}
+
+@media (max-width: 680px) {
+  .nc-corner-hud {
+    padding: 12px !important;
+    gap: 8px;
+  }
+  .nc-topbar .nc-brand-pill {
+    max-width: 144px !important;
+    height: 38px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  .nc-topbar .nc-brand-pill .ugc-milestone-text,
+  .nc-topbar .nc-brand-pill .ugc-milestone-world {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nc-plots-pill {
+    min-width: 0;
+    width: 144px;
+    padding: 6px 10px;
+  }
+  .nc-plots-row {
+    font-size: 11px;
+  }
+  .nc-tr-row {
+    gap: 6px;
+  }
+  .nc-corner-tr .nc-mode-btn {
+    padding: 5px 10px;
+    font-size: 12.5px;
+  }
+  .nc-x-btn {
+    height: 36px;
+    max-width: 104px;
+    padding: 0 10px !important;
+  }
+  .nc-x-btn .nc-x-handle {
+    max-width: 58px;
+  }
+  .nc-wardrobe-btn {
+    min-width: 40px;
+    height: 38px;
+    padding: 4px 8px;
+  }
+  .nc-wardrobe-btn-label {
+    display: none;
+  }
+  .ugc-root .nc-icon-pill {
+    height: 38px;
+    min-width: 38px;
+    padding: 0 10px;
+  }
+  .nc-connect-pill {
+    padding: 7px 10px;
+    min-height: 36px;
+  }
+  .nc-minimap {
+    left: 12px;
+    bottom: 12px;
+    width: 68px;
+    height: 68px;
+  }
+  .nc-landmark-dock,
+  .ugc-landmark-card,
+  .plot-landmark-card {
+    right: 12px !important;
+    left: auto !important;
+    bottom: 12px !important;
+    width: calc(100vw - 96px) !important;
+    padding: 11px 13px;
+  }
+  body[data-play-active="true"] .nc-landmark-dock {
+    display: none !important;
+  }
+  .nc-drive-bar {
+    display: inline-flex;
+    left: 92px;
+    right: 12px;
+    bottom: 16px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    margin-inline: 0;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 8px;
+  }
+  .nc-drive-bar[hidden] {
+    display: none !important;
+  }
+  .nc-drive-telemetry {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nc-drive-bar .nc-drive-sep,
+  .nc-drive-avatar-btn,
+  .nc-drive-bar [data-el="postcard-label"] {
+    display: none;
+  }
+  body[data-public-ui="true"] .play-bubble {
+    left: 12px;
+    right: 12px;
+    bottom: 92px;
+    transform: none;
+    width: fit-content;
+    max-width: calc(100vw - 24px);
+    margin-inline: auto;
+    font-size: 12.5px;
+  }
+  .ugc-plaza-drawer {
+    top: 108px !important;
+    left: 12px !important;
+    width: calc(100vw - 24px) !important;
+    max-height: calc(100dvh - 124px) !important;
+  }
+  body[data-public-ui="true"] .ugc-guestbook-drawer {
+    top: 108px;
+    right: 12px;
+    bottom: 12px;
+    width: calc(100vw - 24px);
+  }
+  .nc-wardrobe-panel {
+    right: 12px;
+    left: 12px;
+    top: auto;
+    bottom: 12px;
+    transform: none;
+    width: auto;
+    max-height: 58dvh;
+    padding: 16px;
+    gap: 12px;
+  }
+  body[data-public-ui="true"] #receipt {
+    top: auto;
+    bottom: 96px;
+    max-width: calc(100vw - 24px);
+  }
+}

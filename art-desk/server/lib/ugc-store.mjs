@@ -435,6 +435,8 @@ export function createUgcStore(options = {}) {
   const xClientSecret = xOAuth.clientSecret ?? process.env.X_CLIENT_SECRET;
   const xRedirectUri = xOAuth.redirectUri ?? process.env.X_REDIRECT_URI
     ?? new URL('/api/v4/auth/x/callback', process.env.UGC_PUBLIC_ORIGIN || 'https://agentgamelab.com').href;
+  const xApiBase = (xOAuth.apiBase ?? process.env.X_API_BASE ?? 'https://api.x.com').replace(/\/+$/, '');
+  const xApiRelayKey = xOAuth.apiRelayKey ?? process.env.X_API_RELAY_KEY;
   const fetchImpl = xOAuth.fetchImpl ?? options.fetchImpl ?? globalThis.fetch;
   const xLoginStates = new Map();
   const oauthTtlMs = 10 * 60 * 1000;
@@ -1418,14 +1420,17 @@ export function createUgcStore(options = {}) {
       });
       if (xClientSecret) headers.authorization = `Basic ${Buffer.from(`${xClientId}:${xClientSecret}`).toString('base64')}`;
       else form.set('client_id', xClientId);
-      const tokenResponse = await fetchImpl('https://api.x.com/2/oauth2/token', {
+      if (xApiRelayKey) headers['x-agl-origin-key'] = xApiRelayKey;
+      const tokenResponse = await fetchImpl(`${xApiBase}/2/oauth2/token`, {
         method: 'POST', headers, body: form, redirect: 'error', signal: AbortSignal.timeout(5000),
       });
       if (!tokenResponse.ok) throw new Error();
       const { access_token: accessToken } = await tokenResponse.json();
       if (typeof accessToken !== 'string' || !accessToken) throw new Error();
-      const userResponse = await fetchImpl('https://api.x.com/2/users/me?user.fields=id,name,username,profile_image_url,verified', {
-        headers: { authorization: `Bearer ${accessToken}` }, redirect: 'error', signal: AbortSignal.timeout(5000),
+      const userHeaders = { authorization: `Bearer ${accessToken}` };
+      if (xApiRelayKey) userHeaders['x-agl-origin-key'] = xApiRelayKey;
+      const userResponse = await fetchImpl(`${xApiBase}/2/users/me?user.fields=id,name,username,profile_image_url,verified`, {
+        headers: userHeaders, redirect: 'error', signal: AbortSignal.timeout(5000),
       });
       if (!userResponse.ok) throw new Error();
       ({ data: profile } = await userResponse.json());
@@ -4338,10 +4343,14 @@ export function createUgcStore(options = {}) {
 
     const litPlots = countWorldLitPlots(world.slug);
     const milestones = defaultMilestones(litPlots, world.totalPlots);
+    const residentArchitect = world.slug === 'polite-coast'
+      ? sanitizePublicText(state.agents.get('xiaomeng')?.displayName, 48)
+      : '';
     const data = {
       worldId: world.id,
       slug: world.slug,
       name: world.name,
+      ...(residentArchitect ? { residentArchitect } : {}),
       publishedRev: world.publishedRev,
       publishedAt: world.publishedAt,
       spawn: world.spawn,

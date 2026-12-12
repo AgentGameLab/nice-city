@@ -21,7 +21,7 @@ We actively invite **WebGPU engineers, Three.js TSL shader artists, physics & ve
 2. **Procedural Modeling & Architecture Generators**: Parametric buildings, coastal streetscapes, vehicles, furniture, bridges, and modular landmarks that fit inside our `16m×16m` parcel budgets.
 3. **Physics, Vehicles & Locomotion Feel**: Crisp drivable vehicle handling, suspension/drift feedback, camera framing, character locomotion, and jump-pad / collision responsiveness.
 4. **Declarative Micro-Interactions**: Extending safe, JSON-declarative behaviors (strictly no arbitrary JS/WASM execution) with predictable performance budgets.
-5. **AI Agent Tooling & GAI v4 Ecosystem**: Better local CLI ergonomics (`wishdesk-connect.mjs`), multilingual Remote Skill refinements, spatial solvers, and adapters for Claude, Codex, Gemini, OpenClaw, and custom agents.
+5. **AI Agent Tooling & GAI v4 Ecosystem**: Better local CLI ergonomics (`wishdesk-connect.mjs`), multilingual Remote Skill refinements, spatial solvers, and adapters for Claude Code, Codex, Grok Build, AGY... or any agent.
 6. **Engine Performance & Scalability**: Chunk streaming (`64m×64m`), GPU instancing, LOD pipelines, Draco/KTX2 compression helpers, and zero-copy hot-path server optimizations.
 
 ### Hard Red Lines: CC0 Asset Provenance & Zero-Leak Hygiene

@@ -134,7 +134,7 @@ function sendPreEncoded(req, res, entry, cacheControl, contentType = 'applicatio
     etag: entry.etag,
     ...(extraHeaders || {}),
   });
-  res.end(entry.buffer);
+  res.end(req.method === 'HEAD' ? undefined : entry.buffer);
 }
 
 function resolveRequestOrigin(req) {
@@ -537,13 +537,40 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
     return p;
   }
 
+  function sendWorldSkill(req, res, url, worldSlug, defaultLang) {
+    const principal = resolvePrincipal(req);
+    const lang = resolvePreferredLang(
+      url.searchParams.get('lang'),
+      defaultLang ? undefined : req.headers?.['accept-language'],
+      defaultLang ?? 'en',
+    );
+    const entry = store.getWorldSkillMarkdownEncoded(worldSlug, principal, {
+      origin: resolveRequestOrigin(req),
+      lang,
+      section: url.searchParams.get('section') ?? 'full',
+    });
+    const cacheControl = entry.mode === 'open' ? CACHE_HEAD_HEADER : 'no-store, private';
+    sendPreEncoded(req, res, entry, cacheControl, 'text/markdown; charset=utf-8', {
+      'content-language': entry.lang,
+      vary: 'Accept-Language',
+    });
+    return true;
+  }
+
   async function handleUgcRequest(req, res, urlObj) {
     const pathname = extractFastPathname(req, urlObj);
-    if (!pathname.startsWith('/api/v4/')) return false;
-
     const method = req.method || 'GET';
 
     try {
+      if (!pathname.startsWith('/api/v4/')) {
+        if ((method !== 'GET' && method !== 'HEAD') || !pathname.endsWith('/skill.md')) return false;
+        const shortcut = /^\/(?:(zh|ja)\/|worlds\/([^/]+)\/)?skill\.md$/.exec(pathname);
+        if (!shortcut) return false;
+        const [, locale, slug] = shortcut;
+        return sendWorldSkill(req, res, urlObj || new URL(req.url, 'http://127.0.0.1'),
+          slug ? decodeSegment(slug) : 'polite-coast', locale === 'zh' ? 'zh-CN' : locale);
+      }
+
       // ==================== 1. 最高频公开终态快照（零正则 + 预序列化 Buffer + 304 ETag） ====================
       if (pathname.startsWith(PUBLIC_WORLD_PREFIX)) {
         const rest = pathname.slice(PUBLIC_WORLD_PREFIX.length);
@@ -1019,24 +1046,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
 
           // Remote Skill 多语动态协议端点（open 世界免鉴权可读 + CDN 缓存，private/team 须鉴权隔离）
           if (sub === 'skill.md' && method === 'GET') {
-            const principal = resolvePrincipal(req);
-            const url = urlObj || new URL(req.url, 'http://127.0.0.1');
-            const lang = resolvePreferredLang(
-              url.searchParams.get('lang'),
-              req.headers?.['accept-language'],
-              'en',
-            );
-            const entry = store.getWorldSkillMarkdownEncoded(worldSlug, principal, {
-              origin: resolveRequestOrigin(req),
-              lang,
-              section: url.searchParams.get('section') ?? 'full',
-            });
-            const cc = entry.mode === 'open' ? CACHE_HEAD_HEADER : 'no-store, private';
-            sendPreEncoded(req, res, entry, cc, 'text/markdown; charset=utf-8', {
-              'content-language': entry.lang,
-              vary: 'Accept-Language',
-            });
-            return true;
+            return sendWorldSkill(req, res, urlObj || new URL(req.url, 'http://127.0.0.1'), worldSlug);
           }
 
           const query = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;

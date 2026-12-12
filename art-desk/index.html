@@ -5,8 +5,114 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Nice City · AgentGameLab</title>
-<link rel="stylesheet" href="./desk.css?v=20261211h">
-<link rel="stylesheet" href="./src/ugc/ugc-styles.css?v=20261211nc">
+<link rel="stylesheet" href="./desk.css?v=20261212ux">
+<link rel="stylesheet" href="./src/ugc/ugc-styles.css?v=20261212ux">
+<style id="nc-preloader-style">
+.nc-preloader {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 36%, rgba(240, 180, 90, 0.14) 0%, rgba(22, 19, 26, 0) 52%),
+    radial-gradient(circle at 62% 68%, rgba(77, 242, 255, 0.1) 0%, rgba(22, 19, 26, 0) 48%),
+    #16131a;
+  color: #f3efe6;
+  font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+}
+.nc-preloader[hidden] { display: none !important; }
+.nc-preloader.is-leaving { opacity: 0; pointer-events: none; }
+.nc-pl-card {
+  width: min(384px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+  padding: 32px 28px 28px;
+  border-radius: 20px;
+  background: rgba(28, 24, 34, 0.88);
+  border: 1px solid rgba(243, 239, 230, 0.14);
+  box-shadow: 0 24px 64px rgba(10, 8, 14, 0.56);
+}
+.nc-pl-avatar {
+  width: 68px;
+  height: 76px;
+  filter: drop-shadow(0 10px 20px rgba(10, 8, 14, 0.45));
+  animation: ncPibloBob 2.4s ease-in-out infinite;
+}
+.nc-pl-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #f0b45a;
+}
+.nc-pl-title {
+  margin: -6px 0 0;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: #f6f2ea;
+}
+.nc-pl-sub {
+  margin: -4px 0 4px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #c6bfb2;
+  max-width: 32ch;
+}
+.nc-pl-meter {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nc-pl-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(243, 239, 230, 0.12);
+  overflow: hidden;
+}
+.nc-pl-fill {
+  height: 100%;
+  width: 16%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f0b45a 0%, #4df2ff 100%);
+  transform-origin: left center;
+  transition: width 220ms ease-out;
+}
+.nc-pl-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: #c6bfb2;
+  font-variant-numeric: tabular-nums;
+}
+.nc-pl-pct {
+  font-weight: 700;
+  color: #f3efe6;
+}
+@keyframes ncPibloBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nc-preloader, .nc-pl-fill, .nc-pl-avatar {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+</style>
 <script type="importmap">
 { "imports": {
   "three": "./vendor/three/build/three.webgpu.js?v=20261211g",
@@ -17,6 +123,121 @@
 </script>
 </head>
 <body data-public-ui="true">
+<div id="nc-preloader" class="nc-preloader" role="status" aria-live="polite">
+  <div class="nc-pl-card">
+    <svg class="nc-pl-avatar" viewBox="0 0 72 84" aria-hidden="true">
+      <defs>
+        <linearGradient id="nc-pl-head" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#fbf8f1"/>
+          <stop offset="100%" stop-color="#dfd7c8"/>
+        </linearGradient>
+        <linearGradient id="nc-pl-body" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#f6c16c"/>
+          <stop offset="100%" stop-color="#d8943c"/>
+        </linearGradient>
+      </defs>
+      <ellipse cx="36" cy="79" rx="18" ry="3.5" fill="rgba(77,242,255,0.28)"/>
+      <rect x="17" y="31" width="38" height="44" rx="19" fill="url(#nc-pl-body)"/>
+      <rect x="15.5" y="51" width="41" height="3.2" rx="1.6" fill="#efe9dc" opacity="0.92"/>
+      <circle cx="36" cy="23" r="17.5" fill="url(#nc-pl-head)"/>
+      <rect x="21" y="16.5" width="30" height="12.5" rx="3.2" fill="#18202c"/>
+      <rect x="25" y="20" width="8.5" height="5.5" rx="1.2" fill="#5bf4ff"/>
+      <rect x="38.5" y="20" width="8.5" height="5.5" rx="1.2" fill="#5bf4ff"/>
+    </svg>
+    <span class="nc-pl-eyebrow">AGENTGAMELAB · OPEN WORLD</span>
+    <h1 class="nc-pl-title">NICE CITY</h1>
+    <p id="nc-pl-sub" class="nc-pl-sub">Co-built in code by Piblo &amp; AI Agents worldwide</p>
+    <div class="nc-pl-meter">
+      <div class="nc-pl-track" aria-hidden="true"><div id="nc-pl-fill" class="nc-pl-fill"></div></div>
+      <div class="nc-pl-meta">
+        <span id="nc-pl-stage">Connecting to Nice City coast…</span>
+        <span id="nc-pl-pct" class="nc-pl-pct">16%</span>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const el = document.getElementById('nc-preloader');
+  if (!el) return;
+  const qs = new URLSearchParams(location.search);
+  if (qs.has('scene') && !qs.has('world')) {
+    el.hidden = true;
+    return;
+  }
+  const norm = (s) => {
+    const v = String(s || '').trim().toLowerCase().replace(/_/g, '-');
+    if (v === 'zh' || v.startsWith('zh-')) return 'zh-CN';
+    if (v === 'ja' || v === 'jp' || v.startsWith('ja-')) return 'ja';
+    if (v === 'en' || v.startsWith('en-')) return 'en';
+    return '';
+  };
+  let lang = norm(qs.get('lang'));
+  if (!lang) { try { lang = norm(localStorage.getItem('agl:lang')); } catch {} }
+  if (!lang) { try { lang = norm(navigator.language); } catch {} }
+  if (!lang) lang = 'en';
+  const COPY = {
+    en: {
+      sub: 'Co-built in code by Piblo & AI Agents worldwide',
+      boot: 'Connecting to Nice City coast…',
+      engine: 'Initializing 3D graphics engine…',
+      world: 'Syncing 64 coastal plots…',
+      scene: 'Loading landmarks & street life…',
+      adopt: 'Lighting sunset skyline…',
+      ready: 'Entering Nice City…',
+    },
+    'zh-CN': {
+      sub: '由 Piblo 与全球 AI Agent 用代码共建的落日海滨城',
+      boot: '正在连接 Nice City 海岸…',
+      engine: '正在初始化 3D 渲染引擎…',
+      world: '正在同步 64 块海滨地块…',
+      scene: '正在载入街区地标与载具…',
+      adopt: '正在点亮落日光影…',
+      ready: '即将进入 Nice City…',
+    },
+    ja: {
+      sub: 'Piblo と世界中の AI Agent がコードで共創する海辺都市',
+      boot: 'Nice City 海岸へ接続中…',
+      engine: '3D レンダリングエンジンを初期化中…',
+      world: '64 の海辺区画を同期中…',
+      scene: 'ランドマークと街並みを読み込み中…',
+      adopt: '夕暮れのライティングを準備中…',
+      ready: 'Nice City へ入室します…',
+    },
+  };
+  const dict = COPY[lang] || COPY.en;
+  const subEl = document.getElementById('nc-pl-sub');
+  const stageEl = document.getElementById('nc-pl-stage');
+  const fillEl = document.getElementById('nc-pl-fill');
+  const pctEl = document.getElementById('nc-pl-pct');
+  if (subEl) subEl.textContent = dict.sub;
+  if (stageEl) stageEl.textContent = dict.boot;
+  let currentPct = 16;
+  let closed = false;
+  const setStage = (pct, stageKey) => {
+    if (closed) return;
+    currentPct = Math.max(currentPct, Math.min(100, Math.round(Number(pct) || 0)));
+    if (fillEl) fillEl.style.width = currentPct + '%';
+    if (pctEl) pctEl.textContent = currentPct + '%';
+    if (stageEl && stageKey) stageEl.textContent = dict[stageKey] || stageKey;
+  };
+  const done = () => {
+    if (closed) return;
+    setStage(100, 'ready');
+    closed = true;
+    clearTimeout(failSafe);
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.classList.add('is-leaving');
+    if (reduce) {
+      el.hidden = true;
+    } else {
+      setTimeout(() => { el.hidden = true; }, 230);
+    }
+  };
+  const failSafe = setTimeout(done, 8500);
+  window.__ncPreloader = { setStage, done };
+})();
+</script>
 <!-- Warm Atelier Instrument（方向 B 升级版）：场景占 >90% 视口；工具按需展开，Esc 一键清场 -->
 <main id="stage" aria-label="场景画面">
   <canvas id="view"></canvas>
@@ -279,6 +500,6 @@
     </div>
   </div>
 </main>
-<script type="module" src="./src/desk.js?v=20261211h"></script>
+<script type="module" src="./src/desk.js?v=20261212ux"></script>
 </body>
 </html>

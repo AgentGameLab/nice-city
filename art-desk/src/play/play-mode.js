@@ -61,7 +61,11 @@ export function createPlayMode({
   runtime,
   groundY,
   overlayEl,
+  publicUi = false,
   onModeChange = () => {},
+  onHudUpdate = null,
+  onNearbyWork = null,
+  onCustomizeAvatar = null,
   onToast = () => {},
 }) {
   let mode = 'build'; // 'build' | 'drive' | 'walk'
@@ -188,7 +192,7 @@ export function createPlayMode({
     const speaker = resolveText(entry.speakerI18n || entry.speaker) || 'Agent';
     const body = resolveText(entry.textI18n || entry.text);
     const sep = getLang() === 'en' ? ': ' : '：';
-    return `💬 ${escapeText(speaker)}${sep}${escapeText(body)}`;
+    return `${escapeText(speaker)}${sep}${escapeText(body)}`;
   }
 
   function refreshPlayLocale() {
@@ -269,6 +273,10 @@ export function createPlayMode({
   }
 
   $avatarColorBtn?.addEventListener('click', () => {
+    if (typeof onCustomizeAvatar === 'function') {
+      onCustomizeAvatar();
+      return;
+    }
     const pal = cycleHumanAvatarPalette();
     onToast('Avatar', pal.name, 'info', 1600);
   });
@@ -583,6 +591,10 @@ export function createPlayMode({
   }
 
   function syncHumanAvatarTransform(dt = 0, elapsed = 0) {
+    if (humanAvatar.userData.suppressedByWardrobe) {
+      humanAvatar.visible = false;
+      return;
+    }
     const api = humanAvatar.userData.avatarApi;
     const rm = reducedMotion();
     if (mode === 'build') {
@@ -734,9 +746,14 @@ export function createPlayMode({
     mode = targetMode;
     syncHumanAvatarTransform(0, runtime.elapsed || 0);
     flushDirtyNodes();
-    $speedBar.hidden = false;
+    $speedBar.hidden = publicUi;
     $modeBadge.textContent = mode === 'drive' ? t('play.badgeDrive') : t('play.badgeWalk');
     $keysHint.textContent = mode === 'drive' ? t('play.keysDrive') : t('play.keysWalk');
+    if (typeof onHudUpdate === 'function') {
+      const pid = parcelIdOf(state.x, state.z);
+      const initSpeed = mode === 'drive' ? '0 km/h' : t('play.walkIdle');
+      onHudUpdate({ mode, speedText: initSpeed, parcelId: pid, checkpointsText: lastHudCpText });
+    }
     onModeChange(mode, prevMode);
     return mode;
   }
@@ -819,8 +836,16 @@ export function createPlayMode({
     const nextAttrId = closestAttr ? closestAttr.json.id : null;
     if (nextAttrId !== lastAttrId) {
       lastAttrId = nextAttrId;
-      if (closestAttr) showAttributionCard(closestAttr.json, closestAttr.pos);
-      else $attrCard.hidden = true;
+      if (publicUi) {
+        $attrCard.hidden = true;
+        if (closestAttr && typeof onNearbyWork === 'function') {
+          onNearbyWork(closestAttr.json.meta?.workId || closestAttr.json.id);
+        }
+      } else if (closestAttr) {
+        showAttributionCard(closestAttr.json, closestAttr.pos);
+      } else {
+        $attrCard.hidden = true;
+      }
     }
 
     if (totalCheckpoints > 0) {
@@ -994,14 +1019,26 @@ export function createPlayMode({
     // 更新底部 HUD 读数（脏检查零冗余 DOM 写入）
     const kmh = Math.round(Math.abs(state.speed) * 3.6);
     const speedStr = mode === 'drive' ? `${kmh} km/h` : (kmh > 2 ? t('play.walkMoving') : t('play.walkIdle'));
+    const curParcelId = parcelIdOf(state.x, state.z);
+    const parcelStr = `Plot ${curParcelId}`;
+    let hudChanged = false;
     if (speedStr !== lastHudSpeedText) {
       lastHudSpeedText = speedStr;
       $speedVal.textContent = speedStr;
+      hudChanged = true;
     }
-    const parcelStr = `Plot ${parcelIdOf(state.x, state.z)}`;
     if (parcelStr !== lastHudParcelText) {
       lastHudParcelText = parcelStr;
       $parcelVal.textContent = parcelStr;
+      hudChanged = true;
+    }
+    if (hudChanged && typeof onHudUpdate === 'function') {
+      onHudUpdate({
+        mode,
+        speedText: speedStr,
+        parcelId: curParcelId,
+        checkpointsText: totalCheckpoints > 0 ? lastHudCpText : '',
+      });
     }
   }
 
@@ -1024,6 +1061,10 @@ export function createPlayMode({
     }
     if (e.code === 'KeyC') {
       e.preventDefault();
+      if (typeof onCustomizeAvatar === 'function') {
+        onCustomizeAvatar();
+        return true;
+      }
       const pal = cycleHumanAvatarPalette();
       onToast('Avatar', pal.name, 'info', 1600);
       return true;

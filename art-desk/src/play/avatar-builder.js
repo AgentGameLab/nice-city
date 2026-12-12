@@ -3,6 +3,7 @@
 // - 人类：街头潮人风格化几何化身（3 色配色盘 + 鸭舌帽/针织帽/耳机头饰 + 实体/全息建造双态）。
 // - Agent：Piblo 风格悬浮机甲化身（L0 确定性变体 / L1 参数化换装 / L2 受控程序化挂件），带清晰可辨的天线与脚底微光环。
 import * as THREE from 'three';
+export { buildHumanAvatar, HUMAN_PALETTES, HUMAN_HEADWEAR, HUMAN_STYLES } from './human-avatar.js';
 
 export const MAX_AGENT_CUSTOM_PRIMITIVES = 16;
 export const MAX_AGENT_ATTACHMENT_EXTENT = 1.2;
@@ -18,21 +19,22 @@ const ALLOWED_PRIMITIVE_SHAPES = new Set([
   'octahedron',
 ]);
 
-export const HUMAN_HEADWEAR = Object.freeze(['cap', 'headphones', 'cyber_visor', 'beanie', 'none']);
+export const AGENT_EXPRESSIONS = Object.freeze(['smile', 'happy_arc', 'wink', 'star_eyes', 'cool_shades']);
 
 export const AGENT_ACCESSORY_PRESETS = Object.freeze({
   none: Object.freeze([]),
   cyber_visor: Object.freeze([
-    { shape: 'box', size: [0.46, 0.13, 0.12], position: [0, 1.39, 0.27], color: '#38e8ff', emissive: '#38e8ff', emissiveIntensity: 2.1, roughness: 0.12, metalness: 0.4 },
-    { shape: 'box', size: [0.50, 0.03, 0.06], position: [0, 1.45, 0.28], color: '#ff5c93', emissive: '#ff5c93', emissiveIntensity: 1.8, roughness: 0.2, metalness: 0.3 },
+    { shape: 'box', size: [0.46, 0.13, 0.12], position: [0, 1.39, 0.28], color: '#38e8ff', emissive: '#38e8ff', emissiveIntensity: 2.1, roughness: 0.12, metalness: 0.4 },
+    { shape: 'box', size: [0.50, 0.03, 0.06], position: [0, 1.45, 0.29], color: '#ff5c93', emissive: '#ff5c93', emissiveIntensity: 1.8, roughness: 0.2, metalness: 0.3 },
   ]),
   ramen_hat: Object.freeze([
-    { shape: 'cylinder', size: [0.42, 0.16, 0.42], position: [0, 1.76, 0], color: '#f7f3eb', roughness: 0.35, metalness: 0.05 },
-    { shape: 'cylinder', size: [0.45, 0.045, 0.45], position: [0, 1.84, 0], color: '#e65a4c', roughness: 0.3, metalness: 0.08 },
-    { shape: 'cylinder', size: [0.36, 0.04, 0.36], position: [0, 1.85, 0], color: '#f4d378', roughness: 0.5, metalness: 0.02 },
-    { shape: 'box', size: [0.09, 0.08, 0.12], position: [-0.09, 1.9, 0.03], rotation: [0.1, 0.3, 0.25], color: '#45b868', roughness: 0.55 },
-    { shape: 'cylinder', size: [0.025, 0.38, 0.025], position: [0.12, 1.98, 0.02], rotation: [0.12, 0, -0.52], color: '#d49a6a', roughness: 0.6 },
-    { shape: 'cylinder', size: [0.025, 0.38, 0.025], position: [0.16, 1.96, -0.02], rotation: [-0.08, 0, -0.44], color: '#c98c5b', roughness: 0.6 },
+    { shape: 'cylinder', size: [0.35, 0.14, 0.35], position: [0, 1.72, 0], color: '#faf6ef', roughness: 0.28, metalness: 0.05 },
+    { shape: 'cylinder', size: [0.38, 0.036, 0.38], position: [0, 1.79, 0], color: '#e65649', roughness: 0.25, metalness: 0.08 },
+    { shape: 'cylinder', size: [0.31, 0.04, 0.31], position: [0, 1.805, 0], color: '#f5d476', roughness: 0.45, metalness: 0.02 },
+    { shape: 'box', size: [0.08, 0.06, 0.10], position: [-0.08, 1.85, 0.03], rotation: [0.1, 0.3, 0.25], color: '#45b868', roughness: 0.5 },
+    { shape: 'sphere', size: [0.075, 0.045, 0.075], position: [0.05, 1.84, 0.06], color: '#fff8ec', roughness: 0.4 },
+    { shape: 'cylinder', size: [0.022, 0.34, 0.022], position: [0.11, 1.93, 0.02], rotation: [0.12, 0, -0.5], color: '#d89f6d', roughness: 0.55 },
+    { shape: 'cylinder', size: [0.022, 0.34, 0.022], position: [0.15, 1.91, -0.02], rotation: [-0.08, 0, -0.42], color: '#c98c5b', roughness: 0.55 },
   ]),
   mini_jetpack: Object.freeze([
     { shape: 'box', size: [0.34, 0.36, 0.18], position: [0, 0.86, -0.34], color: '#eef4ff', roughness: 0.28, metalness: 0.35 },
@@ -47,66 +49,39 @@ export const AGENT_ACCESSORY_PRESETS = Object.freeze({
     { shape: 'box', size: [0.045, 0.055, 0.03], position: [0.52, 1.57, 0.175], color: '#38e8ff', emissive: '#38e8ff', emissiveIntensity: 2.2 },
     { shape: 'box', size: [0.045, 0.055, 0.03], position: [0.60, 1.57, 0.175], color: '#38e8ff', emissive: '#38e8ff', emissiveIntensity: 2.2 },
   ]),
+  crown_pixel: Object.freeze([
+    { shape: 'box', size: [0.28, 0.075, 0.24], position: [0, 1.71, 0], color: '#f5c451', emissive: '#f5b83d', emissiveIntensity: 0.7, roughness: 0.22, metalness: 0.65 },
+    { shape: 'box', size: [0.065, 0.11, 0.065], position: [-0.1, 1.79, 0.08], color: '#ffd666', emissive: '#ffbf3f', emissiveIntensity: 0.85, roughness: 0.2, metalness: 0.65 },
+    { shape: 'box', size: [0.075, 0.14, 0.075], position: [0, 1.81, 0.09], color: '#ffd666', emissive: '#ffbf3f', emissiveIntensity: 0.9, roughness: 0.2, metalness: 0.65 },
+    { shape: 'box', size: [0.065, 0.11, 0.065], position: [0.1, 1.79, 0.08], color: '#ffd666', emissive: '#ffbf3f', emissiveIntensity: 0.85, roughness: 0.2, metalness: 0.65 },
+    { shape: 'octahedron', size: [0.055, 0.055, 0.055], position: [0, 1.72, 0.135], color: '#38e8ff', emissive: '#38e8ff', emissiveIntensity: 2.2 },
+  ]),
+  cat_ears_neon: Object.freeze([
+    { shape: 'cone', size: [0.13, 0.22, 0.11], position: [-0.18, 1.72, 0.01], rotation: [0.05, 0, 0.28], color: '#242b3d', roughness: 0.28, metalness: 0.35 },
+    { shape: 'cone', size: [0.13, 0.22, 0.11], position: [0.18, 1.72, 0.01], rotation: [0.05, 0, -0.28], color: '#242b3d', roughness: 0.28, metalness: 0.35 },
+    { shape: 'cone', size: [0.075, 0.14, 0.06], position: [-0.17, 1.71, 0.05], rotation: [0.08, 0, 0.28], color: '#ff6ba8', emissive: '#ff5c9e', emissiveIntensity: 2.2 },
+    { shape: 'cone', size: [0.075, 0.14, 0.06], position: [0.17, 1.71, 0.05], rotation: [0.08, 0, -0.28], color: '#38e8ff', emissive: '#38e8ff', emissiveIntensity: 2.2 },
+  ]),
+  halo_angel: Object.freeze([
+    { shape: 'torus', size: [0.44, 0.44, 0.08], position: [0, 1.84, 0], rotation: [Math.PI / 2, 0, 0], color: '#ffe07d', emissive: '#ffd562', emissiveIntensity: 2.2, roughness: 0.18 },
+    { shape: 'torus', size: [0.54, 0.54, 0.05], position: [0, 1.84, 0], rotation: [Math.PI / 2, 0, 0], color: '#58f0ff', emissive: '#38e8ff', emissiveIntensity: 1.6, roughness: 0.18 },
+  ]),
+  surfboard_mini: Object.freeze([
+    { shape: 'capsule', size: [0.24, 0.92, 0.06], position: [0.04, 0.96, -0.34], rotation: [0.06, 0, -0.28], color: '#38e8ff', roughness: 0.22, metalness: 0.12 },
+    { shape: 'box', size: [0.06, 0.78, 0.07], position: [0.04, 0.96, -0.34], rotation: [0.06, 0, -0.28], color: '#ff6b57', emissive: '#ff6b57', emissiveIntensity: 0.65, roughness: 0.25 },
+    { shape: 'cone', size: [0.08, 0.14, 0.04], position: [-0.05, 0.62, -0.38], rotation: [-1.2, 0, -0.28], color: '#ffd166', roughness: 0.3 },
+  ]),
 });
 
-export const HUMAN_PALETTES = Object.freeze([
-  Object.freeze({
-    id: 'sunset-coral',
-    name: 'Sunset Coral',
-    primary: '#ff6b57',
-    secondary: '#f6efe4',
-    accent: '#2ee6d6',
-    skin: '#f2cbb0',
-  }),
-  Object.freeze({
-    id: 'miami-mint',
-    name: 'Miami Mint',
-    primary: '#34d8a7',
-    secondary: '#1f2533',
-    accent: '#ff5c93',
-    skin: '#e8bc9c',
-  }),
-  Object.freeze({
-    id: 'amber-street',
-    name: 'Amber Street',
-    primary: '#e6b45c',
-    secondary: '#23314c',
-    accent: '#f3efe6',
-    skin: '#f1c7a8',
-  }),
-  Object.freeze({
-    id: 'cobalt-volt',
-    name: 'Cobalt Volt',
-    primary: '#3b73f5',
-    secondary: '#e8ecf5',
-    accent: '#d4ff47',
-    skin: '#d9a482',
-  }),
-  Object.freeze({
-    id: 'terracotta-sage',
-    name: 'Terracotta Sage',
-    primary: '#d96b43',
-    secondary: '#7da88b',
-    accent: '#f4ead8',
-    skin: '#ecc2a6',
-  }),
-  Object.freeze({
-    id: 'violet-cream',
-    name: 'Violet Cream',
-    primary: '#8b5cf6',
-    secondary: '#faf3e6',
-    accent: '#ff9f43',
-    skin: '#e7ba9b',
-  }),
-]);
-
-const AGENT_PALETTES = Object.freeze([
-  Object.freeze({ primary: '#eef4ff', secondary: '#2a364d', accent: '#38e8ff', emissive: '#38e8ff' }),
-  Object.freeze({ primary: '#f5f0ff', secondary: '#34294f', accent: '#c084fc', emissive: '#c084fc' }),
-  Object.freeze({ primary: '#ecfff8', secondary: '#1d3c36', accent: '#34f5c5', emissive: '#34f5c5' }),
-  Object.freeze({ primary: '#fff7eb', secondary: '#3f2e22', accent: '#ffb347', emissive: '#ffb347' }),
-  Object.freeze({ primary: '#f0f7ff', secondary: '#243548', accent: '#60a5fa', emissive: '#60a5fa' }),
-  Object.freeze({ primary: '#fff0f6', secondary: '#3f2438', accent: '#ff6ba8', emissive: '#ff6ba8' }),
+export const AGENT_PALETTES = Object.freeze([
+  Object.freeze({ id: 'cream-gold', name: 'Cream Gold', primary: '#f8f4ea', secondary: '#242a38', accent: '#e6b45c', emissive: '#38e8ff' }),
+  Object.freeze({ id: 'deep-cyan', name: 'Deep Cyan', primary: '#1e3554', secondary: '#101c30', accent: '#38e8ff', emissive: '#38e8ff' }),
+  Object.freeze({ id: 'sunset-coral', name: 'Sunset Coral', primary: '#ff7b6b', secondary: '#262133', accent: '#ffd166', emissive: '#ff6ba8' }),
+  Object.freeze({ id: 'matcha-latte', name: 'Matcha Latte', primary: '#d7ecd8', secondary: '#24382c', accent: '#52c48c', emissive: '#6ef5b0' }),
+  Object.freeze({ id: 'cyber-violet', name: 'Cyber Violet', primary: '#312654', secondary: '#171229', accent: '#c084fc', emissive: '#c084fc' }),
+  Object.freeze({ id: 'arctic-silver', name: 'Arctic Silver', primary: '#e6eef8', secondary: '#2c3d55', accent: '#60a5fa', emissive: '#58e8ff' }),
+  Object.freeze({ id: 'sakura-milk', name: 'Sakura Milk', primary: '#ffe6f0', secondary: '#3b2533', accent: '#ff6ba8', emissive: '#ff85bd' }),
+  Object.freeze({ id: 'obsidian-gold', name: 'Obsidian Gold', primary: '#1e222e', secondary: '#11141c', accent: '#f5c451', emissive: '#ffd260' }),
 ]);
 
 const AGENT_VISORS = Object.freeze(['pixel', 'bar', 'cyclops', 'dual', 'chevron']);
@@ -148,29 +123,6 @@ function isReducedMotionDefault() {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-function resolveHumanPalette(config = {}) {
-  if (config.random) {
-    const idx = Math.floor(Math.random() * HUMAN_PALETTES.length);
-    return { ...HUMAN_PALETTES[idx] };
-  }
-  if (typeof config.paletteId === 'string') {
-    const found = HUMAN_PALETTES.find((p) => p.id === config.paletteId);
-    if (found) return { ...found };
-  }
-  if (config.palette && typeof config.palette === 'object') {
-    const base = HUMAN_PALETTES[0];
-    return {
-      id: typeof config.palette.id === 'string' ? config.palette.id : 'custom',
-      name: typeof config.palette.name === 'string' ? config.palette.name : 'Custom',
-      primary: safeColorHex(config.palette.primary, base.primary),
-      secondary: safeColorHex(config.palette.secondary, base.secondary),
-      accent: safeColorHex(config.palette.accent, base.accent),
-      skin: safeColorHex(config.palette.skin, base.skin),
-    };
-  }
-  return { ...HUMAN_PALETTES[0] };
-}
-
 export function disposeAvatar(root) {
   if (!root) return;
   const geos = new Set();
@@ -192,400 +144,6 @@ export function disposeAvatar(root) {
   }
 }
 
-/**
- * 构建人类街头潮人风格化几何化身（零 GLB、0 秒默认可用）。
- * 支持 3 色配色盘热切换、基础头饰切换、以及 Walk/Drive 实体态与 Build 半透明全息建造态。
- */
-export function buildHumanAvatar(config = {}) {
-  const palette = resolveHumanPalette(config);
-  let paletteIndex = Math.max(0, HUMAN_PALETTES.findIndex((p) => p.id === palette.id));
-  let headwear = HUMAN_HEADWEAR.includes(config.headwear) ? config.headwear : 'cap';
-  let visualMode = config.mode === 'holo' ? 'holo' : 'solid';
-  let pose = config.pose === 'seated' ? 'seated' : 'standing';
-  let walkPhase = 0;
-
-  const root = new THREE.Group();
-  root.name = 'human-street-avatar';
-
-  const bodyRoot = new THREE.Group();
-  bodyRoot.name = 'human-body-root';
-  root.add(bodyRoot);
-
-  // 实体材质（全息态复用同一批材质并平滑切换透明属性，零重建几何体）
-  const primaryMat = new THREE.MeshStandardMaterial({ color: palette.primary, roughness: 0.42, metalness: 0.08 });
-  const secondaryMat = new THREE.MeshStandardMaterial({ color: palette.secondary, roughness: 0.52, metalness: 0.06 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.3, metalness: 0.2 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.55, metalness: 0.02 });
-  const shadesMat = new THREE.MeshStandardMaterial({ color: '#171b24', roughness: 0.16, metalness: 0.65 });
-  const soleMat = new THREE.MeshStandardMaterial({ color: '#f8f5ef', roughness: 0.48, metalness: 0.05 });
-
-  const solidMaterials = [primaryMat, secondaryMat, accentMat, skinMat, shadesMat, soleMat];
-  for (const m of solidMaterials) {
-    m.userData.solidBase = {
-      color: m.color.clone(),
-      roughness: m.roughness,
-      metalness: m.metalness,
-    };
-  }
-
-  // 全息态地面建造锚环（仅 Build 全息态显示）
-  const holoRingMat = new THREE.MeshBasicMaterial({
-    color: '#3be8ff',
-    transparent: true,
-    opacity: 0.42,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  holoRingMat.userData.noWeather = true;
-  const holoRing = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.56, 36), holoRingMat);
-  holoRing.rotation.x = -Math.PI / 2;
-  holoRing.position.y = 0.04;
-  holoRing.visible = false;
-  holoRing.name = 'human-holo-ring';
-  root.add(holoRing);
-
-  // 腿部与潮鞋（左右独立 pivot，支持步行摆动）
-  const legGeo = new THREE.CapsuleGeometry(0.105, 0.34, 5, 10);
-  const shoeGeo = new THREE.BoxGeometry(0.18, 0.12, 0.32);
-  const soleGeo = new THREE.BoxGeometry(0.19, 0.045, 0.34);
-
-  function makeLeg(side) {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * 0.145, 0.66, 0);
-    const leg = new THREE.Mesh(legGeo, secondaryMat);
-    leg.position.y = -0.25;
-    leg.castShadow = true;
-    const shoe = new THREE.Mesh(shoeGeo, accentMat);
-    shoe.position.set(0, -0.54, 0.05);
-    shoe.castShadow = true;
-    const sole = new THREE.Mesh(soleGeo, soleMat);
-    sole.position.set(0, -0.61, 0.05);
-    pivot.add(leg, shoe, sole);
-    return pivot;
-  }
-
-  const leftLeg = makeLeg(-1);
-  const rightLeg = makeLeg(1);
-  bodyRoot.add(leftLeg, rightLeg);
-
-  // 宽松卫衣/夹克躯干 + 胸前撞色背带/下摆
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.42, 6, 14), primaryMat);
-  torso.position.y = 1.02;
-  torso.scale.set(1.06, 1.0, 0.86);
-  torso.castShadow = true;
-  bodyRoot.add(torso);
-
-  const hemBand = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.28, 0.11, 14), secondaryMat);
-  hemBand.position.y = 0.72;
-  hemBand.scale.set(1.06, 1, 0.86);
-  bodyRoot.add(hemBand);
-
-  const slingStrap = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.56, 0.06), accentMat);
-  slingStrap.position.set(0.02, 1.04, 0.23);
-  slingStrap.rotation.z = -0.48;
-  bodyRoot.add(slingStrap);
-
-  const hoodieCollar = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.055, 8, 16), primaryMat);
-  hoodieCollar.rotation.x = Math.PI / 2;
-  hoodieCollar.position.set(0, 1.33, -0.02);
-  bodyRoot.add(hoodieCollar);
-
-  // 左右手臂
-  const armGeo = new THREE.CapsuleGeometry(0.085, 0.34, 5, 10);
-  const cuffGeo = new THREE.CylinderGeometry(0.086, 0.082, 0.07, 10);
-  const handGeo = new THREE.SphereGeometry(0.072, 10, 10);
-
-  function makeArm(side) {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * 0.36, 1.24, 0);
-    const arm = new THREE.Mesh(armGeo, primaryMat);
-    arm.position.y = -0.22;
-    arm.castShadow = true;
-    const cuff = new THREE.Mesh(cuffGeo, accentMat);
-    cuff.position.y = -0.41;
-    const hand = new THREE.Mesh(handGeo, skinMat);
-    hand.position.y = -0.48;
-    pivot.add(arm, cuff, hand);
-    return pivot;
-  }
-
-  const leftArm = makeArm(-1);
-  const rightArm = makeArm(1);
-  bodyRoot.add(leftArm, rightArm);
-
-  // 头部 + 潮流墨镜
-  const headGroup = new THREE.Group();
-  headGroup.position.y = 1.56;
-  bodyRoot.add(headGroup);
-
-  const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.235, 18, 16), skinMat);
-  headMesh.castShadow = true;
-  headGroup.add(headMesh);
-
-  const shades = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.095, 0.09), shadesMat);
-  shades.position.set(0, 0.02, 0.205);
-  const shadesBridge = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.025, 0.04), accentMat);
-  shadesBridge.position.set(0, 0.055, 0.225);
-  headGroup.add(shades, shadesBridge);
-
-  // 基础头饰容器（cap / beanie / headphones / none）
-  const headwearGroups = {};
-
-  // 1) 街头鸭舌帽
-  const capGroup = new THREE.Group();
-  const capCrown = new THREE.Mesh(
-    new THREE.SphereGeometry(0.248, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    secondaryMat,
-  );
-  capCrown.position.y = 0.03;
-  capCrown.castShadow = true;
-  const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.035, 0.24), accentMat);
-  capBrim.position.set(0, 0.06, 0.21);
-  capBrim.rotation.x = 0.08;
-  capGroup.add(capCrown, capBrim);
-  headGroup.add(capGroup);
-  headwearGroups.cap = capGroup;
-
-  // 2) 针织冷帽
-  const beanieGroup = new THREE.Group();
-  const beanieDome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.252, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    primaryMat,
-  );
-  beanieDome.position.y = 0.05;
-  beanieDome.scale.set(1, 1.15, 1);
-  const beanieCuff = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.045, 8, 18), accentMat);
-  beanieCuff.rotation.x = Math.PI / 2;
-  beanieCuff.position.y = 0.06;
-  beanieGroup.add(beanieDome, beanieCuff);
-  headGroup.add(beanieGroup);
-  headwearGroups.beanie = beanieGroup;
-
-  // 3) 头戴潮牌耳机
-  const hpGroup = new THREE.Group();
-  const hpBand = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.028, 8, 20, Math.PI), secondaryMat);
-  hpBand.position.y = 0.02;
-  const earCupGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.06, 14);
-  const earCupL = new THREE.Mesh(earCupGeo, accentMat);
-  earCupL.rotation.z = Math.PI / 2;
-  earCupL.position.set(-0.25, 0.0, 0);
-  const earCupR = new THREE.Mesh(earCupGeo, accentMat);
-  earCupR.rotation.z = Math.PI / 2;
-  earCupR.position.set(0.25, 0.0, 0);
-  hpGroup.add(hpBand, earCupL, earCupR);
-  headGroup.add(hpGroup);
-  headwearGroups.headphones = hpGroup;
-
-  // 4) 赛博发光护目镜
-  const cyberVisorGroup = new THREE.Group();
-  const cyberFrameMat = new THREE.MeshStandardMaterial({
-    color: '#38e8ff',
-    emissive: '#38e8ff',
-    emissiveIntensity: 1.75,
-    roughness: 0.15,
-    metalness: 0.35,
-  });
-  cyberFrameMat.userData.noWeather = true;
-  const cyberLens = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.11), cyberFrameMat);
-  cyberLens.position.set(0, 0.02, 0.215);
-  const cyberTrim = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.03, 0.06), accentMat);
-  cyberTrim.position.set(0, 0.075, 0.23);
-  cyberVisorGroup.add(cyberLens, cyberTrim);
-  headGroup.add(cyberVisorGroup);
-  headwearGroups.cyber_visor = cyberVisorGroup;
-
-  function applyHeadwear() {
-    for (const [key, grp] of Object.entries(headwearGroups)) {
-      grp.visible = key === headwear;
-    }
-  }
-
-  function applyPaletteColors() {
-    primaryMat.userData.solidBase.color.set(palette.primary);
-    secondaryMat.userData.solidBase.color.set(palette.secondary);
-    accentMat.userData.solidBase.color.set(palette.accent);
-    skinMat.userData.solidBase.color.set(palette.skin);
-    applyVisualMode();
-  }
-
-  function applyVisualMode() {
-    const isHolo = visualMode === 'holo';
-    const holoTint = new THREE.Color('#4be8ff');
-    for (const m of solidMaterials) {
-      const base = m.userData.solidBase;
-      if (isHolo) {
-        m.color.copy(base.color).lerp(holoTint, 0.62);
-        m.emissive.set('#2ad8f0');
-        m.emissiveIntensity = 0.65;
-        m.transparent = true;
-        m.opacity = 0.36;
-        m.depthWrite = false;
-        m.roughness = 0.2;
-        m.metalness = 0.1;
-        m.userData.noWeather = true;
-      } else {
-        m.color.copy(base.color);
-        m.emissive.set('#000000');
-        m.emissiveIntensity = 0;
-        m.transparent = false;
-        m.opacity = 1;
-        m.depthWrite = true;
-        m.roughness = base.roughness;
-        m.metalness = base.metalness;
-        m.userData.noWeather = false;
-      }
-      m.needsUpdate = true;
-    }
-    holoRing.visible = isHolo;
-    bodyRoot.traverse((o) => {
-      if (o.isMesh) o.castShadow = !isHolo;
-    });
-  }
-
-  function applyPose() {
-    const seated = pose === 'seated';
-    leftLeg.visible = !seated;
-    rightLeg.visible = !seated;
-    if (seated) {
-      bodyRoot.position.y = -0.42;
-      leftArm.rotation.x = -0.85;
-      rightArm.rotation.x = -0.85;
-      leftArm.rotation.z = 0.12;
-      rightArm.rotation.z = -0.12;
-    } else {
-      bodyRoot.position.y = 0;
-      leftArm.rotation.z = 0;
-      rightArm.rotation.z = 0;
-    }
-  }
-
-  applyHeadwear();
-  applyPaletteColors();
-  applyPose();
-
-  const api = {
-    setPalette(paletteOrId) {
-      if (typeof paletteOrId === 'string') {
-        const idx = HUMAN_PALETTES.findIndex((p) => p.id === paletteOrId);
-        if (idx >= 0) {
-          paletteIndex = idx;
-          Object.assign(palette, HUMAN_PALETTES[idx]);
-          applyPaletteColors();
-          return { ...palette };
-        }
-      } else if (paletteOrId && typeof paletteOrId === 'object') {
-        palette.id = typeof paletteOrId.id === 'string' ? paletteOrId.id : 'custom';
-        palette.name = typeof paletteOrId.name === 'string' ? paletteOrId.name : 'Custom';
-        palette.primary = safeColorHex(paletteOrId.primary, palette.primary);
-        palette.secondary = safeColorHex(paletteOrId.secondary, palette.secondary);
-        palette.accent = safeColorHex(paletteOrId.accent, palette.accent);
-        palette.skin = safeColorHex(paletteOrId.skin, palette.skin);
-        applyPaletteColors();
-        return { ...palette };
-      }
-      return { ...palette };
-    },
-    cyclePalette() {
-      paletteIndex = (paletteIndex + 1) % HUMAN_PALETTES.length;
-      Object.assign(palette, HUMAN_PALETTES[paletteIndex]);
-      applyPaletteColors();
-      return { ...palette };
-    },
-    randomizePalette() {
-      let nextIdx = Math.floor(Math.random() * HUMAN_PALETTES.length);
-      if (HUMAN_PALETTES.length > 1 && nextIdx === paletteIndex) {
-        nextIdx = (nextIdx + 1) % HUMAN_PALETTES.length;
-      }
-      paletteIndex = nextIdx;
-      Object.assign(palette, HUMAN_PALETTES[paletteIndex]);
-      applyPaletteColors();
-      return { ...palette };
-    },
-    setHeadwear(nextHeadwear) {
-      if (HUMAN_HEADWEAR.includes(nextHeadwear)) {
-        headwear = nextHeadwear;
-        applyHeadwear();
-      }
-      return headwear;
-    },
-    setVisualMode(nextMode) {
-      const normalized = nextMode === 'holo' ? 'holo' : 'solid';
-      if (normalized !== visualMode) {
-        visualMode = normalized;
-        applyVisualMode();
-      }
-      return visualMode;
-    },
-    setPose(nextPose) {
-      const normalized = nextPose === 'seated' ? 'seated' : 'standing';
-      if (normalized !== pose) {
-        pose = normalized;
-        applyPose();
-      }
-      return pose;
-    },
-    update(dt = 0, elapsed = 0, { speed = 0, reducedMotion = isReducedMotionDefault() } = {}) {
-      if (visualMode === 'holo') {
-        if (reducedMotion) {
-          bodyRoot.position.y = pose === 'seated' ? -0.42 : 0;
-          holoRing.rotation.z = 0;
-          holoRingMat.opacity = 0.4;
-        } else {
-          bodyRoot.position.y = (pose === 'seated' ? -0.42 : 0) + Math.sin(elapsed * 2.1) * 0.05;
-          holoRing.rotation.z = elapsed * 0.65;
-          holoRingMat.opacity = 0.34 + 0.12 * (0.5 + 0.5 * Math.sin(elapsed * 2.8));
-        }
-        leftLeg.rotation.x = 0;
-        rightLeg.rotation.x = 0;
-        if (pose !== 'seated') {
-          leftArm.rotation.x = 0;
-          rightArm.rotation.x = 0;
-        }
-        return;
-      }
-
-      if (pose === 'seated') {
-        bodyRoot.position.y = -0.42;
-        return;
-      }
-
-      const absSpd = Math.abs(speed);
-      if (reducedMotion || absSpd < 0.15) {
-        leftLeg.rotation.x = 0;
-        rightLeg.rotation.x = 0;
-        leftArm.rotation.x = 0;
-        rightArm.rotation.x = 0;
-        bodyRoot.position.y = 0;
-        return;
-      }
-
-      walkPhase += dt * clamp(absSpd * 1.45, 4, 14);
-      const swing = Math.sin(walkPhase) * clamp(absSpd / 8, 0.25, 0.72);
-      leftLeg.rotation.x = swing;
-      rightLeg.rotation.x = -swing;
-      leftArm.rotation.x = -swing * 0.75;
-      rightArm.rotation.x = swing * 0.75;
-      bodyRoot.position.y = Math.abs(Math.cos(walkPhase)) * 0.045;
-    },
-    getConfig() {
-      return {
-        paletteId: palette.id,
-        palette: { ...palette },
-        headwear,
-        visualMode,
-        pose,
-      };
-    },
-    dispose() {
-      disposeAvatar(root);
-    },
-  };
-
-  root.userData.avatarKind = 'human';
-  root.userData.avatarApi = api;
-  root.userData.dispose = api.dispose;
-  return root;
-}
 function buildPrimitiveGeometry(shape, rawSize) {
   const arr = Array.isArray(rawSize) ? rawSize : [rawSize, rawSize, rawSize];
   const sx = clamp(Number(arr[0]) || 0.24, 0.04, MAX_AGENT_ATTACHMENT_EXTENT);
@@ -730,19 +288,23 @@ export function buildAgentAvatar(genome = {}) {
   const h2 = nextHash(h1);
   const h3 = nextHash(h2);
 
-  const basePalette = AGENT_PALETTES[h0 % AGENT_PALETTES.length];
+  const namedPalette = typeof g.paletteId === 'string'
+    ? AGENT_PALETTES.find((p) => p.id === g.paletteId)
+    : null;
+  const basePalette = namedPalette || AGENT_PALETTES[h0 % AGENT_PALETTES.length];
   const palOverride = g.palette && typeof g.palette === 'object' ? g.palette : {};
   const primaryColor = safeColorHex(g.primaryColor ?? palOverride.primary, basePalette.primary);
   const secondaryColor = safeColorHex(g.secondaryColor ?? palOverride.secondary, basePalette.secondary);
   const accentColor = safeColorHex(g.accentColor ?? palOverride.accent, basePalette.accent);
   const emissiveColor = safeColorHex(g.emissiveColor ?? palOverride.emissive ?? accentColor, basePalette.emissive);
   const emissiveIntensity = clamp(
-    Number.isFinite(Number(g.emissiveIntensity)) ? Number(g.emissiveIntensity) : 1.65,
+    Number.isFinite(Number(g.emissiveIntensity)) ? Number(g.emissiveIntensity) : 2.1,
     0,
     MAX_AGENT_EMISSIVE_INTENSITY,
   );
 
   const visorStyle = AGENT_VISORS.includes(g.visor) ? g.visor : 'pixel';
+  let currentExpression = AGENT_EXPRESSIONS.includes(g.expression) ? g.expression : 'smile';
   const antennaStyle = AGENT_ANTENNAS.includes(g.antenna) ? g.antenna : AGENT_ANTENNAS[h2 % AGENT_ANTENNAS.length];
   const backpackStyle = AGENT_BACKPACKS.includes(g.backpack) ? g.backpack : AGENT_BACKPACKS[h3 % AGENT_BACKPACKS.length];
   const avatarScale = clamp(Number(g.scale) || 1, 0.75, 1.35);
@@ -766,32 +328,46 @@ export function buildAgentAvatar(genome = {}) {
   root.name = `agent-piblo-${agentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24)}`;
   root.scale.setScalar(avatarScale);
 
-  const shellMat = new THREE.MeshStandardMaterial({ color: primaryColor, roughness: 0.24, metalness: 0.32 });
-  const frameMat = new THREE.MeshStandardMaterial({ color: secondaryColor, roughness: 0.44, metalness: 0.45 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.28, metalness: 0.35 });
+  const shellMat = new THREE.MeshStandardMaterial({ color: primaryColor, roughness: 0.16, metalness: 0.18 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: secondaryColor, roughness: 0.34, metalness: 0.35 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.24, metalness: 0.28 });
   const glowMat = new THREE.MeshStandardMaterial({
     color: emissiveColor,
     emissive: emissiveColor,
-    emissiveIntensity,
-    roughness: 0.18,
-    metalness: 0.1,
+    emissiveIntensity: Math.min(MAX_AGENT_EMISSIVE_INTENSITY, Math.max(emissiveIntensity, 2.1)),
+    roughness: 0.14,
+    metalness: 0.08,
   });
   glowMat.userData.noWeather = true;
 
-  // 清晰区分于真人的特征 #1：微弱地面悬浮光环
+  // 清晰区分于真人的特征 #1：双层发光悬浮光环（抬高 0.09m 杜绝与路面 Z-fighting，内环明亮+外环柔光）
   const haloMat = new THREE.MeshBasicMaterial({
     color: emissiveColor,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.92,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
   haloMat.userData.noWeather = true;
-  const haloRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 32), haloMat);
+  const haloRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.49, 40), haloMat);
   haloRing.rotation.x = -Math.PI / 2;
-  haloRing.position.y = 0.05;
+  haloRing.position.y = 0.09;
+  haloRing.renderOrder = 12;
   haloRing.name = 'agent-halo-ring';
-  root.add(haloRing);
+
+  const haloOuterMat = new THREE.MeshBasicMaterial({
+    color: emissiveColor,
+    transparent: true,
+    opacity: 0.32,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  haloOuterMat.userData.noWeather = true;
+  const haloOuter = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.56, 40), haloOuterMat);
+  haloOuter.rotation.x = -Math.PI / 2;
+  haloOuter.position.y = 0.085;
+  haloOuter.renderOrder = 11;
+  root.add(haloRing, haloOuter);
 
   const hoverGroup = new THREE.Group();
   hoverGroup.name = 'agent-hover-body';
@@ -815,9 +391,9 @@ export function buildAgentAvatar(genome = {}) {
   belt.position.y = 0.68;
   hoverGroup.add(belt);
 
-  const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), glowMat);
-  chestCore.position.set(0, 0.86, 0.26);
-  hoverGroup.add(chestCore);
+  const chestBar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.042, 0.04), glowMat);
+  chestBar.position.set(0, 0.88, 0.268);
+  hoverGroup.add(chestBar);
 
   // 悬浮小臂（无刚性肩膀连杆，强调 AI 机甲辨识度）
   const podGeo = new THREE.CapsuleGeometry(0.065, 0.2, 6, 10);
@@ -829,31 +405,108 @@ export function buildAgentAvatar(genome = {}) {
   rightPod.castShadow = true;
   hoverGroup.add(leftPod, rightPod);
 
-  // 头部 + 面罩底板
+  // 头部 + 圆润深黑屏幕面罩 + 侧面耳麦圆盘
   const headGroup = new THREE.Group();
   headGroup.position.y = 1.38;
   hoverGroup.add(headGroup);
 
-  const headShell = new THREE.Mesh(new THREE.SphereGeometry(0.29, 20, 16), shellMat);
-  headShell.scale.set(1.06, 0.94, 0.98);
+  const headShell = new THREE.Mesh(new THREE.SphereGeometry(0.305, 22, 18), shellMat);
+  headShell.scale.set(1.06, 0.96, 0.98);
   headShell.castShadow = true;
   headGroup.add(headShell);
 
-  const facePlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.19, 0.12), frameMat);
-  facePlate.position.set(0, 0.01, 0.21);
+  const earCapGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.05, 16);
+  const earCapL = new THREE.Mesh(earCapGeo, accentMat);
+  earCapL.rotation.z = Math.PI / 2;
+  earCapL.position.set(-0.31, 0, 0);
+  const earCapR = new THREE.Mesh(earCapGeo, accentMat);
+  earCapR.rotation.z = Math.PI / 2;
+  earCapR.position.set(0.31, 0, 0);
+  headGroup.add(earCapL, earCapR);
+
+  const facePlate = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.21, 0.12), frameMat);
+  facePlate.position.set(0, 0.01, 0.255);
   headGroup.add(facePlate);
 
-  // L1 护目镜（visor，默认图 2/图 3 像素双圆角方眼 + 微笑弧）
+  // L1 护目镜与 5 种可热切换像素表情（smile / happy_arc / wink / star_eyes / cool_shades）
+  const expressionGroups = {};
   if (visorStyle === 'pixel') {
-    const eyeGeo = new THREE.BoxGeometry(0.072, 0.088, 0.035);
+    // 1) smile：双圆角像素亮眼 + 微笑弧
+    const gSmile = new THREE.Group();
+    const eyeGeo = new THREE.BoxGeometry(0.078, 0.095, 0.035);
     const eyeL = new THREE.Mesh(eyeGeo, glowMat);
-    eyeL.position.set(-0.09, 0.02, 0.268);
+    eyeL.position.set(-0.095, 0.022, 0.308);
     const eyeR = new THREE.Mesh(eyeGeo, glowMat);
-    eyeR.position.set(0.09, 0.02, 0.268);
-    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.011, 6, 12, Math.PI), glowMat);
+    eyeR.position.set(0.095, 0.022, 0.308);
+    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.013, 6, 14, Math.PI), glowMat);
     smile.rotation.z = Math.PI;
-    smile.position.set(0, -0.025, 0.268);
-    headGroup.add(eyeL, eyeR, smile);
+    smile.position.set(0, -0.028, 0.312);
+    gSmile.add(eyeL, eyeR, smile);
+    headGroup.add(gSmile);
+    expressionGroups.smile = gSmile;
+
+    // 2) happy_arc：^ ^ 弯月笑眼 + 微笑弧
+    const gHappy = new THREE.Group();
+    const arcGeo = new THREE.TorusGeometry(0.044, 0.014, 6, 12, Math.PI);
+    const arcL = new THREE.Mesh(arcGeo, glowMat);
+    arcL.position.set(-0.095, 0.018, 0.31);
+    const arcR = new THREE.Mesh(arcGeo, glowMat);
+    arcR.position.set(0.095, 0.018, 0.31);
+    const happyMouth = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.012, 6, 12, Math.PI), glowMat);
+    happyMouth.rotation.z = Math.PI;
+    happyMouth.position.set(0, -0.032, 0.312);
+    gHappy.add(arcL, arcR, happyMouth);
+    headGroup.add(gHappy);
+    expressionGroups.happy_arc = gHappy;
+
+    // 3) wink：左亮眼 + 右眨眼横线 + 俏皮小嘴
+    const gWink = new THREE.Group();
+    const wEyeL = new THREE.Mesh(eyeGeo, glowMat);
+    wEyeL.position.set(-0.095, 0.022, 0.308);
+    const wEyeR = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.024, 0.035), glowMat);
+    wEyeR.position.set(0.095, 0.022, 0.308);
+    const wMouth = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.012, 6, 12, Math.PI), glowMat);
+    wMouth.rotation.z = Math.PI + 0.18;
+    wMouth.position.set(0.01, -0.03, 0.312);
+    gWink.add(wEyeL, wEyeR, wMouth);
+    headGroup.add(gWink);
+    expressionGroups.wink = gWink;
+
+    // 4) star_eyes：双发光星星眼 + 惊喜小圆嘴
+    const gStar = new THREE.Group();
+    const starGeo = new THREE.OctahedronGeometry(0.056, 0);
+    const starL = new THREE.Mesh(starGeo, glowMat);
+    starL.position.set(-0.095, 0.024, 0.305);
+    starL.scale.set(1, 1, 0.45);
+    const starR = new THREE.Mesh(starGeo, glowMat);
+    starR.position.set(0.095, 0.024, 0.305);
+    starR.scale.set(1, 1, 0.45);
+    const starO = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.01, 6, 12), glowMat);
+    starO.position.set(0, -0.038, 0.312);
+    gStar.add(starL, starR, starO);
+    headGroup.add(gStar);
+    expressionGroups.star_eyes = gStar;
+
+    // 5) cool_shades：赛博酷炫墨镜条 + 歪嘴酷笑
+    const gCool = new THREE.Group();
+    const lensL = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.07, 0.038), glowMat);
+    lensL.position.set(-0.088, 0.025, 0.31);
+    lensL.rotation.z = -0.06;
+    const lensR = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.07, 0.038), glowMat);
+    lensR.position.set(0.088, 0.025, 0.31);
+    lensR.rotation.z = 0.06;
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.025, 0.036), glowMat);
+    bridge.position.set(0, 0.038, 0.31);
+    const smirk = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.018, 0.03), glowMat);
+    smirk.position.set(0.02, -0.042, 0.312);
+    smirk.rotation.z = 0.16;
+    gCool.add(lensL, lensR, bridge, smirk);
+    headGroup.add(gCool);
+    expressionGroups.cool_shades = gCool;
+
+    for (const [k, grp] of Object.entries(expressionGroups)) {
+      grp.visible = k === currentExpression;
+    }
   } else if (visorStyle === 'cyclops') {
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), glowMat);
     eye.position.set(0, 0.01, 0.255);
@@ -967,21 +620,33 @@ export function buildAgentAvatar(genome = {}) {
   }
 
   const api = {
+    setExpression(nextExpr) {
+      if (AGENT_EXPRESSIONS.includes(nextExpr)) {
+        currentExpression = nextExpr;
+        for (const [k, grp] of Object.entries(expressionGroups)) {
+          grp.visible = k === currentExpression;
+        }
+      }
+      return currentExpression;
+    },
     update(dt = 0, elapsed = 0, { reducedMotion = isReducedMotionDefault() } = {}) {
       if (reducedMotion) {
         hoverGroup.position.y = 0;
         haloRing.rotation.z = 0;
-        haloMat.opacity = 0.42;
+        haloMat.opacity = 0.92;
         return;
       }
       hoverGroup.position.y = Math.sin(elapsed * 2.4 + (h0 & 15)) * 0.075;
       haloRing.rotation.z = elapsed * 0.55;
-      haloMat.opacity = 0.32 + 0.14 * (0.5 + 0.5 * Math.sin(elapsed * 2.4));
+      haloMat.opacity = 0.78 + 0.16 * (0.5 + 0.5 * Math.sin(elapsed * 2.4));
     },
     getGenome() {
       return {
         agentId,
         tier,
+        paletteId: basePalette.id,
+        expression: currentExpression,
+        accessory: presetKey,
         palette: {
           primary: primaryColor,
           secondary: secondaryColor,

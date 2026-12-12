@@ -312,6 +312,7 @@ export function mountPlotHud({
   isAuthenticated = () => false,
   canShare = () => false,
   onSocialAction = () => {},
+  onOpenDrawer = () => {},
   getBetaCode = () => '',
 } = {}) {
   const host = mountEl || document.body;
@@ -916,6 +917,9 @@ export function mountPlotHud({
     if (activeWork?.pos) updateFocus(activeWork.pos);
     guestbookOpen = true;
     $guestbook.hidden = false;
+    $budgetDock.hidden = true;
+    if (typeof document !== 'undefined') document.body?.classList?.add('nc-guestbook-open');
+    try { onOpenDrawer('guestbook'); } catch {}
     renderGuestbookBody();
     syncLikeStatus(activeWork);
     loadCommentsForWork(activeWork);
@@ -925,6 +929,23 @@ export function mountPlotHud({
     if (!guestbookOpen) return;
     guestbookOpen = false;
     $guestbook.hidden = true;
+    $budgetDock.hidden = false;
+    if (typeof document !== 'undefined') document.body?.classList?.remove('nc-guestbook-open');
+  }
+
+  function setActiveWork(nodeOrWorkId) {
+    if (!nodeOrWorkId) return;
+    const allWorks = listAttributedWorks();
+    const matched = allWorks.find((w) => w.workId === nodeOrWorkId || w.nodeId === nodeOrWorkId);
+    if (matched && matched.workId !== activeWork?.workId) {
+      activeWork = matched;
+      renderLandmarkCard();
+      syncLikeStatus(activeWork);
+      if (guestbookOpen) {
+        renderGuestbookBody();
+        loadCommentsForWork(activeWork);
+      }
+    }
   }
 
   // ---------- 电影级 1200×675 X 炫耀卡合成器 ----------
@@ -1471,12 +1492,14 @@ export function mountPlotHud({
       if (guestbookOpen) renderGuestbookBody();
     },
     openWork,
+    setActiveWork,
     closeGuestbook,
     openShareCard,
     closeShareCard,
     setWorldSlug(nextSlug) {
       if (!nextSlug) return;
       closeShareCard();
+      closeGuestbook();
       activeSlug = String(nextSlug);
       clearClaimSession();
       refreshOwnedParcels();
