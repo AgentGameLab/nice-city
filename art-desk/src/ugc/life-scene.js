@@ -30,7 +30,7 @@ export function displayPlan(nodes, rows, equipped, now) {
     const item = row.item;
     if (!item || (item.loanUntil && item.loanUntil <= now)) continue;
     const json = lifeNode(nodes,row);
-    if (!json || json.kind !== 'box' || json.parent || json.overrides?.visible === false) continue;
+    if (!json || json.kind !== 'box' || json.params?.haven !== undefined || json.parent || json.overrides?.visible === false) continue;
     if (item.held && row.nodeId === equipped?.id) {
       const grip = row.grips.find(g=>g.pose === equipped.pose);
       if (grip) plan.set(row.nodeId,{json,grip});

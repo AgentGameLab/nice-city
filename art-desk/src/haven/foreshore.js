@@ -1,0 +1,215 @@
+import { mulberry32 } from '../objects/generators-core.js';
+import { foliageAtlas } from './botany-atlas.js';
+
+const TAU = Math.PI * 2;
+const { cos, sin, min, max } = Math;
+const quayEnds = [3.42, 7.98];
+const inlet = [5.61, 7.98];
+
+// Each recessed wing extends from the abutment to the parcel edge. Construct
+// a north bank in metres, then turn the entire arrangement on the south bank.
+export function dressQuay(T, m, h, surface) {
+  if (!Number.isInteger(h.seed) || h.seed < 4 || h.seed > 9) return null;
+  const random = mulberry32(h.seed * 811 + 23);
+  const rand = (a, b) => a + (b - a) * random();
+  const group = new T.Group();
+  group.name = 'foreshore';
+  const south = h.seed >= 7;
+  const rock = { p: [], c: [], uv: [], index: [] };
+  const grass = { p: [], c: [], uv: [], index: [], n: [] };
+  const rushes = { p: [], c: [], uv: [], index: [], n: [] };
+  const V = (x, y, z) => new T.Vector3(x, y, z);
+  const C = hex => new T.Color(hex);
+  const vec = v => [v.x, v.y, v.z];
+  const projection = ([x, y, z]) => [x * 1.48 + z * .73, y * 1.62 - z * 1.13];
+
+  function vertex(batch, p, color, u, v, normal) {
+    batch.p.push(p.x, p.y, p.z);
+    batch.c.push(color.r, color.g, color.b);
+    batch.uv.push(u, v);
+    if (normal) batch.n.push(normal.x, normal.y, normal.z);
+    return batch.p.length / 3 - 1;
+  }
+
+  // A low fringe of reeds in the wash, broader leafy rosettes in the
+  // crevices. Keep even the outer corners of the sprays off the bridge.
+  function tuft(p, height, herb) {
+    const a = rand(0, TAU);
+    const room = min(Math.abs(p.x) - quayEnds[0], quayEnds[1] - Math.abs(p.x),
+      p.z - inlet[0], inlet[1] - p.z);
+    const breadth = min(room * .61, height * rand(.22, .55));
+    if (breadth < .033) return;
+    const span = V(cos(a) * breadth, 0, sin(a) * breadth);
+    const tip = p.clone().add(V(breadth * .39, min(3.96 - p.y, height), breadth * rand(-.37, .37)));
+    const n = V(-sin(a), rand(.83, 1.62), cos(a)).normalize();
+    const color = C(0x638a43).lerp(C(herb ? 0x9baf50 : 0xe5be76), random()).multiplyScalar(rand(.74, 1.28));
+    const shade = color.clone().multiplyScalar(.29);
+    const u = Math.floor(4 * random()) * .25, v = herb ? .75 : .5;
+    const k = vertex(grass, p.clone().sub(span), shade, u, v, n);
+    vertex(grass, p.clone().add(span), shade, u + .25, v, n);
+    vertex(grass, tip.clone().add(span), color, u + .25, v + .25, n);
+    vertex(grass, tip.clone().sub(span), color, u, v + .25, n);
+    grass.index.push(k, k + 1, k + 3, k + 3, k + 1, k + 2);
+  }
+
+  function riprap(x, z, rx, rz, height, count, plants) {
+    const cap = V(x, height, z);
+    const phase = rand(0, TAU), tilt = rand(-.27, .23);
+    const shade = C(0xb0bfcb).lerp(C(0xf1d5ac), random()).multiplyScalar(rand(.66, 1.03));
+    const moss = C(0x728840).lerp(C(0x455435), random());
+    const wet = shade.clone().multiply(C(0x82969b));
+    const edges = [];
+    const radiusX = min(rx, Math.abs(x) - quayEnds[0], quayEnds[1] - Math.abs(x));
+    const radiusZ = min(rz, z - inlet[0], inlet[1] - z);
+    for (let i = 0; i < count; i++) {
+      const a = phase + TAU * (i + rand(-.18, .18)) / count;
+      const dx = radiusX * sin(a) * rand(.79, 1), dz = radiusZ * cos(a) * rand(.77, 1);
+      const point = (r, y) => V(x + r * dx, y, z + r * dz);
+      const high = min(3.6, height + dx * tilt - dz * .22 + rand(-.075, .075));
+      const water = min(high - .17, 1.59 + dz * .05 + rand(-.055, .09));
+      const bottom = point(rand(.76, .96), rand(.32, .54));
+      const tidemark = point(1, water);
+      const shoulder = point(rand(.72, .96), water + .69 * (high - water));
+      const lip = point(rand(.42, .71), high);
+      edges.push({ bottom, tidemark, shoulder, lip });
+    }
+    const bed = V(x, .31, z);
+    const off = rand(0, 5);
+    const topUV = ([x, , z]) => [x * 1.46 + off, z * 1.46];
+    for (let j = 0; j < count; j++) {
+      const a = edges[j], b = edges[(j + 1) % count];
+      const gray = shade.clone().multiplyScalar(rand(.78, 1.03));
+      const lichen = gray.clone().lerp(moss, rand(.16, .82));
+      // The high-water stain has a lower roughness and continues underwater.
+      const bottom = wet.clone().multiplyScalar(.26);
+      const pts = [a.bottom, b.bottom, b.tidemark, a.tidemark, bed];
+      const k = rock.p.length / 3;
+      for (const [i, p] of pts.entries()) {
+        const [u, v] = projection(vec(p));
+        vertex(rock, p, i === 2 || i === 3 ? wet : bottom, u + off, v);
+      }
+      rock.index.push(k, k + 1, k + 2, k, k + 2, k + 3, k + 4, k + 1, k);
+      m.face('rock', gray.toArray(), [a.tidemark, b.tidemark, b.shoulder, a.shoulder].map(vec),
+        [.38, .42, .75, .81], off);
+      m.face('rock', lichen.toArray(), [a.shoulder, b.shoulder, b.lip, a.lip].map(vec),
+        [.71, .74, 1, .88], off);
+      m.face('rock', lichen.toArray(), [vec(cap), vec(a.lip), vec(b.lip)], [1, .87, .91], off, topUV);
+    }
+    for (let i = 0; i < plants; i++) {
+      const j = Math.floor(random() * count);
+      const edge = edges[j].lip.clone().lerp(edges[(j + 1) % count].lip, random());
+      const base = cap.clone().lerp(edge, Math.sqrt(random()));
+      base.y -= .034;
+      tuft(base, rand(.13, .64), random() > .42);
+    }
+  }
+
+  function reeds(x, z) {
+    for (let i = 0; i < 26; i++) {
+      const p = V(x + rand(-.28, .28), rand(1.13, 1.32), z + rand(-.19, .19));
+      const h = rand(.54, 1.31);
+      tuft(p, h, false);
+      if (i % 3) continue;
+      const tip = p.clone().add(V(rand(-.09, .16), h + .12, rand(-.09, .09)));
+      // Reed heads retain depth when viewed from the bridge above.
+      const r = rand(.014, .023);
+      const stem = C(0x939347), head = C(0x723b22).lerp(C(0xdaa259), random());
+      for (let wing = 0; wing < 2; wing++) {
+        const n = V(wing, .37, 1 - wing).normalize();
+        const side = V(1 - wing, 0, wing);
+        const row = (v, w, color) => {
+          const k = vertex(rushes, v.clone().addScaledVector(side, -w), color, 0, v.y, n);
+          vertex(rushes, v.clone().addScaledVector(side, w), color, 1, v.y, n);
+          return k;
+        };
+        const k = row(p, .007, stem);
+        row(tip, .004, stem);
+        row(tip.clone().add(V(0, .023, 0)), r, head);
+        row(tip.clone().add(V(.009, .142, 0)), r * .84, head);
+        row(tip.clone().add(V(.012, .181, 0)), .002, head);
+        for (let j = k; j < k + 8; j += 2) rushes.index.push(j, j + 1, j + 3, j, j + 3, j + 2);
+      }
+    }
+  }
+
+  function fenders(side, centre) {
+    const span = rand(.76, 1.04), z = rand(7.39, 7.61);
+    const timber = rand(.52, .76), iron = '#493f36';
+    const high = rand(2.94, 3.54);
+    for (const shift of [-span, span]) {
+      const x = side * (centre + shift);
+      const height = high + rand(-.14, .19);
+      const axis = rand(0, TAU);
+      m.turn('wood', timber, x, 0, z,
+        [[.37, .152, .22], [1.58, .153, .34], [1.81, .14, .78],
+          [height - .025, .139], [height, .115]], 10, axis);
+      for (const y of [1.94, height - .18]) {
+        m.turn('brass', iron, x, y, z, [[0, .148], [.084, .149]], 10, axis);
+      }
+      for (let n = 0; n < 3; n++) {
+        m.turn('wood', '#e2c28f', x, high - .48 + .038 * n, z,
+          [[0, .139], [.016, .159], [.036, .142]], 10);
+      }
+    }
+    m.box('wood', timber, side * centre, 2.26, z - .156, 2 * span + .44, .26, .163, .027);
+    m.beam('wood', timber, [side * (centre - span), 1.49, z - .185],
+      [side * (centre + span), 2.16, z - .185], .116, .129, .015);
+    const slack = rand(.19, .36);
+    const warp = t => [side * (centre + (2 * t - 1) * (span - .092)),
+      high - .43 - 4 * slack * t * (1 - t), z + .092];
+    for (let j = 0; j < 10; j++) {
+      m.beam('wood', '#e2c28f', warp(j / 10), warp((j + 1) / 10), .04, .04, .009);
+    }
+  }
+
+  m.at(0, 0, 0, south ? Math.PI : 0, () => {
+    for (const side of [-1, 1]) {
+      const postSide = h.seed !== 5 && h.seed !== 8 && side === (h.seed % 2 ? 1 : -1);
+      const focus = rand(4.53, 6.93);
+      for (let i = 0; i < 7; i++) {
+        const x = 3.91 + i * .586 + rand(-.074, .077);
+        const rise = max(0, 1 - Math.abs(x - focus) * .55);
+        const height = 2.03 + rise * rand(.72, 1.41) + rand(-.16, .13);
+        riprap(side * x, rand(6.08, 6.38), rand(.51, .86), rand(.55, .8), height, 8, 15);
+      }
+      for (let i = 0; i < 7; i++) {
+        riprap(side * rand(3.74, 7.65), rand(6.51, 7.05), rand(.28, .77),
+          rand(.39, .68), rand(1.77, 2.46), 7, 9);
+      }
+      for (let i = 0; i < 11; i++) {
+        riprap(side * rand(3.68, 7.72), rand(6.95, 7.71), rand(.17, .41),
+          rand(.18, .39), rand(1.44, 1.89), 6, 2);
+      }
+      const patches = postSide ? 2 : 4;
+      for (let i = 0; i < patches; i++) {
+        reeds(side * rand(4.03, 7.33), rand(7.09, 7.63));
+      }
+      if (postSide) fenders(side, rand(5.13, 6.25));
+    }
+  });
+
+  function add(name, batch, material) {
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.Float32BufferAttribute(batch.p, 3));
+    geometry.setAttribute('color', new T.Float32BufferAttribute(batch.c, 3));
+    geometry.setAttribute('uv', new T.Float32BufferAttribute(batch.uv, 2));
+    geometry.setIndex(batch.index);
+    if (batch.n) geometry.setAttribute('normal', new T.Float32BufferAttribute(batch.n, 3));
+    else geometry.computeVertexNormals();
+    const mesh = new T.Mesh(geometry, material);
+    mesh.name = name;
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  add('tidemark', rock, surface('rock', { vertexColors: true, roughness: .39 }));
+  const material = new T.MeshStandardNodeMaterial({
+    vertexColors: true, map: foliageAtlas(T), side: T.DoubleSide, roughness: .92, alphaTest: .31,
+  });
+  material.normalNode = T.TSL.normalViewGeometry;
+  add('reeds', grass, material);
+  add('rushes', rushes, new T.MeshStandardMaterial({
+    vertexColors: true, side: T.DoubleSide, roughness: .94,
+  }));
+  if (south) group.rotation.y = Math.PI;
+  return group;
+}

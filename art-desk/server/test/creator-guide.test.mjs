@@ -134,6 +134,17 @@ test('detached CLI, empty world, two Device Flow users, exact proposal, idempote
     return err.startsWith('ERROR') ? err : JSON.parse(out || err);
   }
   const here = ['--parcel', plot];
+  const havenGuide = await fetch(`${origin}/haven-guide.md`);
+  assert.equal(havenGuide.status, 200);
+  const producer=await fetch(`${origin}/harbor-recipe.mjs`);
+  assert.equal(producer.status,200);
+  assert.match(await producer.text(),/export function harborLots\(/);
+  assert.equal((await fetch(`${origin}/harbor-preview.mjs`)).status,404);
+  const sample = (await havenGuide.text()).match(/```json\s+([\s\S]*?)\s+```/)[1];
+  await fs.writeFile(path.join(dir, 'haven.json'), sample, 'utf8');
+  const haven = await run(alice, ['preflight', ...here, '--ops-file', 'haven.json']);
+  const components = (await (await fetch(`${origin}/gai/v5/capabilities`)).json()).haven.components;
+  assert.equal(haven.stats.parcels[plot].havenTriangles, components.lodge.triangles + components.relic.triangles);
   assert.equal((await run(alice, ['inspect', ...here])).total, 0);
   await run(alice, ['parcel', ...here]);
   const build = ['scaffold', '--template', 'district', ...here, '--out', 'ops.json', '--work', 'jet', '--allow-remix'];
@@ -170,8 +181,10 @@ test('detached CLI, empty world, two Device Flow users, exact proposal, idempote
   await run(bob, ['preflight', '--online', ...here, ...changeFile, '--out', 'next.json']);
   const change = ['commit', ...changeFile, '--base-vector-file', 'next.json'];
   assert.equal((await run(bob, change, 1)).code, 'WORK_EDIT_REQUIRES_APPROVAL');
-  const proposal = await run(bob, ['comment', '--kind', 'collab_request', '--work', 'jet', '--diff-file', 'diff.json',
-    '--body', 'Raise the pad', '--request-id', 'proposal']);
+  const propose = ['comment', '--kind', 'collab_request', '--work', 'jet', '--diff-file', 'diff.json',
+    '--body', 'Raise the pad', '--request-id', 'proposal', '--base-subject-rev'];
+  assert.equal((await run(bob, [...propose,'99'], 1)).code, 'COLLAB_BASE_CHANGED');
+  const proposal = await run(bob, [...propose, String(observed.works[0].subjectRev)]);
   const approve = `/worlds/${slug}/comments/${proposal.comment.id}/approve`;
   await post(approve, { decision: 'approved' }, bob.accessToken, 403);
   const accepted = await post(approve, { decision: 'approved' }, a.token);

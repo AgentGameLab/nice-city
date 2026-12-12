@@ -6,7 +6,7 @@ import { msg } from './fluent.js';
 import { safeFetchJson, whileSubmitting } from './request.js';
 import { localLink, openSocialPanel, receptionView } from './social-panel.js';
 import { socialText, soloCredit } from './social-text.js';
-import { canonicalJson, validateOpsBatchPayload } from '../../tools/wishdesk-contract.mjs';
+import { BUILTIN_KIND_BUDGETS, HAVEN_CAPABILITIES, PARCEL_BUDGET_LIMITS, canonicalJson, validateOpsBatchPayload } from '../../tools/wishdesk-contract.mjs';
 
 const MAX_PROPOSAL_BYTES = 256 * 1024;
 
@@ -53,21 +53,18 @@ export async function matchesGuestbookProposal(draft, hash) {
 const PARCEL_SIZE = 16;
 const SLOW_RESYNC_MS = 2400;
 
-const BUDGET_LIMITS = Object.freeze({
-  nodes: 96,
-  triangles: 25000,
-  drawCalls: 20,
-  localLights: 1,
-  behaviors: 8,
-});
+const BUDGET_LIMITS = PARCEL_BUDGET_LIMITS;
 
 const METER_SPECS = Object.freeze([
   { key: 'nodes', labelKey: 'hud.meterNodes', limit: BUDGET_LIMITS.nodes, compact: false },
   { key: 'triangles', labelKey: 'hud.meterTriangles', limit: BUDGET_LIMITS.triangles, compact: true },
   { key: 'drawCalls', labelKey: 'hud.meterDrawCalls', limit: BUDGET_LIMITS.drawCalls, compact: false },
-  { key: 'localLights', labelKey: 'hud.meterLocalLights', limit: BUDGET_LIMITS.localLights, compact: false },
+  { key: 'localLights', labelKey: 'hud.meterLocalLights', limit: BUDGET_LIMITS.dynamicLights, compact: false },
   { key: 'behaviors', labelKey: 'hud.meterBehaviors', limit: BUDGET_LIMITS.behaviors, compact: false },
+  { key: 'havenTriangles', labelKey: 'hud.meterTriangles', limit: HAVEN_CAPABILITIES.parcel.havenTriangles, compact: true, haven: true },
+  { key: 'havenDrawCalls', labelKey: 'hud.meterDrawCalls', limit: HAVEN_CAPABILITIES.parcel.havenDrawCalls, compact: false, haven: true },
 ]);
+const meterLabel = spec => spec.haven ? `Haven · ${t(spec.labelKey)}` : t(spec.labelKey);
 
 const KIND_ESTIMATE = Object.freeze({
   vehicle: { triangles: 2600, drawCalls: 4, localLights: 0 },
@@ -279,6 +276,8 @@ function computeParcelBudgetInto(runtime, gx, gz, out) {
   out.nodes = 0;
   out.triangles = 0;
   out.drawCalls = 0;
+  out.havenTriangles = 0;
+  out.havenDrawCalls = 0;
   out.localLights = 0;
   out.behaviors = 0;
 
@@ -298,10 +297,19 @@ function computeParcelBudgetInto(runtime, gx, gz, out) {
     }
 
     out.nodes += 1;
-    const b = getCachedGroupGeometryBudget(rec);
-    out.triangles += b.triangles;
-    out.drawCalls += b.drawCalls;
-    out.localLights += b.localLights;
+    const recipe = json.params?.haven;
+    if (kind === 'box' && recipe && Object.hasOwn(HAVEN_CAPABILITIES.components, recipe.kind)) {
+      const spec = HAVEN_CAPABILITIES.components[recipe.kind];
+      out.havenTriangles += spec.triangles;
+      out.havenDrawCalls += spec.drawCalls;
+      out.triangles += BUILTIN_KIND_BUDGETS.box.triangles;
+      out.drawCalls += BUILTIN_KIND_BUDGETS.box.drawCalls;
+    } else {
+      const b = getCachedGroupGeometryBudget(rec);
+      out.triangles += b.triangles;
+      out.drawCalls += b.drawCalls;
+      out.localLights += b.localLights;
+    }
     const beh = json.meta?.behaviors ?? json.behaviors;
     if (Array.isArray(beh)) out.behaviors += beh.length;
   }
@@ -418,6 +426,8 @@ export function mountPlotHud({
     nodes: 0,
     triangles: 0,
     drawCalls: 0,
+    havenTriangles: 0,
+    havenDrawCalls: 0,
     localLights: 0,
     behaviors: 0,
   };
@@ -570,11 +580,12 @@ export function mountPlotHud({
   const $shareModal = root.querySelector('[data-el="share-modal"]');
   const $shareCard = root.querySelector('[data-el="share-card"]');
 
-  // 一次性预建 5 行预算 DOM 节点，后续更新只做脏比较改 textContent / width（零 innerHTML 重建）
+  // 一次性预建预算 DOM 节点，后续更新只做脏比较改 textContent / width（零 innerHTML 重建）
   const meterRefs = METER_SPECS.map((spec) => {
-    const labelText = t(spec.labelKey);
+    const labelText = meterLabel(spec);
     const rowEl = document.createElement('div');
     rowEl.className = 'ugc-meter-row';
+    if (spec.haven) rowEl.style.display = 'none';
     rowEl.dataset.level = 'ok';
 
     const metaEl = document.createElement('div');
@@ -894,6 +905,7 @@ export function mountPlotHud({
       if (collapsed) continue;
 
       if (actual !== ref.lastActual) {
+        if (ref.spec.haven) ref.rowEl.style.display = actual ? '' : 'none';
         ref.lastActual = actual;
         ref.valEl.textContent = ref.spec.compact
           ? `${formatCompact(actual)} / ${formatCompact(ref.spec.limit)}`
@@ -1928,7 +1940,7 @@ export function mountPlotHud({
 
     for (let i = 0; i < meterRefs.length; i++) {
       const ref = meterRefs[i];
-      const lbl = t(ref.spec.labelKey);
+      const lbl = meterLabel(ref.spec);
       ref.labelEl.textContent = lbl;
       ref.trackEl.setAttribute('aria-label', lbl);
     }

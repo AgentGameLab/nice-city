@@ -1,7 +1,7 @@
 import { canonicalHash, compactCommentBlock, createUgcStore, randomToken, resolvePreferredLang, sha256Hex, truncateUtf8, UgcError } from './ugc-store.mjs';
 import { machineCapabilities } from './gai-machine.mjs';
 import { templateCapabilities } from './world-template.mjs';
-import { PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
+import { HAVEN_CAPABILITIES, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
 const MAX_BODY_BYTES = 262_144; // 256 KiB 硬上限（契约 2）
 const SSE_HEARTBEAT_MS = 15_000;
@@ -353,6 +353,7 @@ import { msg as localizedMail } from '../../src/ugc/fluent.js';
 export function createUgcRouter({ store: providedStore, vaultSink = null, readBody = null, broadcastPublic = null, ...storeOptions } = {}) {
   const store = providedStore || createUgcStore({ ...storeOptions, vaultSink });
   const capabilities = machineCapabilities(PACK_CAPABILITIES);
+  capabilities.haven = HAVEN_CAPABILITIES;
   capabilities.clock = {read:'worlds/{slug}/clock',schedule:'worlds/{slug}/clock',ownerOnly:true,forecastCycles:3,version:1};
   Object.assign(capabilities, templateCapabilities(store.publicFeatures().selfServeWorlds));
   const sseClients = new Set();
@@ -1057,6 +1058,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
                     body: data.body,
                     proposedDiff: data.proposedDiff ?? null,
                     proposedDiffHash: data.proposedDiffHash ?? data.proposed_diff_hash ?? null,
+                    baseSubjectRev: data.baseSubjectRev,
                     requestId: data.requestId ?? null,
                   });
                   const query = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;

@@ -27,6 +27,7 @@ const EXCLUDED_SEGMENT_NAMES = new Set([
   '.git',
   '.tmp',
   '.claude',
+  '.visual-comparison.json',
   'node_modules',
   'teardown-vault',
   'polyfork',

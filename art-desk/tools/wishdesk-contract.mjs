@@ -50,6 +50,28 @@ export const CHUNK_BUDGET_LIMITS = Object.freeze({
   dynamicLights: 2,
 });
 
+const havenComponent = (size, triangles, drawCalls) =>
+  Object.freeze({ size: Object.freeze(size), triangles, drawCalls });
+export const HAVEN_CAPABILITIES = Object.freeze({
+  format: 'nc-haven/1', hostKind: 'box', guide: '/haven-guide.md',
+  minScale: 0.25, maxScale: 1.6,
+  parcel: Object.freeze({ havenTriangles: 110000, havenDrawCalls: 80 }),
+  chunk: Object.freeze({ havenTriangles: 900000, havenDrawCalls: 720 }),
+  components: Object.freeze({
+    lodge: havenComponent([10,12,10], 48000, 28),
+    house: havenComponent([8,12,8], 21000, 24),
+    spire: havenComponent([7,20,7], 26000, 24),
+    grove: havenComponent([10,13,10], 22000, 12),
+    crag: havenComponent([14,12,14], 22000, 10),
+    garden: havenComponent([5,2.5,3], 10000, 12),
+    bridge: havenComponent([7,7,16], 32000, 14),
+    quay: havenComponent([16,4,16], 18000, 14),
+    boat: havenComponent([4,7,10], 15000, 18),
+    relic: havenComponent([1.5,2,1.5], 5000, 10),
+    basin: havenComponent([1,1,1], 1200, 3),
+  }),
+});
+
 const BEHAVIORS = new Set(ALLOWED_BEHAVIOR_TYPES);
 const BUILTIN_KINDS = new Set(BUILTIN_PUBLIC_KINDS);
 const WORLD_BACKDROP_KINDS = new Set(['terrain', 'ground']);
@@ -65,6 +87,8 @@ const LIMITS = [
   ['triangles', CHUNK_BUDGET_LIMITS.triangles, 'CHUNK_TRIANGLE_LIMIT_EXCEEDED'],
   ['drawCalls', CHUNK_BUDGET_LIMITS.drawCalls, 'CHUNK_DRAW_CALL_LIMIT_EXCEEDED'],
   ['dynamicLights', CHUNK_BUDGET_LIMITS.dynamicLights, 'CHUNK_LIGHT_LIMIT_EXCEEDED'],
+  ['havenTriangles', HAVEN_CAPABILITIES.chunk.havenTriangles, 'CHUNK_HAVEN_TRIANGLE_LIMIT_EXCEEDED'],
+  ['havenDrawCalls', HAVEN_CAPABILITIES.chunk.havenDrawCalls, 'CHUNK_HAVEN_DRAW_CALL_LIMIT_EXCEEDED'],
 ];
 const PARCEL_LIMITS = [
   ['nodes', PARCEL_BUDGET_LIMITS.nodes, 'PARCEL_NODE_LIMIT_EXCEEDED'],
@@ -72,6 +96,8 @@ const PARCEL_LIMITS = [
   ['drawCalls', PARCEL_BUDGET_LIMITS.drawCalls, 'PARCEL_DRAW_CALL_LIMIT_EXCEEDED'],
   ['dynamicLights', PARCEL_BUDGET_LIMITS.dynamicLights, 'PARCEL_LIGHT_LIMIT_EXCEEDED'],
   ['behaviors', PARCEL_BUDGET_LIMITS.behaviors, 'PARCEL_BEHAVIOR_LIMIT_EXCEEDED'],
+  ['havenTriangles', HAVEN_CAPABILITIES.parcel.havenTriangles, 'PARCEL_HAVEN_TRIANGLE_LIMIT_EXCEEDED'],
+  ['havenDrawCalls', HAVEN_CAPABILITIES.parcel.havenDrawCalls, 'PARCEL_HAVEN_DRAW_CALL_LIMIT_EXCEEDED'],
 ];
 const ZERO_VEC3 = Object.freeze([0, 0, 0]);
 const ONE_VEC3 = Object.freeze([1, 1, 1]);
@@ -224,6 +250,62 @@ const packKeys = (obj, keys) => record(obj) && Object.keys(obj).every(k => keys.
 const validTriplet = (v, min, max) => vector(v) && v.every(x => inRange(x, min, max));
 const packColor = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 
+// Only client-shipped geometry can use this reserve. No meshes, material
+// resolvers, URLs or caller-supplied cost/extent estimates enter the recipe.
+export function inspectHaven(params) {
+  const { components, minScale, maxScale } = HAVEN_CAPABILITIES;
+  const recipe = params?.haven;
+  const fail = (code, ...path) => ({ ok: false, code, path });
+  if (!packKeys(params, ['size','haven']) || !packKeys(recipe, ['kind','seed','tint'])) {
+    return fail('HAVEN_SCHEMA');
+  }
+  if (typeof recipe.kind !== 'string' || !Object.hasOwn(components, recipe.kind)) {
+    return fail('HAVEN_KIND', 'haven', 'kind');
+  }
+  if (!count(recipe.seed)) return fail('HAVEN_SEED', 'haven', 'seed');
+  if (!packColor(recipe.tint)) return fail('HAVEN_TINT', 'haven', 'tint');
+  const { size, triangles, drawCalls } = components[recipe.kind];
+  if (!vector(params.size) || !params.size.every((v,i) => inRange(v, size[i]*minScale, size[i]*maxScale))) {
+    return fail('HAVEN_SIZE', 'size');
+  }
+  return { ok: true, cost: { triangles, drawCalls, dynamicLights: 0 } };
+}
+
+// An admitted footprint cannot overlap a second parcel, so even a quay
+// touching a 64 m boundary has exactly one chunk to debit. Angles match
+// SceneRuntime (degrees). Animated rotations reserve their swept radius.
+export function inspectHavenNode(node) {
+  if (node?.kind !== 'box') return { ok: false, ...issue('HAVEN_SCHEMA', ['kind']) };
+  const result = inspectHaven(node.params);
+  if (!result.ok) return { ...result, path: ['params', ...result.path] };
+  const { p, r = ZERO_VEC3, s = ONE_VEC3 } = node.transform ?? {};
+  if (node.parent != null || node.position !== undefined || node.overrides?.motion != null ||
+      !packKeys(node.transform, ['p','r','s']) || !vector(p) || !p.every(x => Math.abs(x) <= 1e6) ||
+      !vector(s) || !s.every(x => x === 1) || !vector(r) || r[0] !== 0 || r[2] !== 0 || Math.abs(r[1]) > 1e6) {
+    return { ok: false, code: 'HAVEN_TRANSFORM', path: ['transform'] };
+  }
+  const cell = PARCEL_CELL_SIZE_M;
+  const gx = Math.floor(p[0]/cell), gz = Math.floor(p[2]/cell);
+  if (!text(node.meta?.workId) || node.meta?.parcelId !== `p_${gx}_${gz}`) {
+    return { ok: false, code: 'HAVEN_BINDING', path: ['meta'] };
+  }
+  const [w, h, d] = node.params.size;
+  const yaw = r[1] * Math.PI / 180;
+  const c = Math.abs(Math.cos(yaw)), a = Math.abs(Math.sin(yaw));
+  let dx = (c*w + a*d)/2, dz = (a*w + c*d)/2;
+  for (const b of Array.isArray(node.meta.behaviors) ? node.meta.behaviors : []) {
+    if (b?.type === 'toggle_door' || (b?.type === 'reaction' && b.turn) || b?.type === 'hover_spin') {
+      const tilt = b.type === 'hover_spin' && ['x','z'].includes(b.axis);
+      dx = dz = Math.max(dx, dz, Math.hypot(w/2, d/2, tilt ? h : 0));
+    }
+  }
+  if (Math.abs(p[0] - (gx+.5)*cell) + dx > cell/2 + 1e-9 ||
+      Math.abs(p[2] - (gz+.5)*cell) + dz > cell/2 + 1e-9) {
+    return { ok: false, code: 'HAVEN_BOUNDS', path: ['transform','p'] };
+  }
+  return result;
+}
+
 export function inspectAssembly(params) {
   const limit = PACK_CAPABILITIES;
   const pack = params?.pack;
@@ -363,7 +445,7 @@ export function inspectLifeNode(node) {
   let portable = null;
   if (wearable.length) {
     const size = node.params?.size, scale = node.transform?.s ?? node.transform?.scale ?? [1,1,1];
-    if (node.kind !== 'box' || !positiveVec(size) || !positiveVec(scale) ||
+    if (node.kind !== 'box' || node.params?.haven !== undefined || !positiveVec(size) || !positiveVec(scale) ||
         wearable.length !== grips.length || grips.some(g => g.cap !== 1) || slots != null) return gripFail;
     const triangles = node.params?.pack === undefined ? BUILTIN_KIND_BUDGETS.box.triangles : inspectAssembly(node.params).cost?.triangles;
     if (!Number.isSafeInteger(triangles) || triangles > LIFE_LIMITS.itemTriangles) return gripFail;
@@ -593,7 +675,12 @@ function computeNodeChunkRange(node, asset) {
   return { cx0, cz0, cx1, cz1, px: position[0], pz: position[2] };
 }
 
-function addChunkBudget(chunks, chunkId, triangles, drawCalls, dynamicLightCount) {
+function addHavenBudget(budget, cost) {
+  budget.havenTriangles = (budget.havenTriangles || 0) + cost.triangles;
+  budget.havenDrawCalls = (budget.havenDrawCalls || 0) + cost.drawCalls;
+}
+
+function addChunkBudget(chunks, chunkId, triangles, drawCalls, dynamicLightCount, havenCost) {
   let budget = chunks.get(chunkId);
   if (!budget) {
     budget = { nodes: 0, triangles: 0, drawCalls: 0, dynamicLights: 0 };
@@ -603,6 +690,7 @@ function addChunkBudget(chunks, chunkId, triangles, drawCalls, dynamicLightCount
   budget.triangles += triangles;
   budget.drawCalls += drawCalls;
   budget.dynamicLights += dynamicLightCount;
+  if (havenCost) addHavenBudget(budget, havenCost);
 }
 
 // M0+ manifests use flat world-space nodes. Geometry bounds and budget estimates
@@ -757,7 +845,15 @@ export function validateSceneGeometry(scene, options = {}, assets = null) {
       }
     }
     let bounds = asset;
-    if (kind === 'box' && node.params?.pack !== undefined) {
+    let havenCost;
+    if (node.params?.haven !== undefined) {
+      const result = inspectHavenNode(node);
+      if (!result.ok) {
+        errors.push(issue(result.code, ['nodes', String(i), ...result.path]));
+        continue;
+      }
+      havenCost = result.cost;
+    } else if (kind === 'box' && node.params?.pack !== undefined) {
       const result = inspectAssembly(node.params);
       if (!result.ok) {
         errors.push(issue(result.code, ['nodes', String(i), 'params', 'pack', ...result.path]));
@@ -790,7 +886,7 @@ export function validateSceneGeometry(scene, options = {}, assets = null) {
       continue;
     }
     if (range.cx0 === range.cx1 && range.cz0 === range.cz1) {
-      addChunkBudget(chunks, `c_${range.cx0}_${range.cz0}`, cost.triangles, cost.drawCalls, dynamicLightCount);
+      addChunkBudget(chunks, `c_${range.cx0}_${range.cz0}`, cost.triangles, cost.drawCalls, dynamicLightCount, havenCost);
     } else {
       for (let cx = range.cx0; cx <= range.cx1; cx++) {
         for (let cz = range.cz0; cz <= range.cz1; cz++) {
@@ -813,6 +909,7 @@ export function validateSceneGeometry(scene, options = {}, assets = null) {
         parcelBudget.drawCalls += cost.drawCalls;
         parcelBudget.dynamicLights += dynamicLightCount;
         parcelBudget.behaviors += nodeBehaviorCount(node);
+        if (havenCost) addHavenBudget(parcelBudget, havenCost);
       }
     }
   }

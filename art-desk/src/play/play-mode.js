@@ -166,6 +166,26 @@ export function createPlayMode({
   let lastBubbleText = '';
   let lastAttrId = null;
   let snapWalk = false;
+  let onDeck = null, eyeView = false, pitch = 0, stride = 0;
+  // A map may supply traversable decks, but never gets control of the camera.
+  // Only a visitor requesting the immersive view opts in to the arrival pose.
+  function walkDeck(deck, point) {
+    onDeck = deck;
+    eyeView = !!deck;
+    if (!deck || !point) return;
+    flushDirtyNodes();
+    const {x,z,yaw} = point;
+    const y=deck(x,z);
+    if (!Number.isFinite(y) || queryNearbyColliders(x,z).some(c=>blocks(c,x,y,z,.5,1.85))) return;
+    if (mode!=='walk') setMode('walk');
+    Object.assign(state,{x,y,z,yaw,grounded:true,speed:0,vy:0});
+    snapWalk = true;
+  }
+  function panWalk(dx,dy) {
+    if (!eyeView || mode!=='walk') return;
+    state.yaw-=dx*.004;
+    pitch=clamp(pitch-dy*.003,-1.25,1.22);
+  }
   let arrivalFocus = null;
   const boardReach = 5.5;
   let lastNightFactor = -1;
@@ -510,6 +530,8 @@ export function createPlayMode({
     if (json.kind === 'terrain' || json.kind === 'group' || json.kind === 'path' || json.kind === 'scatter' || json.kind === 'fx') return;
     if (id === drivenNodeId || behaviors.some(b => b?.type === 'checkpoint_collect')) return;
     const jumpBeh = behaviors.find((b) => b?.type === 'jump_pad');
+    const hulls=rec.content?.userData.hulls;
+    if (hulls?.length===0) return;
     if (rec.content?.userData.proxy) {
       rec.content.updateWorldMatrix(true, false);
       _tmpBox.copy(rec.content.userData.proxy).applyMatrix4(rec.content.matrixWorld);
@@ -522,6 +544,10 @@ export function createPlayMode({
     const entry = {
       id,
       box: _tmpBox.clone(),
+      hulls: hulls?.map(h => {
+        const shape = new THREE.Box3(new THREE.Vector3(h.minX,0,h.minZ), new THREE.Vector3(h.maxX,3.5,h.maxZ));
+        return shape.applyMatrix4(rec.content.matrixWorld);
+      }),
       // Fabric canopies have two narrow posts with walkable space in between.
       awning: json.kind === 'arch' && json.params?.preset === 'awning',
       isJumpPad: Boolean(jumpBeh),
@@ -720,6 +746,8 @@ export function createPlayMode({
     if (y + height <= box.min.y + lift || y >= box.max.y + lift - 0.35
       || x <= box.min.x - radius || x >= box.max.x + radius
       || z <= box.min.z - radius || z >= box.max.z + radius) return false;
+    if (col.hulls) return col.hulls.some(b=>x>b.min.x-radius && x<b.max.x+radius &&
+      z>b.min.z-radius && z<b.max.z+radius && y+height>b.min.y && y<b.max.y);
     if (!col.awning) return true;
     return Math.min(Math.abs(box.min.x - x), Math.abs(box.max.x - x)) < radius + 0.1
       && Math.min(Math.abs(box.min.z - z), Math.abs(box.max.z - z)) < radius + 0.1;
@@ -1135,12 +1163,14 @@ export function createPlayMode({
       state.yaw += turn * 2.5 * dt;
     } else {
       // Walk 模式
-      const moveSpd = sprint ? 11.5 : 6.4;
-      state.yaw += turn * 2.5 * dt;
+      const moveSpd = eyeView ? (sprint ? 5.1 : 2.72) : (sprint ? 11.5 : 6.4);
+      state.yaw += turn * (eyeView ? 1.68 : 2.5) * dt;
       state.speed = fwd * moveSpd;
       const nextX = state.x + Math.sin(state.yaw) * state.speed * dt;
       const nextZ = state.z + Math.cos(state.yaw) * state.speed * dt;
-      let blocked = false;
+      const fromY=onDeck?.(state.x,state.z),toY=onDeck?.(nextX,nextZ);
+      let blocked = fromY!=null &&
+        (toY==null || Math.abs(toY-fromY)>.42);
       const nearbyWalk = queryNearbyColliders(nextX, nextZ);
       for (let i = 0; i < nearbyWalk.length; i++) {
         const col = nearbyWalk[i];
@@ -1248,6 +1278,15 @@ export function createPlayMode({
       if (Math.hypot(camera.position.x - state.x, camera.position.z - state.z) < 1.85) humanAvatar.visible = false;
     }
     orbit.target.lerp(_lookGoal, camSmooth);
+    if (mode==='walk' && eyeView) {
+      humanAvatar.visible=false;
+      const moving=state.grounded && !restSeat && !reducedMotion();
+      stride+=Math.abs(state.speed)*dt*3.3;
+      const sway=moving?Math.min(1,Math.abs(state.speed)*.4)*.021:0;
+      camera.position.set(state.x,state.y+eye+.13+Math.sin(stride*2)*sway,state.z);
+      orbit.target.set(state.x+Math.sin(state.yaw)*Math.cos(pitch)*4,
+        camera.position.y+Math.sin(pitch)*4,state.z+Math.cos(state.yaw)*Math.cos(pitch)*4);
+    }
     camera.lookAt(orbit.target);
 
     // 更新底部 HUD 读数（脏检查零冗余 DOM 写入）
@@ -1351,6 +1390,8 @@ export function createPlayMode({
 
   return {
     beginWalk,
+    walkDeck, panWalk, inFirstPerson:()=>eyeView && mode==='walk',
+    toggleEyes:()=>{ if(onDeck){eyeView=!eyeView;snapWalk=true;} },
     visit,
     focusOnFoot,
     getMode: () => mode,

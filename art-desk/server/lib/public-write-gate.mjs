@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
-import { checkSignalCounts } from '../../tools/wishdesk-contract.mjs';
+import { checkSignalCounts, HAVEN_CAPABILITIES, TERRAIN_GRID_LIMIT, validateSceneGeometry } from '../../tools/wishdesk-contract.mjs';
 import { readFileSync } from 'node:fs';
 import {
   compileTrustedCatalog, validateParcelSceneManifest, CHUNK_BUDGET_LIMITS, PARCEL_BUDGET_LIMITS,
 } from './public-asset-gate.mjs';
 import { worldToParcelCell } from './spatial.mjs';
-import { TERRAIN_GRID_LIMIT } from '../../tools/wishdesk-contract.mjs';
 
 // Bundled CC0 inventory in assets/kaykit-CREDITS.md. Never use submitted provenance.
 const sources = {
@@ -42,12 +41,36 @@ export function patchNode(prev, patch) {
 }
 
 const vector = v => Array.isArray(v) && v.length === 3 && v.every(x => Number.isFinite(x) && Math.abs(x) <= 1e6);
-const labels = { nodes: 'NODE', triangles: 'TRIANGLE', drawCalls: 'DRAW_CALL', dynamicLights: 'LIGHT', behaviors: 'BEHAVIOR' };
+const labels = { nodes: 'NODE', triangles: 'TRIANGLE', drawCalls: 'DRAW_CALL', dynamicLights: 'LIGHT', behaviors: 'BEHAVIOR',
+  havenTriangles: 'HAVEN_TRIANGLE', havenDrawCalls: 'HAVEN_DRAW_CALL' };
+const parcelLimits = Object.entries({ ...PARCEL_BUDGET_LIMITS, ...HAVEN_CAPABILITIES.parcel });
+const chunkLimits = Object.entries({ ...CHUNK_BUDGET_LIMITS, ...HAVEN_CAPABILITIES.chunk });
+const hasHaven = node => node?.params?.haven !== undefined;
 
 // Store-local, rebuilt lazily after restart. Stage deltas without mutating the live index.
 export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError, validCell, boundedId, machines, life }) {
   const worlds = new Map();
   const reject = (code, details, status = 422) => { throw new UgcError(status, code, code, details); };
+  // Private and team studios do not run the public catalog/parcel gate. Still
+  // validate the resulting recipes there, including a remix or a size-only edit.
+  function checkStudioHaven(slug, ops) {
+    const changes = new Map();
+    for (const op of ops) {
+      const id = op.op === 'add' ? op.node?.id :
+        op.op === 'replace' ? op.id || op.node?.id : op.id || op.nodeId;
+      const prev = changes.has(id) ? changes.get(id) : state.nodes.get(`${slug}:${id}`);
+      const next = ['remove','delete'].includes(op.op) ? null :
+        ['add','replace'].includes(op.op) ? op.node : prev && patchNode(prev, op.patch || op.value || {});
+      changes.set(id, next);
+    }
+    const nodes = [...changes.values()].filter(hasHaven);
+    if (!nodes.length) return;
+    for (const list of worldChunkNodes.get(slug)?.values() || []) {
+      for (const node of list) if (hasHaven(node) && !changes.has(node.id)) nodes.push(node);
+    }
+    const { errors } = validateSceneGeometry({ nodes }, { enforceParcelBudget: true });
+    if (errors.length) reject(errors[0].code, { errors });
+  }
   return function preflight(world, ops, actor, { grant, revert, remix, principal } = {}) {
     if (world.mode !== 'open') {
       if (ops.some(op => [op.node?.meta,(op.patch || op.value)?.meta].some(m=>m?.grips != null || m?.slots != null))) {
@@ -56,6 +79,7 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
       if (ops.some(op => op.node?.meta?.machine != null || (op.patch || op.value)?.meta?.machine != null)) {
         reject('POLICY_DENIED', {}, 403);
       }
+      checkStudioHaven(world.slug, ops);
       return () => {};
     }
     const { slug } = world;
@@ -117,7 +141,10 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
           (!v || typeof v !== 'object' || Array.isArray(v)))) reject('INVALID_SCENE_NODE');
         if (node.overrides?.pbrMaps || node.params?.pbrMaps) reject('FORBIDDEN_ASSET_REFERENCE');
         if (!node.kind) reject('NODE_KIND_NOT_ALLOWED');
-        if (node.kind === 'box' && node.params?.size !== undefined &&
+        if (hasHaven(node) && !state.parcelCells.has(`${slug}:${parcelId}`)) {
+          reject('PARCEL_EDIT_FORBIDDEN', { parcelId }, 403);
+        }
+        if (node.kind === 'box' && !hasHaven(node) && node.params?.size !== undefined &&
           (!vector(node.params.size) || node.params.size.some(x => x < 0.02 || x > 20))) reject('BOX_SIZE_EXPECTED');
         const params = node.params || {};
         if (node.kind === 'sign' && params.emissive !== undefined && typeof params.emissive !== 'boolean') {
@@ -146,7 +173,9 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
           }
         }
       }
-      const flat = { ...node, parent: null, transform: { ...node.transform, p, s }, meta: { ...node.meta, parcelId } };
+      // Never fill in a missing binding or erase a parent on a root-only recipe.
+      const flat = hasHaven(node) ? { ...node } :
+        { ...node, parent: null, transform: { ...node.transform, p, s }, meta: { ...node.meta, parcelId } };
       if (node.kind === 'lamp') flat.params = { ...node.params, light: true, emissiveOnly: false };
       const { stats, errors } = validateParcelSceneManifest({ nodes: [flat] }, null, null, { compiledCatalog });
       if (node.meta?.machine && stats.parcels?.[parcelId]) stats.parcels[parcelId].behaviors++;
@@ -200,6 +229,7 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
       if (prev && workId && !work && !changes.has(id)) reject('WORK_EDIT_REQUIRES_APPROVAL', {}, 403);
       if (grant && workId !== grant.workId) reject('COLLAB_WORK_SCOPE_MISMATCH');
       if (work && work.ownerId !== owner) reject('WORK_EDIT_REQUIRES_APPROVAL', {}, 403);
+      if (work && hasHaven(next) && next.meta?.parcelId !== work.parcelId) reject('HAVEN_BINDING', { nodeId:id });
       if (next && next.meta?.workId !== workId) reject('WORK_BINDING_IMMUTABLE');
       if (grant && (op.node?.meta?.allowRemix !== undefined || patch.meta?.allowRemix !== undefined)) {
         reject('REMIX_POLICY_FORBIDDEN', {}, 403);
@@ -252,7 +282,7 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
         continue;
       }
       const parcel = id.startsWith('p_');
-      for (const [key, limit] of Object.entries(parcel ? PARCEL_BUDGET_LIMITS : CHUNK_BUDGET_LIMITS)) {
+      for (const [key, limit] of parcel ? parcelLimits : chunkLimits) {
         if (total[key] > limit && total[key] > (cache.totals.get(id)?.[key] || 0)) {
           reject(`${parcel ? 'PARCEL' : 'CHUNK'}_${labels[key]}_LIMIT_EXCEEDED`,
             { [parcel ? 'parcelId' : 'chunkId']: id, limit, actual: total[key] });

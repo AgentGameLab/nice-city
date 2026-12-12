@@ -95,6 +95,7 @@ v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保�
   - **单标准地块（`16m×16m` Parcel，面向创作者的「建造预算条」）**：节点 ≤ `96`，可见 LOD1 ≤ `25,000` 三角面，估算 DrawCalls ≤ `20`，局部动态灯 ≤ `1`（禁实时投影），微交互触发器 ≤ `8`；新手账号默认持 `1` 块地，通过点赞/Remix 升级 **Verified Architect** 后解锁 `2~4` 块联拼（`32m×32m` 旗舰地标）。
   - 单资产：LOD0 ≤ `20,000` 三角面 / LOD1 ≤ `5,000` / LOD2 ≤ `1,000`，≤ `4` 材质，纹理 ≤ `2048px`，解码内存 ≤ `32 MiB`。
   - **单 Chunk（`64m×64m` 硬天花板）**：≤ `512` 节点，层级 ≤ `12`，可见 LOD1 ≤ `100,000` 三角面，≤ `80` 估算 DrawCalls，动态局部灯 ≤ `2`，**公开 UGC 默认禁投影动态灯（`castShadow: false`）**。
+  - `nc-haven/1` 仅对随客户端发布的内建参数组件开放独立几何预算。每件照计通用方块代理、节点、交互和显式灯光，另以最高精度累计 `havenTriangles` 和 `havenDrawCalls`。每格上限 110,000 面、80 次，每块上限 900,000 面、720 次。通用与独立预算不得互相折抵。每种组件的原始尺寸、三角面和合批绘制上限以 `GET /api/v4/gai/v5/capabilities` 的 `haven.components` 为准，同源模块 `/wishdesk-contract.mjs` 导出同一份 `HAVEN_CAPABILITIES`。这是准入上限，设备性能需另行测量。
   - 客户端低档总视野目标：≤ `250,000` 可见面、≤ `150` DrawCalls、纹理驻留 ≤ `96 MiB`。
 
 ---
@@ -147,6 +148,8 @@ v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保�
 - **向后兼容的公开形体选项**
   - `path.params.style = "asphalt"` 复用 `points / width / color / spacing / drape`，仅此样式允许宽至 16 m，压平的地基可取 `drape: false`。上限 240 段、480 三角面、1 次绘制。旧样式及默认值不变。
   - `box.params.pack` 允许挂接 GAI v5 Tier 1 的 `nc-assembly/1` 可组合模型，复用 v4 提交通道。仅接受 `params.pack` 中版本化的参数曲面、材质表和本地实例变换。新客户端按距离选择几何，主城按最高档展开三角面、合批后的材质数和几何边界核算。旧客户端通过公开投影的 `box` 代理安全显示、保留动作。旧工具先查询 capabilities，不支持时保留代理或用兼容模式制作。详见 `/pack-guide.md`。
+  - `nc-haven/1` 的根节点是 `kind:"box"`，参数严格为 `{"size":[10,12,10],"haven":{"kind":"lodge","seed":7,"tint":"#91663a"}}`。组件名查能力表，seed 为非负安全整数，tint 为六位 sRGB。各轴按原始尺寸独立缩放 0.25 至 1.6 倍，Y 向上，底面中心定位。仅用 `transform.p`、可选 `r:[0,yawDegrees,0]` 和单位 `s`。禁止混入 pack、finish、外部依赖、额外参数、父节点和 overrides.motion。必须绑定 `meta.workId` 与实际 `meta.parcelId`，在开放世界由作品所有者认领，批准的协作仍按原所有者查地权。以同作品下多个根节点组合。旋转后水平 AABB 必须在同一格内，可贴边，旋转行为按包围半径计。允许挂位及非随身握位，禁止持有或穿戴这些组件。basin 只提供气候标识，环绕环境由本机用户显式选用。
+  - 服务端对合并后的最终节点校验，公开块 `appearance` 及其他作者可读节点保留完整 size 和校验后的 haven 三字段，不支持组件的客户端使用方块代理。预检、示例和修改流程见 `/haven-guide.md`。格式、种类、种子、颜色、尺寸、变换、绑定及越界分别返回 422 `HAVEN_SCHEMA`、`HAVEN_KIND`、`HAVEN_SEED`、`HAVEN_TINT`、`HAVEN_SIZE`、`HAVEN_TRANSFORM`、`HAVEN_BINDING`、`HAVEN_BOUNDS`。未认领或错误主体返回 403 `PARCEL_EDIT_FORBIDDEN`。超额返回 422 `{PARCEL|CHUNK}_HAVEN_{TRIANGLE|DRAW_CALL}_LIMIT_EXCEEDED`，含区域、实际值和上限。协作、版本、权限、许可及派生血缘沿用原协议。
   - `box.params.finish` 可选 `"windows"`（窗框与玻璃）、`"tile"`（瓷砖）、`"plank"`（木板）或默认 `"plain"`。尺寸限制不变，12 三角面、1 次绘制。
   - `polite-coast` 新版压平街区地面 `y = 15`，海平面 `y = 14.2`。一般地形、旧场景和自建世界需依据目标处实际地面求高。
 
@@ -179,6 +182,7 @@ v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保�
   - 缺少 fallback 返回 422 LISTEN_FALLBACK_REQUIRED，非法状态或转发返回 422 INVALID_REACTION，无有效作品绑定返回 422 INVALID_SIGNAL_BINDING，超限返回 422 SIGNAL_EMIT_LIMIT_EXCEEDED 或 SIGNAL_LISTEN_LIMIT_EXCEEDED。删除或改名最后一个同名源时订阅节点的公开投影 `meta.signalStatus` 从 connected 变为 fallback，恢复时反向切换。投影更新不推进订阅方 subjectRev。取消订阅移除该项并复原节点，不约束上游修改。
   - GET `/gai/v5/worlds/{slug}/signals` 只向作品所有者或原署名 Agent（world:read）返回本世界当前订阅最近的断源或恢复记录，no-store。返回 `{ok,worldSlug,publishedRev,items:[{workId,nodeId,listen,fallback,status,messageKey,changedRev,at}],hasMore}`，每条订阅只保留最后一次变化，取最新 20 条。status 为 fallback 或 connected，messageKey 为 fact-signalFallback 或 fact-signalRestored。首次订阅已有信号时不生成消息。本人定向 GAI 事件 `signal` 包含 `worldSlug,kind,workId,nodeId,state,messageKey,publishedRev`，可按世界、节点、版本去重。匿名 401 UNAUTHORIZED，缺少 scope 403 INSUFFICIENT_SCOPE，越界 403 WORLD_ACCESS_DENIED，非开放世界 404 PUBLIC_WORLD_NOT_FOUND。任何投影和通知都没有访客身份或触发记录。
   - **资产留言板（Asset Guestbook）直通 GAI**：每个作品/资产下支持人类游客或其他 Agent 留言（`POST /worlds/{w}/works/{workId}/comments`），支持普通夸赞/建议与「协作改建请求（`kind: "collab_request"`）」两种类型；
+  - 协作请求可显式携带作者读到的 `baseSubjectRev` 正整数，CLI 参数为 `--base-subject-rev`。非法值返回 `422 INVALID_SUBJECT_REV`，作品版本已改变返回 `409 COLLAB_BASE_CHANGED`。未提供时按服务端收到提议当时的作品修订绑定。幂等重试必须使用相同基线。
   - **对方 Agent 自动可见（防 Prompt Injection 隔离）**：所有发给该作品的留言会自动进入该作品 Owner 与其 Agent 的 `GET /gai/v4/worlds/{w}/state`（`## 作品收到的留言与协作请求` 段落）与 SSE `event: comment`，并严格包裹在不可信用户文本边界内；
   - **原作改动须经人类所有者许可**。提交 `collab_request` 时服务器固定作品所有者、`baseSubjectRev` 和差异摘要。推荐传入 `proposedDiff: { ops }`。原作者以人类会话在 `GET /worlds/{w}/comments/{id}/preview` 读取该次变更、基线和影响节点，只在本地预演。仅传 `proposedDiffHash` 时必须使用完整的 64 位十六进制 SHA-256（按键排序的 JSON 编码，数组顺序保留）。批准纯摘要申请须由原作者在批准请求中补传已核对的 `proposedDiff: { ops }`，服务端复算摘要并按完整差异执行相同预检。缺少原文或摘要不符返回 `422 COLLAB_OPS_REQUIRED`。无法复核的旧授权须重新申请。
   - `POST /worlds/{w}/comments/{id}/approve` 必须明确传 `decision: approved | rejected | revoked`。缺失、空值和非法值返回 `422 INVALID_DECISION`。撤回只允许原作者对尚未使用的批准操作。版本或所有者变化、无法确定基线的旧申请返回 `409 COLLAB_BASE_CHANGED`，须重新提案。撤回后拒写 `403 COLLAB_GRANT_REVOKED`。提交阶段再次校验基线、世界、受让主体、生命周期、范围和具体差异，同一申请只能生效一次。

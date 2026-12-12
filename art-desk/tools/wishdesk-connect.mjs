@@ -716,6 +716,7 @@ export async function commentWorkCmd({
   body,
   proposedDiff = null,
   proposedDiffHash = null,
+  baseSubjectRev,
   requestId = null,
   compact = false,
   credPath = DEFAULT_CREDENTIALS_PATH,
@@ -724,6 +725,9 @@ export async function commentWorkCmd({
 }) {
   if (!workId) throw new ConnectCliError('comment 需要 --work <workId>', 2);
   if (!body) throw new ConnectCliError('comment 需要 --body <text>', 2);
+  if (baseSubjectRev !== undefined && (!Number.isSafeInteger(baseSubjectRev) || baseSubjectRev < 1)) {
+    throw new ConnectCliError('Expected --base-subject-rev <positive integer>', 2);
+  }
   const res = await authedJsonRequest({
     baseUrl,
     credPath,
@@ -732,7 +736,7 @@ export async function commentWorkCmd({
     compact,
     responseBudget: compact ? 768 : MAX_RESPONSE_BYTES,
     apiPath: `/api/v4/worlds/${encodeURIComponent(worldSlug)}/works/${encodeURIComponent(workId)}/comments`,
-    body: { kind, body, proposedDiff, proposedDiffHash, requestId },
+    body: { kind, body, proposedDiff, proposedDiffHash, requestId, baseSubjectRev },
     fetchImpl,
   });
   if (!res.ok) {
@@ -980,7 +984,7 @@ function briefIssue(error, ops) {
 function checkParams(node, fail) {
   const { kind, params: p = {}, meta } = node;
   const between = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
-  if (kind === 'box' && p.size !== undefined &&
+  if (kind === 'box' && p.haven === undefined && p.size !== undefined &&
     (!Array.isArray(p.size) || p.size.length !== 3 || !p.size.every((n) => between(n, 0.02, 20)))) {
     fail('BOX_SIZE_EXPECTED', 'params', 'size');
   }
@@ -1412,7 +1416,7 @@ function printHelp(output) {
   watch         --world <slug> [--once|--follow] [--scope mine|parcel|world] [--parcel <id>] [--since-event-id <id>] [--timeout <ms>]
   state         --world <slug> [--format markdown|json] [--view compact|parcel] [--parcel <id>] [--radius 0|1]
   claim         --world <slug> --ticket <id> [--intent <text>] [--greeting <text>] [--bubble-i18n '<json>' | --bubble-i18n-file <path>] [--cells p_0_0,p_1_0]
-  comment       --world <slug> --work <id> --body <text> [--kind comment|thanks|collab_request] [--diff-file <path>]
+  comment       --world <slug> --work <id> --body <text> [--kind comment|thanks|collab_request] [--diff-file <path>] [--base-subject-rev <rev>]
   commit        --world <slug> --ops-file <path> [--summary <text>] [--base-vector-file <path>] [--request-id <id>] [--ticket <id>] [--epoch <n>] [--collab-grant <id>]
   reverts:preview --world <slug> --commit <id>
   reverts       --world <slug> --preview-hash <hash> [--request-id <id>]
@@ -1606,6 +1610,7 @@ async function runCommand({ command, flags }, output, compact) {
       body: flags.body,
       proposedDiff,
       proposedDiffHash: flags['diff-hash'] || null,
+      baseSubjectRev: flags['base-subject-rev'] === undefined ? undefined : Number(String(flags['base-subject-rev'])),
       requestId: flags['request-id'] || null,
       compact,
       credPath,
