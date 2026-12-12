@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync,readdirSync} from 'node:fs';
+import * as T from '../vendor/three/build/three.webgpu.js';
+import {harborLots} from './harbor-recipe.mjs';
+import {HAVEN_CAPABILITIES, validateSceneGeometry} from './wishdesk-contract.mjs';
+import {readSky} from '../src/haven/daylight.js';
+import {buildQuay,buildBridge,buildRelic,buildBoat,bridgeHeight,quayDeck} from '../src/haven/harbor.js';
+import {buildBotany} from '../src/haven/botany.js';
+import {buildArchitecture} from '../src/haven/architecture.js';
+
+const nodes=Array.from(harborLots().values()).flatMap(l=>l.ops.map(o=>o.node));
+const surface=(_,options)=>new T.MeshStandardMaterial(options);
+const builders={quay:buildQuay,bridge:buildBridge,relic:buildRelic,basin:buildRelic,boat:buildBoat,
+  grove:buildBotany,garden:buildBotany,crag:buildBotany,
+  lodge:buildArchitecture,house:buildArchitecture,spire:buildArchitecture};
+
+test('harbor: each plot can publish independently and the combined snapshot fits',()=>{
+  for (const lot of [...harborLots().values(),null]) {
+    const chosen=lot?lot.ops.map(op=>op.node):nodes;
+    const report=validateSceneGeometry({nodes:chosen},{enforceParcelBudget:true});
+    assert.equal(report.ok,true,JSON.stringify(report.errors.slice(0,4)));
+  }
+  assert.equal(new Set(nodes.map(n=>n.id)).size,nodes.length);
+  assert.deepEqual(new Set(nodes.map(n=>n.params.haven?.kind).filter(Boolean)),new Set(Object.keys(builders)));
+});
+
+test('harbor: finite mesh attributes and actual resource usage for every authored recipe',()=>{
+  for(const {id,params:{haven:h}} of nodes) {
+    if(!h)continue;
+    const cost=HAVEN_CAPABILITIES.components[h.kind];
+    const root=builders[h.kind](T,h,surface);
+    root.userData.havenTick?.(1/60);
+    let tris=0,draws=0;
+    root.traverse(o=>{
+      if(!o.isMesh)return;
+      const g=o.geometry;
+      for(const [key,a] of Object.entries(g.attributes))assert.ok(a.array.every(Number.isFinite),id+' '+key);
+      const n=(g.index?.count||g.attributes.position.count)/3;
+      tris+=n*(o.isInstancedMesh?o.count:1);
+      draws+=Math.max(1,g.groups.length);
+      if(h.kind==='quay'){
+        const bounds=new T.Box3().setFromObject(o);
+        for(const axis of ['x','z']){
+          assert.ok(bounds.min[axis]>=-8.001 && bounds.max[axis]<=8.001,id+' '+o.name+' '+axis);
+        }
+      }
+    });
+    assert.ok(tris>0 && tris<=cost.triangles,id+' triangles '+tris);
+    assert.ok(draws<=cost.drawCalls,id+' draws '+draws);
+  }
+});
+
+test('harbor: both banks join the bridge and the shore cutouts cannot be walked',()=>{
+  for (const z of [-8,8])assert.equal(bridgeHeight(z),4);
+  assert.ok(bridgeHeight(0)>4);
+  for(const [seed,sign] of [[4,1],[5,1],[6,1],[7,-1],[8,-1],[9,-1]]){
+    assert.ok(quayDeck(seed,0,8*sign));
+    assert.ok(quayDeck(seed,-7,5.58*sign));
+    assert.ok(!quayDeck(seed,6,7*sign));
+    assert.ok(quayDeck(seed,6,-7*sign));
+  }
+});
+
+test('harbor: server visual signals affect only their bound work and are reversible',()=>{
+  const r=buildRelic(T,{kind:'relic',tint:'#61faff',seed:16},surface).userData;
+  let t=0;
+  const set=(key)=>{
+    r.react('a',new Set([key]));
+    for(let i=0;i<80;i++) r.havenTick(t+=.025);
+    return r.lights[0].color.getHexString();
+  };
+  assert.equal(set('b/gold'),'61faff');
+  assert.equal(set('a/gold'),'ffc344');
+  assert.equal(set('a/blue'),'6c93ff');
+  assert.equal(set('a/seed'),'61faff');
+});
+
+test('harbor: shipped files match the CC0 inventory and the sky decoder rejects truncated data',()=>{
+  const home=new URL('../assets/showcase/haven/',import.meta.url);
+  const manifest=JSON.parse(readFileSync(new URL('../docs/haven-sources.json',import.meta.url),'utf8'));
+  assert.equal(manifest.license,'CC0-1.0');
+  assert.deepEqual(readdirSync(home).sort(),manifest.assets.map(a=>a.file).sort());
+  for(const item of manifest.assets){
+    const data=readFileSync(new URL(item.file,home));
+    assert.equal(createHash('sha256').update(data).digest('hex'),item.sha256,item.file);
+    if(item.file.endsWith('.hdr')){
+      assert.equal(readSky(data).data.length,2048*1024*4);
+      assert.throws(()=>readSky(data.subarray(0,800)));
+    }
+  }
+});

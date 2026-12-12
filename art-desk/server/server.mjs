@@ -64,6 +64,8 @@ function safeFile(requestPath, publicMode, hasDist) {
   }
   if (pathname === '/creator-guide.md') return 'docs/creator-guide.md';
   if (pathname === '/pack-guide.md') return 'docs/pack-guide.md';
+  if (pathname === '/haven-guide.md') return 'docs/haven-guide.md';
+  if (pathname === '/harbor-recipe.mjs') return 'tools/harbor-recipe.mjs';
   if (pathname === '/blender-assembly.md') return 'docs/blender-assembly.md';
   if (pathname === '/blender-assembly.py') return 'tools/blender-assembly.py';
   if (pathname === '/blender-assembly-example.py') return 'tools/blender-assembly-example.py';

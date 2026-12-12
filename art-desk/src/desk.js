@@ -34,6 +34,7 @@ import { mountProposalReview, projectProposal, rehearseMachines } from './ugc/pr
 import { resolveWorkLink } from './ugc/work-link.js';
 import { followClock } from './ugc/world-clock.js';
 import { mountForecast } from './ugc/forecast.js';
+import { mountBasin, deckAt, indexDecks } from './haven/basin.js';
 
 const URL_PARAMS = new URLSearchParams(location.search);
 const requested = URL_PARAMS.get('world') || URL_PARAMS.get('scene') || 'polite-coast';
@@ -85,7 +86,7 @@ let pipeline = null;
 let lightPool = null;
 let lastLightBudget = { active: 0, shadowCasters: 0, totalCandidates: 0, nightLitSockets: 0 };
 const env = new Environment(scene, renderer, {
-  onLookChange: (look) => pipeline?.setLook(look),
+  onLookChange: (look) => pipeline?.setLook(basin && !look ? basin.look : look),
   onApply: () => {
     if (lightPool) lastLightBudget = lightPool.update(runtime, camera.position, quality.preset, WEATHER_UNIFORMS.uNightFactor.value);
   },
@@ -101,6 +102,32 @@ const runtime = new SceneRuntime(world, {
 });
 runtime.setQuality(quality.preset);
 const contacts = !legacy && createContactShadows(scene, runtime, groundY);
+let basin = null;
+const basinId = URL_PARAMS.get('basin');
+const basinAnchor = () => basinId && runtime.nodes.get(basinId)?.content?.userData?.haven === 'basin';
+function shadowPreset(preset) {
+  if (!basinAnchor()) return preset;
+  return {...preset, csmCascades:0, shadowSize:({high:4096,medium:2048})[preset.tier] || 1024};
+}
+function syncBasin() {
+  const anchor = basinId && runtime.nodes.get(basinId);
+  const enabled = basinAnchor();
+  const resume=!!basin && enabled;
+  const firstPerson=playMode.inFirstPerson();
+  const anchorKey=enabled ? JSON.stringify([anchor.json.transform,anchor.json.params]) : null;
+  if (basin && (!enabled || basin.anchor !== anchor || basin.tier !== quality.preset.tier ||
+      basin.anchorKey !== anchorKey)) {
+    basin.dispose();
+    basin = null;
+    pipeline.setLook(current?.env?.look);
+  }
+  if (enabled && !basin) {
+    basin = mountBasin({scene,env,camera,runtime,quality,anchor,canvas,playMode,resume,firstPerson});
+    basin.anchorKey = anchorKey;
+    if (!current?.env?.look) pipeline.setLook(basin.look);
+  }
+  basin?.refresh();
+}
 
 let lastSceneRadius = 0;
 function markShadowsDirty() {
@@ -132,8 +159,9 @@ function applyQualityTier(preset) {
   renderer.setPixelRatio(quality.getEffectiveDpr());
   env.applyQuality(preset);
   runtime.setQuality(preset);
-  env.sun = pipeline.configureShadows(env.sun, preset, { sceneRadius: lastSceneRadius });
-  pipeline.rebuild(preset, current?.env?.look);
+  env.sun = pipeline.configureShadows(env.sun, shadowPreset(preset), { sceneRadius: lastSceneRadius });
+  pipeline.rebuild(preset, current?.env?.look ?? basin?.look);
+  if (basin) syncBasin();
   markShadowsDirty();
   resize();
   lastLightBudget = lightPool.update(runtime, camera.position, preset, WEATHER_UNIFORMS.uNightFactor.value);
@@ -212,9 +240,9 @@ function applyCityHour(sample, table) {
   const base = current.env ?? {};
   env.apply(sample ? {...base,time:sample.hour,weather:sample.weatherKind} : base);
 }
-let budgetTick = 0;
+let budgetTick = 0, savedLens = null;
 renderer.setAnimationLoop(() => {
-  if (capturingSheet) return;
+  if (capturingSheet || savedLens) return;
   const now = performance.now();
   const rawFrameMs = now - lastFrameStamp;
   lastFrameStamp = now;
@@ -230,12 +258,45 @@ renderer.setAnimationLoop(() => {
     keepAboveTerrain();
     playMode?.update(dt, runtime.elapsed, night);
   }
+  drawWorld(dt);
+});
+
+// Deterministic local camera advance for creators recording a sequence. Use the
+// same scene, simulations and passes. No player movement, play credit or edits.
+function exposeFrame(pos, target, fov, dt, fStop=0) {
+  if (![pos,target].every(v => Array.isArray(v) && v.length===3 && v.every(Number.isFinite)) ||
+      !Number.isFinite(fov) || !Number.isFinite(dt) || dt<0 || dt>.1 || fov<12 || fov>110)
+    throw new RangeError('Invalid lens or time step');
+  savedLens ??= {p:camera.position.clone(), t:orbit.target.clone(), fov:camera.fov};
+  camera.position.set(...pos);
+  orbit.target.set(...target);
+  camera.fov=fov;
+  pipeline.setLens(camera.position.distanceTo(orbit.target),fStop);
+  camera.lookAt(orbit.target);
+  camera.updateProjectionMatrix();
+  drawWorld(dt);
+}
+
+function releaseLens() {
+  if (!savedLens) return;
+  camera.position.copy(savedLens.p);
+  orbit.target.copy(savedLens.t);
+  camera.fov=savedLens.fov;
+  camera.lookAt(orbit.target);
+  camera.updateProjectionMatrix();
+  pipeline.setLens();
+  savedLens=null;
+  lastFrameStamp=performance.now();
+  clock.update(lastFrameStamp);
+}
+function drawWorld(dt) {
   // 远近裁面跟着镜头距离走：凑近摆小物件不被裁，拉远看整片开放世界也不被切
   const camDist = camera.position.distanceTo(orbit.target);
   const near = Math.min(Math.max(camDist / 400, 0.05), 2), far = Math.max(camDist * 20, 4000);
   if (Math.abs(camera.near - near) > near * 0.1 || camera.far !== far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
-  env.follow(orbit.target, camDist); // 阴影框跟着看的地方与视距走
   env.tick(dt, camera.position, orbit.target); // 天穹跟镜头、GPU 降水、雾随距离放宽
+  basin?.tick(runtime.elapsed, !!savedLens, machines?.signals);
+  if (!basin) env.follow(orbit.target, camDist);
   if (marker.visible) marker.scale.setScalar(Math.max(1, camera.position.distanceTo(marker.position) / 25)); // 远看也看得见落点
   runtime.tick(dt, camera);
   life?.tick();
@@ -268,7 +329,7 @@ renderer.setAnimationLoop(() => {
   if (selected && runtime.nodes.get(selected)) selBox.box.setFromObject(partMesh() || runtime.nodes.get(selected).group);
   placeObjbar();
   renderFrame();
-});
+}
 
 // ---------- 场景状态 ----------
 let rev = -1;
@@ -598,7 +659,7 @@ async function adopt({ rev: r, scene: s, skipAutoFrame = false, delta = null }) 
       const sp = new THREE.Sphere();
       sb.getBoundingSphere(sp);
       lastSceneRadius = sp.radius;
-      env.sun = pipeline.configureShadows(env.sun, quality.preset, { sceneRadius: lastSceneRadius });
+      env.sun = pipeline.configureShadows(env.sun, shadowPreset(quality.preset), { sceneRadius: lastSceneRadius });
     }
   }
   current = s;
@@ -613,6 +674,12 @@ async function adopt({ rev: r, scene: s, skipAutoFrame = false, delta = null }) 
   showCredits();
   if (selected && !runtime.nodes.has(selected)) select(null);
   else { renderInspector(); studio?.syncSelection(); }
+  indexDecks(runtime);
+  if (basinId && playMode) {
+    if (useDelta && !!basin !== !!basinAnchor())
+      env.sun = pipeline.configureShadows(env.sun, shadowPreset(quality.preset), { sceneRadius:lastSceneRadius });
+    syncBasin();
+  }
   if (!$('history').hidden) refreshHistory();
 }
 
@@ -755,6 +822,8 @@ function select(id, part = null) {
 
 // 地表高度（世界坐标）：场景里有地形就查它，没有返回 null
 function groundY(x, z) {
+  const deck = deckAt(runtime,x,z);
+  if (deck !== null) return deck;
   for (const rec of runtime.nodes.values()) {
     const hAt = rec.content?.userData.heightAt;
     if (!hAt) continue;
@@ -2305,6 +2374,8 @@ window.artDesk = {
   playBuildShow: () => buildShow.start(),
   stopBuildShow: () => buildShow.stop(),
   THREE, scene, camera, orbit, gizmo, runtime, env, world, pipeline, quality, lightPool,
+  get basin() { return basin; },
+  exposeFrame, releaseLens,
   collab: collabStage,
   playMode,
   worldShell,

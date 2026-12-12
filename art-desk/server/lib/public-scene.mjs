@@ -1,6 +1,6 @@
 // Render-only wire format. Every value crossing this boundary has a renderer
 // consumer. In particular, never copy a whole meta/params/overrides object.
-import { normalizeReaction, inspectAssembly, CHUNK_SIZE_M } from '../../tools/wishdesk-contract.mjs';
+import { normalizeReaction, inspectAssembly, inspectHavenNode, CHUNK_SIZE_M } from '../../tools/wishdesk-contract.mjs';
 import { createHash } from 'node:crypto';
 import { ARCH_PARAMS, FX_PARAMS, PATH_PARAMS, SCATTER_PARAMS, SIGN_PARAMS } from '../../src/objects/generators-core.js';
 import { PARAMS as terrain } from '../../src/objects/terrain.js';
@@ -125,6 +125,10 @@ function packNode(node, project) {
   if (!schemas.has(kind) || !project.validId(node.id)) return null;
   const params = appearance(kind, node.params || {}, project);
   if (!params) return null;
+  if (node.params?.haven && inspectHavenNode(node).ok) {
+    const { kind, seed, tint } = node.params.haven;
+    params.haven = { kind, seed, tint };
+  }
   const meta = project.workMeta(node);
   if (!meta) return null;
   const title = project.i18n(node.meta?.titleI18n || node.meta?.i18n?.title, 80);

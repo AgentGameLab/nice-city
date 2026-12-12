@@ -1,4 +1,4 @@
-import { BUILTIN_PUBLIC_KINDS, CHUNK_SIZE_M } from '../../tools/wishdesk-contract.mjs';
+import { BUILTIN_PUBLIC_KINDS, CHUNK_SIZE_M, inspectHavenNode } from '../../tools/wishdesk-contract.mjs';
 
 async function json(url, request, credentials = 'same-origin') {
   const response = await request(url, { credentials, cache: 'no-cache', signal: AbortSignal.timeout(10000) });
@@ -186,7 +186,9 @@ function unpack(item) {
     || ![p, r, s].every((v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) {
     throw new Error('Invalid render node');
   }
-  return { id, kind, name, parent, transform: { p, r, s }, params, overrides, meta };
+  const node = { id, kind, name, parent, transform: { p, r, s }, params, overrides, meta };
+  if (params?.haven !== undefined && !inspectHavenNode(node).ok) throw new Error('Invalid Haven render node');
+  return node;
 }
 
 // A chunk can have several pages. Components are undirected: a child near

@@ -13,6 +13,7 @@ import { ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, BUILTIN_KIND_BUDGETS, FOR
 import { DATA_LICENSE_TIERS } from './vault-sink.mjs';
 import { compilePublicScene, publicDisplayNode } from './public-scene.mjs';
 import { createWriteGate, patchNode } from './public-write-gate.mjs';
+import { HAVEN_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 import { createMachineRuntime } from './gai-machine.mjs';
 import { createSignals } from './gai-signals.mjs';
 import { createLifeRuntime } from './gai-life.mjs';
@@ -2595,6 +2596,7 @@ export function createUgcStore(options = {}) {
     if (kind !== null) {
       if (!BUILTIN_PUBLIC_KINDS.includes(kind)) throw new UgcError(404, 'PRIMITIVE_NOT_FOUND', 'Primitive not found');
       return { ok: true, kind, budgets: BUILTIN_KIND_BUDGETS[kind], documentation: `${base}/skill.md?section=primitives`,
+        ...(kind === 'box' && { haven: HAVEN_CAPABILITIES }),
         example: { op: 'add', node: { kind, transform: { p: [8, 16, 8], r: [0, 0, 0], s: [1, 1, 1] } } } };
     }
     return { ok: true, kinds: BUILTIN_PUBLIC_KINDS, schemaRef: `${base}/primitives/{kind}`, behaviors: ALLOWED_BEHAVIOR_TYPES };
@@ -3014,7 +3016,7 @@ export function createUgcStore(options = {}) {
   // ==================== 资产下留言板直通 GAI + 防 Prompt Injection ====================
 
   function createWorkComment({ worldSlug, workId, principal, kind = 'comment', body, proposedDiff = null,
-    proposedDiffHash = null, requestId = null } = {}) {
+    proposedDiffHash = null, requestId = null, baseSubjectRev } = {}) {
     assertWorldAccess(worldSlug, principal, { write: true });
     if (principal.kind === 'agent' && !principal.scopes.includes('comment:write')) {
       throw new UgcError(403, 'INSUFFICIENT_SCOPE', 'Agent Token 缺少 comment:write 权限');
@@ -3027,9 +3029,16 @@ export function createUgcStore(options = {}) {
     if (typeof body !== 'string' || !body.trim()) {
       throw new UgcError(422, 'INVALID_COMMENT_BODY', '留言正文不能为空');
     }
+    const pinned = kind === 'collab_request' && baseSubjectRev !== undefined;
+    if (pinned && (!Number.isSafeInteger(baseSubjectRev) || baseSubjectRev < 1)) {
+      throw new UgcError(422, 'INVALID_SUBJECT_REV', 'Expected a positive work revision');
+    }
     const receipt = interactionReceipt('comment', worldSlug, principal, requestId,
-      { workId, kind, body, proposedDiff, proposedDiffHash });
+      { workId, kind, body, proposedDiff, proposedDiffHash, ...(pinned && { baseSubjectRev }) });
     if (receipt?.previous) return clone(receipt.previous);
+    if (pinned && (work.blueprintRev ?? 1) !== baseSubjectRev) {
+      throw new UgcError(409, 'COLLAB_BASE_CHANGED', 'Read the current work before proposing a change');
+    }
     const authorId = principal.kind === 'agent' ? principal.agentId : principal.userId;
     let recent = 0;
     let pending = 0;
@@ -3540,6 +3549,9 @@ export function createUgcStore(options = {}) {
         const wKey = `${worldSlug}:${workId}`;
         let work = state.works.get(wKey);
         if (work) {
+          if (node.params?.haven !== undefined && node.meta.parcelId !== work.parcelId) {
+            throw new UgcError(422, 'HAVEN_BINDING', 'Haven nodes must use their work parcel');
+          }
           if (!work.nodeIds.includes(node.id)) work.nodeIds.push(node.id);
         } else {
           const parcelId = node.meta?.parcelId || extractNodeCellId(node);
@@ -5604,6 +5616,9 @@ ${shareable ? `
         + `- [PBR · LOD · nc-assembly/1](${safeOrigin}/pack-guide.md) · [Blender](${safeOrigin}/blender-assembly.md)\n`
         + `- [GAI v5 · capabilities](${safeOrigin}/gai/v5/capabilities) · [machine + reaction](${safeOrigin}/creator-guide.md#shared-controls)\n`
         + '- `node wishdesk-connect.mjs scaffold --template district --parcel p_0_0 --out ./ops.json`\n';
+    }
+    if (['full', 'bootstrap', 'primitives'].includes(section)) {
+      markdown += `- [${HAVEN_CAPABILITIES.format} · box.params.haven](${safeOrigin}${HAVEN_CAPABILITIES.guide})\n`;
     }
     if (section === 'full' && world.mode === 'open') {
       const prefix = `${safeOrigin}/api/v4/worlds/${world.slug}`;

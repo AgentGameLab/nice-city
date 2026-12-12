@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from '../server.mjs';
 import { loadWorldHead, loadWorldScene, loadWorldDelta } from '../../src/ugc/world-scene.js';
+import { HAVEN_CAPABILITIES, validateSceneGeometry } from '../../tools/wishdesk-contract.mjs';
+import { preflightWork } from '../../tools/wishdesk-connect.mjs';
 
 const world = 'tidal-lab';
 const root = `/api/v4/public/world/${world}/`;
@@ -14,8 +16,8 @@ const publicWork = (id, x, kind = 'box') => ({
 const add = (node) => ({ op: 'add', node });
 const patch = (id, value) => ({ op: 'patch', id, patch: value });
 
-async function start(t) {
-  const server = await createServer({ publicMode: true, allowDemoLogin: true, privateBetaLock: false, ugcSnapshotPath: '' });
+async function start(t, now) {
+  const server = await createServer({ publicMode: true, allowDemoLogin: true, privateBetaLock: false, ugcSnapshotPath: '', now });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => {
     server.close(resolve);
@@ -37,8 +39,8 @@ async function start(t) {
   const owner = await login('Builder');
   const guest = await login('Neighbor');
   await json('/worlds', owner, { slug: world, mode: 'open' }, 201);
-  const connect = async (slug, token) => {
-    const pair = await json('/auth/device/code', null, { agentName: 'Tide', scopes: ['world:read', 'scene:commit', 'ticket:claim', 'wish:read'] });
+  const connect = async (slug, token, extraScopes = []) => {
+    const pair = await json('/auth/device/code', null, { agentName: 'Tide', scopes: ['world:read', 'scene:commit', 'ticket:claim', 'wish:read', ...extraScopes] });
     await json('/auth/device/approve', token, { userCode: pair.userCode, worldSlug: slug });
     return (await json('/auth/device/token', null, { deviceCode: pair.deviceCode })).accessToken;
   };
@@ -56,6 +58,163 @@ async function start(t) {
   };
   return { request, json, visitor, reads, owner, guest, agent, commit, claim, connect };
 }
+
+const havenNode = (kind, id = kind, gx = 0, gz = 0) => ({
+  kind: 'box', id, transform: { p: [gx*16 + 8, 0, gz*16 + 8] },
+  params: { size: [...HAVEN_CAPABILITIES.components[kind].size], haven: { kind, seed: 9, tint: '#884422' } },
+  meta: { parcelId: `p_${gx}_${gz}`, workId: id },
+});
+
+test('nc-haven/1 · all components, swept bounds and cumulative geometry reserves', async () => {
+  for (const [kind, spec] of Object.entries(HAVEN_CAPABILITIES.components)) {
+    const node = havenNode(kind, kind, -1, -1);
+    node.transform.r = [0,90,0];
+    const checked = await preflightWork({ ops:[add(node)] });
+    assert.equal(checked.ok, true, JSON.stringify(checked.issues));
+    const { chunks, parcels } = checked.stats;
+    assert.deepEqual(Object.keys(chunks), ['c_-1_-1']);
+    assert.equal(chunks['c_-1_-1'].havenTriangles, spec.triangles);
+    assert.equal(parcels['p_-1_-1'].havenDrawCalls, spec.drawCalls);
+    assert.equal(parcels['p_-1_-1'].triangles, 12);
+    assert.equal(parcels['p_-1_-1'].drawCalls, 1);
+  }
+  const spire = havenNode('spire');
+  spire.params.size = [1.75,32,8];
+  assert.equal((await preflightWork({ ops:[add(spire)] })).ok, true);
+  const quay = havenNode('quay');
+  quay.transform.r = [0,45,0];
+  assert.equal(validateSceneGeometry({ nodes:[quay] }).errors[0].code, 'HAVEN_BOUNDS');
+  quay.transform.r = [0,0,0];
+  quay.meta.behaviors = [{ type:'reaction', turn:90 }];
+  assert.equal(validateSceneGeometry({ nodes:[quay] }).errors[0].code, 'HAVEN_BOUNDS');
+  const over = (kind, count) => validateSceneGeometry({ nodes:Array.from({length:count}, (_,i) =>
+    havenNode(kind, 'part'+i, (i%16)%4, Math.floor((i%16)/4))) });
+  assert.equal(over('lodge', 19).errors[0].code, 'CHUNK_HAVEN_TRIANGLE_LIMIT_EXCEEDED');
+  assert.equal(over('house', 31).errors[0].code, 'CHUNK_HAVEN_DRAW_CALL_LIMIT_EXCEEDED');
+});
+
+test('nc-haven/1 · publish from the public guide, verify grants and read both owners through the client', async t => {
+  let clock = Date.now();
+  const { owner, guest, agent, connect, json, request, visitor, claim, commit } = await start(t, () => clock);
+  const second = await connect(world, guest, ['comment:write']);
+  for (const section of ['full','bootstrap','primitives']) {
+    const skill = await request(`/worlds/${world}/skill.md?section=${section}`);
+    assert.equal(skill.status, 200);
+    assert.match(await skill.text(), /nc-haven\/1.*\/haven-guide\.md/);
+  }
+  const caps = (await json('/gai/v5/capabilities')).haven;
+  assert.deepEqual((await json(api(world) + '/primitives/box', agent)).haven, caps);
+  const guide = await request(caps.guide);
+  assert.equal(guide.status, 200);
+  const [draft, diff] = [...(await guide.text()).matchAll(/```json\s+([\s\S]*?)\s+```/g)].map(m => JSON.parse(m[1]));
+  assert.equal((await preflightWork(draft)).ok, true);
+  assert.equal((await commit(draft.ops, agent, world, 403)).error.code, 'PARCEL_EDIT_FORBIDDEN');
+  await claim(world, owner, 0);
+  await claim(world, guest, 1);
+  assert.equal((await commit(draft.ops, second, world, 403)).error.code, 'PARCEL_EDIT_FORBIDDEN');
+  const initial = await commit(draft.ops);
+  const read = async () => loadWorldScene(await loadWorldHead(world, visitor), false, visitor);
+  const original = await read();
+  for (const {node} of draft.ops) assert.deepEqual(original.nodes.find(n=>n.id===node.id).params, node.params);
+  const work = `/worlds/${world}/works/harbor`;
+  const remix = { targetWorldSlug:world, targetParcelId:'p_1_0', sourceRev:1 };
+  assert.equal((await json(work+'/remix', second, remix, 403)).error.code, 'REMIX_NOT_ALLOWED');
+  assert.equal((await commit(diff.ops, second, world, 403)).error.code, 'WORK_EDIT_REQUIRES_APPROVAL');
+  const proposal = { kind:'collab_request', proposedDiff:diff, body:'Adjust the relic', baseSubjectRev:1 };
+  const propose = async () => {
+    const {comment} = await json(work+'/comments', second, proposal, 201);
+    const path = `/worlds/${world}/comments/${comment.id}`;
+    const preview = await json(path+'/preview', owner);
+    assert.deepEqual(preview.ops, diff.ops);
+    assert.equal(preview.baseSubjectRev, proposal.baseSubjectRev);
+    const approve = { decision:'approved', grantDurationSec:60 };
+    assert.equal((await json(path+'/approve', agent, approve, 403)).error.code, 'AGENT_CANNOT_APPROVE_COLLAB');
+    const {collabGrant} = await json(path+'/approve', owner, approve);
+    return { path, id:collabGrant.id };
+  };
+  let seq = 0;
+  const apply = (grant, status, ops = diff.ops) => json(api(world)+'/commits', second,
+    { requestId:'relay-'+(++seq), ops, collabGrantId:grant.id }, status);
+  const revoked = await propose();
+  await json(revoked.path+'/approve', owner, {decision:'revoked'});
+  assert.equal((await apply(revoked,403)).error.code,'COLLAB_GRANT_REVOKED');
+  const expired = await propose();
+  clock += 61000;
+  assert.equal((await apply(expired,403)).error.code,'COLLAB_GRANT_EXPIRED');
+  const stale = await propose();
+  assert.equal((await loadWorldHead(world,visitor)).publishedRev, initial.publishedRev);
+  await commit([patch('harbor_lodge',{meta:{allowRemix:true}})]);
+  assert.equal((await apply(stale,409)).error.code,'COLLAB_BASE_CHANGED');
+  assert.equal((await json(work+'/comments',second,proposal,409)).error.code,'COLLAB_BASE_CHANGED');
+  proposal.baseSubjectRev = 2;
+  const granted = await propose();
+  const changed = structuredClone(diff.ops);
+  changed[0].patch.params.haven.seed++;
+  assert.equal((await apply(granted,403,changed)).error.code,'COLLAB_DIFF_HASH_MISMATCH');
+  const updated = await apply(granted,200);
+  assert.equal((await apply(granted,409)).error.code,'COLLAB_GRANT_ALREADY_USED');
+  const delta = await loadWorldDelta(await loadWorldHead(world,visitor), false,
+    { prevScene:original, sinceRev:initial.publishedRev }, visitor);
+  const edited = delta.upsertNodes.find(n=>n.id==='harbor_relic');
+  assert.deepEqual(edited.params.haven, diff.ops[0].patch.params.haven);
+  assert.equal(edited.meta.attribution.ownerId,'Builder');
+  assert.equal(edited.meta.subjectRev,3);
+  assert.equal((await json(work+'/remix',second,remix,409)).error.code,'WRITE_CONFLICT');
+  const fork = await json(work+'/remix',second,{...remix,sourceRev:edited.meta.subjectRev},201);
+  assert.equal(fork.publishedRev, updated.publishedRev+1);
+  const derived = (await read()).nodes.filter(n=>n.meta?.workId===fork.work.id);
+  assert.equal(derived.length,2);
+  const relic = derived.find(n=>n.params.haven.kind==='relic');
+  assert.deepEqual(relic.params,edited.params);
+  assert.deepEqual(relic.transform.p,[26,0,14]);
+  assert.equal(relic.meta.lineage.sourceRev,3);
+  assert.equal(relic.meta.attribution.ownerId,'Neighbor');
+  assert.equal(relic.meta.allowRemix,false);
+});
+
+test('nc-haven/1 · reject forged recipes, size and scale tricks, portable copies and incremental overages', async t => {
+  const { owner, agent, json, claim, commit, visitor } = await start(t);
+  await claim(world,owner,0);
+  const valid = havenNode('lodge');
+  const grip = { id:'hand', pose:'hold', p:[0,0,0], r:[0,0,0], cap:1 };
+  for (const [mutate,code] of [
+    [n=>n.params.haven.seed=-1,'HAVEN_SEED'],
+    [n=>n.params.haven.seed=Number.MAX_SAFE_INTEGER+1,'HAVEN_SEED'],
+    [n=>n.params.haven.tint='#123','HAVEN_TINT'],
+    [n=>n.params.haven.kind='toString','HAVEN_KIND'],
+    [n=>n.params.haven.triangles=0,'HAVEN_SCHEMA'],
+    [n=>n.params.pack={},'HAVEN_SCHEMA'],
+    [n=>n.params.finish='tile','HAVEN_SCHEMA'],
+    [n=>n.params.size=[.02,.02,.02],'HAVEN_SIZE'],
+    [n=>n.transform.s=[.01,.01,.01],'HAVEN_TRANSFORM'],
+    [n=>n.transform.r=[0,0,1],'HAVEN_TRANSFORM'],
+    [n=>n.transform.p=[3,0,8],'HAVEN_BOUNDS'],
+    [n=>n.meta.parcelId='p_1_0','HAVEN_BINDING'],
+    [n=>n.meta.grips=[grip],'INVALID_GRIP'],
+  ]) {
+    const item = structuredClone(valid);
+    mutate(item);
+    assert.equal(validateSceneGeometry({nodes:[item]}).errors[0]?.code,code);
+    assert.equal((await commit([add(item)],owner,world,422)).error.code,code);
+  }
+  const withSlot = havenNode('relic');
+  withSlot.meta.slots = [{ id:'stand',p:[0,1,0],size:[1,1,1],max:1,accepts:['hold'],policy:'open' }];
+  assert.equal((await commit([add(withSlot)],agent,world,403)).error.code,'SCOPE_DENIED');
+  await commit([add(withSlot)],owner);
+  const life = await json('/gai/v5/worlds/'+world+'/life?nodeId=relic',owner);
+  assert.equal(life.items[0].slots[0].id,'stand');
+  await commit([add(valid)]);
+  const second = await commit([add(havenNode('lodge','next'))]);
+  const over = await commit([add(havenNode('grove'))],agent,world,422);
+  assert.equal(over.error.code,'PARCEL_HAVEN_TRIANGLE_LIMIT_EXCEEDED');
+  assert.equal(over.error.details.actual,123000);
+  assert.equal((await commit([patch('lodge',{params:{size:[1,1,1]}})],agent,world,422)).error.code,'HAVEN_SIZE');
+  assert.equal((await loadWorldHead(world,visitor)).publishedRev,second.publishedRev);
+  await commit([add(havenNode('grove')), {op:'remove',id:'next'}]);
+  await json('/worlds',owner,{ slug:'studio-haven', mode:'private' },201);
+  await commit([add(valid)],owner,'studio-haven');
+  assert.equal((await commit([patch('lodge',{params:{size:[1,1,1]}})],owner,'studio-haven',422)).error.code,'HAVEN_SIZE');
+});
 
 test('a template supplies its own starting camera, without changing blank worlds', async () => {
   const lot = {camera:{pos:[1,4,3],target:[0,0,0],fov:45},nodes:[]};

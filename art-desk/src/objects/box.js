@@ -10,6 +10,7 @@ export const PARAMS = [
 ];
 
 export function build(p, { THREE }) {
+  if (p.haven) return import('../haven/components.js').then(({ buildHaven }) => buildHaven(THREE, p));
   if (p.pack) return import('../render/assembly.js').then(({ buildAssembly }) => buildAssembly(p, THREE));
   if (p.finish === 'windows' || p.finish === 'tile' || p.finish === 'plank') {
     return import('../render/street-materials.js').then(({ windowMaterial, panelMaterial }) =>

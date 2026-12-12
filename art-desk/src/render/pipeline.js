@@ -70,6 +70,36 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   const uOutlineStrength = uniform(0.0);
   const uOutlineColor = uniform(new THREE.Color('#1b1d26'));
   const uInvRes = uniform(new THREE.Vector2(1 / 1280, 1 / 720));
+  const uOptics = uniform(new THREE.Vector2(0,0));
+  let lensEnabled = false;
+
+  // Thin lens on a 24 mm tall sensor. The circle of confusion is measured
+  // in viewport heights. Only compile the gather for optical capture.
+  function setLens(focus=0, fStop=0) {
+    const active = fStop >= 1 && Number.isFinite(fStop) && focus > .15;
+    if(active) {
+      const focal=.012/Math.tan(camera.fov*Math.PI/360);
+      uOptics.value.set(1/focus, Math.min(.026, focal*focal/(.048*fStop*(1-focal/focus))));
+    }
+    if(active!==lensEnabled) {
+      lensEnabled=active;
+      rebuild();
+    }
+  }
+  function defocus(color,viewZ) {
+    const invDepth = float(1).div(max(.15,viewZ.negate()));
+    const coc = clamp(abs(invDepth.sub(uOptics.x)).mul(uOptics.y),0,.006);
+    const radius = vec2(uInvRes.x.div(uInvRes.y),1).mul(coc);
+    let sum=color.rgb;
+    // A continuous spiral keeps small unfocused lights round.
+    const samples=24;
+    for(let i=1;i<=samples;i++){
+      const a=i*2.39996323,r=Math.sqrt(i/samples);
+      const uv=screenUV.add(vec2(Math.cos(a)*r,Math.sin(a)*r).mul(radius));
+      sum=sum.add(color.sample(uv).rgb);
+    }
+    return vec4(sum.div(samples+1),color.a);
+  }
 
   function syncLookUniforms() {
     uSat.value = currentLook.saturation;
@@ -141,7 +171,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
       const scenePass = needsDepthSample ? pass(scene, camera, { samples: 0 }) : pass(scene, camera);
       ownedPasses.push(scenePass);
       const sceneColor = scenePass.getTextureNode('output');
-      let hdr = sceneColor;
+      let hdr = lensEnabled && preset.gtao ? defocus(sceneColor,scenePass.getViewZNode()) : sceneColor;
 
       // Grounded feet and furniture at street level. The occluded area
       // keeps a small amount of cool sky fill instead of the warm key.
@@ -379,7 +409,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     rebuild,
     configureShadows,
     onResize,
-    setLook,
+    setLook, setLens,
     setPostFxEnabled,
     render,
     warmObject,
