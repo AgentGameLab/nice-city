@@ -953,6 +953,7 @@ export function mountPlotHud({
     }
     activeWork = matched || allWorks[0];
     if (activeWork?.pos) updateFocus(activeWork.pos);
+    renderLandmarkCard();
     guestbookOpen = true;
     $guestbook.hidden = false;
     $budgetDock.hidden = true;
@@ -969,6 +970,7 @@ export function mountPlotHud({
     $guestbook.hidden = true;
     $budgetDock.hidden = false;
     if (typeof document !== 'undefined') document.body?.classList?.remove('nc-guestbook-open');
+    renderLandmarkCard();
   }
 
   function setActiveWork(nodeOrWorkId) {

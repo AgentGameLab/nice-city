@@ -368,6 +368,9 @@ function focusLiveTarget({ nodeIds = [], center = null, parcelId = '' } = {}) {
     if (rec?.group) {
       frameHero(rec.group);
       cameraTouched = true;
+      plotHud?.updateFocus?.(nodeIds[i]);
+      plotHud?.setActiveWork?.(rec.json?.meta?.workId || nodeIds[i]);
+      renderFrame();
       return true;
     }
   }
@@ -390,6 +393,8 @@ function focusLiveTarget({ nodeIds = [], center = null, parcelId = '' } = {}) {
   camera.position.set(tx + 14, focusY + 11, tz + 14);
   orbit.update();
   cameraTouched = true;
+  plotHud?.updateFocus?.([tx, focusY, tz]);
+  renderFrame();
   return true;
 }
 
