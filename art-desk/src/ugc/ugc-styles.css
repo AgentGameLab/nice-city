@@ -1578,6 +1578,13 @@ body[data-public-ui="true"] #credits {
   display: none !important;
 }
 
+body[data-public-ui="true"] #stage > .hud-menu {
+  position: fixed;
+  top: 76px;
+  right: 16px;
+  z-index: 44;
+}
+
 /* ---------- Single-Row Floating Header (Left / Center / Right) ---------- */
 .ugc-shell-top.nc-topbar {
   position: fixed;
@@ -2044,12 +2051,35 @@ body[data-public-ui="true"] #credits {
   border-color: rgba(243, 239, 230, 0.24);
 }
 
+.nc-social-btn[data-el="share-claim-x"] {
+  text-decoration: none;
+}
+
+.nc-social-btn[data-el="share-claim-x"][hidden] {
+  display: none;
+}
+
 .nc-social-btn[aria-pressed="true"] {
   background: rgba(255, 107, 157, 0.18);
   border-color: rgba(255, 107, 157, 0.5);
   color: #ffc2d6;
 }
 
+.nc-landmark-dock[data-collapsed="false"] {
+  max-height: calc(100dvh - 108px);
+  overflow-y: auto;
+}
+.nc-landmark-dock [data-el="revert"] {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.nc-landmark-dock [data-el="revert"] input {
+  min-width: 0;
+  flex: 1 1 110px;
+}
+.ugc-root form[aria-busy="true"] {
+  cursor: progress;
+}
 .nc-budget-drawer-inline {
   margin-top: 2px;
   padding-top: 10px;

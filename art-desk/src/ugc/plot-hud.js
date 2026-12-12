@@ -1,6 +1,7 @@
 // Open UGC 地块交互 HUD：16m×16m 地块建造预算能量条 + 资产双署名与留言板（含 collab_request 一键 Approve）+ 电影级 1200×675 X 炫耀卡导出器 + 单向静默遥测。
 // 性能不变量：预算计算采用 WeakMap 节点网格缓存 + 脏标记/节流跳过 + 零分配复用暂存器；DOM 读数常驻绑定且按脏比较更新，零 innerHTML 重建。
 import { onLangChange, t, resolveText } from './i18n.js';
+import { safeFetchJson } from './request.js';
 
 const PARCEL_SIZE = 16;
 const SLOW_RESYNC_MS = 2400;
@@ -75,6 +76,18 @@ function safeXHandle(handle) {
   return /^[a-zA-Z0-9_]{1,20}$/.test(clean) ? clean : '';
 }
 
+function plotDeepLink(worldSlug, parcelId) {
+  return `https://agentgamelab.com/?world=${encodeURIComponent(worldSlug)}&plot=${encodeURIComponent(parcelId)}`;
+}
+
+export function plotXIntent(worldSlug, parcelId, work = null) {
+  const text = work
+    ? t('share.tweetText', { ...work, parcel: parcelId })
+    : t('share.claimTweetText', { parcel: parcelId });
+  const params = new URLSearchParams({ text: text.replace(/[#＃]/gu, ''), url: plotDeepLink(worldSlug, parcelId) });
+  return `https://x.com/intent/tweet?${params}`;
+}
+
 function r2(n) {
   const v = Number(n);
   return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0;
@@ -110,7 +123,7 @@ async function postTelemetrySilent(eventType, payload, { apiBase = '/api/v4', wo
       kind: eventType,
       type: eventType,
       eventType,
-      worldSlug: payload?.worldSlug || worldSlug,
+      worldSlug: payload?.worldSlug || payload?.world_slug || worldSlug,
       ts: new Date().toISOString(),
       ...(payload && typeof payload === 'object' ? payload : {}),
     });
@@ -132,40 +145,6 @@ export function recordHumanCorrection(payload, opts = {}) {
 
 export function recordPlaySample(payload, opts = {}) {
   return postTelemetrySilent('play_telemetry_trace', payload, opts);
-}
-
-async function safeFetchJson(url, options = {}, timeoutMs = 4500) {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  try {
-    const res = await fetch(url, {
-      ...options,
-      credentials: 'same-origin',
-      headers: {
-        ...(options.body ? { 'content-type': 'application/json' } : {}),
-        ...(options.headers || {}),
-      },
-      signal: controller?.signal,
-    });
-    const text = await res.text();
-    let data = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = null;
-    }
-    return {
-      ok: res.ok,
-      status: res.status,
-      data,
-      errorCode: data?.error?.code || '',
-      errorMessage: data?.error?.message || data?.error || '',
-    };
-  } catch {
-    return { ok: false, status: 0, data: null, offline: true, errorCode: 'NETWORK_ERROR', errorMessage: '' };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 function readNodeWorldPosInto(rec, out) {
@@ -318,33 +297,6 @@ function workAgentName(work) {
   return resolveText(work?.agentNameI18n || work?.agentName) || 'Agent';
 }
 
-function createDemoComments(work) {
-  const title = workDisplayTitle(work);
-  return [
-    {
-      id: `cm_demo_1_${work.workId}`,
-      isDemo: true,
-      kind: 'comment',
-      authorName: 'LinXia · 3D',
-      xHandle: 'linxia_3d',
-      text: t('gb.demoComment1', { title }),
-      createdAt: t('gb.demoTime1'),
-      status: 'open',
-    },
-    {
-      id: `cm_demo_2_${work.workId}`,
-      isDemo: true,
-      kind: 'collab_request',
-      authorName: 'Ark × Boaty (Claude)',
-      xHandle: 'AgentGameLab',
-      text: t('gb.demoComment2'),
-      createdAt: t('gb.demoTime2'),
-      status: 'open',
-      proposedDiffHash: 'sha256:9f4b2c...e18a',
-    },
-  ];
-}
-
 export function mountPlotHud({
   mountEl,
   apiBase = '/api/v4',
@@ -356,6 +308,9 @@ export function mountPlotHud({
   onToast = () => {},
   onSwitchBuild = () => {},
   onRequireAuth = () => {},
+  onClaim = () => {},
+  isAuthenticated = () => false,
+  canShare = () => false,
   onSocialAction = () => {},
   getBetaCode = () => '',
 } = {}) {
@@ -400,7 +355,7 @@ export function mountPlotHud({
     <aside class="nc-landmark-dock" data-el="budget-dock" data-collapsed="true">
       <div class="nc-landmark-head">
         <div>
-          <h3 class="nc-landmark-title" data-el="lm-title">Sunset Neon Ramen Tower</h3>
+          <h3 class="nc-landmark-title" data-el="lm-title"></h3>
           <p class="nc-landmark-sub" data-el="lm-sub"></p>
         </div>
         <button type="button" class="ugc-btn ugc-btn-sm" data-el="budget-toggle" aria-expanded="false" hidden>
@@ -420,6 +375,7 @@ export function mountPlotHud({
           ${iconSvg('camera', 'ugc-ic ugc-ic-sm')}
           <span data-el="open-share-label"></span>
         </button>
+        <a class="nc-social-btn" data-el="share-claim-x" target="_blank" rel="noopener noreferrer" hidden></a>
       </div>
       <div class="nc-budget-drawer-inline" data-el="budget-body" hidden>
         <div class="ugc-budget-title" style="margin-bottom:8px;">
@@ -429,6 +385,11 @@ export function mountPlotHud({
         </div>
         <div data-el="budget-rows"></div>
         <p class="ugc-budget-note" data-el="hud-note"></p>
+        <button type="button" class="ugc-btn ugc-btn-sm" data-el="claim"></button>
+        <form data-el="revert" class="ugc-card-actions">
+          <input class="ugc-input" name="commit" maxlength="96" required aria-label="Commit ID" placeholder="Commit ID">
+          <button class="ugc-btn ugc-btn-sm" type="submit"></button>
+        </form>
       </div>
     </aside>
 
@@ -444,6 +405,7 @@ export function mountPlotHud({
           <button type="button" class="ugc-kind-btn" data-kind="thanks" aria-pressed="false"></button>
           <button type="button" class="ugc-kind-btn" data-kind="collab_request" aria-pressed="false"></button>
         </div>
+        <input class="ugc-input" disabled hidden name="hash" aria-label="Proposed diff SHA-256" placeholder="Proposed diff SHA-256" pattern="[a-fA-F0-9]{64}" required>
         <textarea class="ugc-textarea" name="text" required maxlength="320"></textarea>
         <div class="ugc-card-actions" style="justify-content:space-between;">
           <span class="ugc-budget-note" data-el="gb-sec-note"></span>
@@ -549,10 +511,13 @@ export function mountPlotHud({
 
   function listAttributedWorks() {
     const out = [];
+    const seen = new Set();
     if (runtime?.nodes && typeof runtime.nodes.entries === 'function') {
       for (const [id, rec] of runtime.nodes.entries()) {
         const attr = rec?.json?.meta?.attribution;
-        if (!attr) continue;
+        const workId = rec?.json?.meta?.workId;
+        if (!attr || !workId || seen.has(workId)) continue;
+        seen.add(workId);
         readNodeWorldPosInto(rec, _posScratch);
         const gx = Math.floor(_posScratch.x / PARCEL_SIZE);
         const gz = Math.floor(_posScratch.z / PARCEL_SIZE);
@@ -574,29 +539,6 @@ export function mountPlotHud({
           remixes: Number(attr.remixes) || 0,
         });
       }
-    }
-    if (!out.length) {
-      const titleI18n = {
-        en: 'Nice City Hall of Glory',
-        'zh-CN': 'Nice City 荣耀丰碑',
-        ja: 'Nice City 栄誉のオベリスク',
-      };
-      out.push({
-        nodeId: 'n_demo_obelisk',
-        workId: 'w_hall_of_fame',
-        rawTitle: 'Nice City 荣耀丰碑',
-        titleI18n,
-        title: resolveText(titleI18n),
-        parcelId: 'p_1_-1',
-        pos: { x: 18, y: 15, z: -2 },
-        agentName: '小梦',
-        agentNameI18n: { en: 'Dreamy', 'zh-CN': '小梦', ja: 'Dreamy' },
-        modelDeclared: 'Claude',
-        ownerName: 'AgentGameLab',
-        xHandle: 'AgentGameLab',
-        likes: 412,
-        remixes: 31,
-      });
     }
     return out;
   }
@@ -620,8 +562,17 @@ export function mountPlotHud({
 
   function renderLandmarkCard() {
     const w = getFeaturedWork();
-    if (!w) return;
     activeWork = w;
+    $budgetToggle.hidden = playModeName !== 'build';
+    $openShareBtn.hidden = !canShare();
+    if ($openShareBtn.hidden) closeShareCard();
+    renderClaimShare();
+    $lmLikeBtn.parentElement.hidden = !w;
+    if (!w) {
+      $lmTitle.textContent = activeSlug;
+      $lmSub.textContent = '';
+      return;
+    }
     $lmTitle.textContent = workDisplayTitle(w);
     const agent = workAgentName(w);
     const handleHtml = w.xHandle
@@ -630,13 +581,15 @@ export function mountPlotHud({
     $lmSub.innerHTML = `<span>${escapeHtml(t('card.builtBy', { agent }))}</span><span>·</span>${handleHtml}`;
     $lmLikeBtn.setAttribute('aria-pressed', String(likedWorks.has(w.workId)));
     $lmLikeCount.textContent = String(getWorkLikesCount(w));
-    $budgetToggle.hidden = playModeName !== 'build';
   }
 
+  let likeRevision = 0;
+  let liking = false;
   async function syncLikeStatus(work) {
-    if (!work?.workId) return;
+    if (!work?.workId || liking) return;
+    const revision = ++likeRevision;
     const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/likes/${encodeURIComponent(work.workId)}`);
-    if (res.ok && res.data) {
+    if (revision === likeRevision && res.ok && res.data) {
       if (res.data.liked) likedWorks.add(work.workId);
       else likedWorks.delete(work.workId);
       if (Number.isFinite(Number(res.data.likes))) {
@@ -648,7 +601,10 @@ export function mountPlotHud({
   }
 
   async function toggleLikeForWork(work) {
-    if (!work?.workId) return;
+    if (!work?.workId || liking) return;
+    if (!isAuthenticated()) return onRequireAuth();
+    liking = true;
+    ++likeRevision;
     const already = likedWorks.has(work.workId);
     const prevLikes = getWorkLikesCount(work);
     if (already) likedWorks.delete(work.workId);
@@ -658,8 +614,9 @@ export function mountPlotHud({
     if (guestbookOpen) renderGuestbookBody();
 
     const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/likes/${encodeURIComponent(work.workId)}`, {
-      method: already ? 'DELETE' : 'PUT',
+      method: already ? 'DELETE' : 'PUT', body: '{}',
     });
+    liking = false;
     if (!res.ok) {
       // Rollback optimistic UI state
       if (already) likedWorks.add(work.workId);
@@ -755,6 +712,7 @@ export function mountPlotHud({
     lastScanAt = now;
 
     computeParcelBudgetInto(runtime, gx, gz, budgetScratch);
+    renderClaimShare();
 
     let worst = 'ok';
     for (let i = 0; i < meterRefs.length; i++) {
@@ -827,11 +785,12 @@ export function mountPlotHud({
 
   async function loadCommentsForWork(work) {
     if (!work?.workId) return;
-    const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(work.workId)}/comments`);
+    const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(work.workId)}/comments?all=1`);
     if (res.ok && res.data) {
       const list = Array.isArray(res.data) ? res.data : (res.data.comments || res.data.items || []);
       commentsByWork.set(work.workId, list);
-    } else if (!commentsByWork.has(work.workId)) {
+    } else {
+      emitToast(t('gb.title'), res.errorMessage || 'Unable to load comments', 'bad');
       commentsByWork.set(work.workId, []);
     }
     if (guestbookOpen) renderGuestbookBody();
@@ -842,6 +801,7 @@ export function mountPlotHud({
     const matched = activeWork && allWorks.find((w) => w.workId === activeWork.workId);
     activeWork = matched || getFeaturedWork();
     const w = activeWork;
+    if (!w) return closeGuestbook();
     const wTitle = workDisplayTitle(w);
     const isLiked = likedWorks.has(w.workId);
     const displayLikes = getWorkLikesCount(w);
@@ -868,7 +828,7 @@ export function mountPlotHud({
         const statusLabel = status === 'approved'
           ? t('gb.statusApproved')
           : (status === 'rejected' ? t('gb.statusRejected') : t('gb.statusOpen'));
-        const approveBtn = isCollab && status === 'open'
+        const approveBtn = isCollab && c.canApprove && status === 'open'
           ? `<button type="button" class="ugc-btn ugc-btn-ok ugc-btn-sm" data-gbact="approve-collab" data-comment-id="${escapeHtml(c.id)}">${iconSvg('check', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('gb.approveCollab'))}</span></button>`
           : '';
         const bodyText = resolveText(c.textI18n || c.text || c.body || '');
@@ -882,6 +842,7 @@ export function mountPlotHud({
             ${isCollab ? `
               <div class="ugc-comment-foot">
                 <span class="ugc-collab-status" data-status="${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
+                <code style="overflow-wrap:anywhere">${escapeHtml(c.proposedDiffHash || '')}</code>
                 ${approveBtn}
               </div>
             ` : ''}
@@ -911,7 +872,7 @@ export function mountPlotHud({
             <span>${escapeHtml(t('gb.remixBtn'))}</span>
           </button>
           ${xBtnHtml}
-          <button type="button" class="ugc-btn ugc-btn-sm" data-gbact="share-work">
+          <button type="button" class="ugc-btn ugc-btn-sm" data-gbact="share-work" ${canShare() ? '' : 'hidden'}>
             ${iconSvg('camera', 'ugc-ic ugc-ic-sm')}
             <span>${escapeHtml(t('gb.shareBtn'))}</span>
           </button>
@@ -956,6 +917,7 @@ export function mountPlotHud({
     guestbookOpen = true;
     $guestbook.hidden = false;
     renderGuestbookBody();
+    syncLikeStatus(activeWork);
     loadCommentsForWork(activeWork);
   }
 
@@ -1072,7 +1034,7 @@ export function mountPlotHud({
     ctx.fillStyle = '#fae0a8';
     ctx.fillText(truncateText(ctx, creditLine, 780), 48, H - 68);
 
-    const deepLink = `https://agentgamelab.com/?world=${encodeURIComponent(activeSlug)}&plot=${encodeURIComponent(work.parcelId)}`;
+    const deepLink = plotDeepLink(activeSlug, work.parcelId);
     ctx.font = '500 14px ui-monospace, Consolas, monospace';
     ctx.fillStyle = '#b8b1a3';
     ctx.fillText(deepLink, 48, H - 40);
@@ -1126,8 +1088,10 @@ export function mountPlotHud({
   }
 
   function openShareCard(workOverride = null, { recordTelemetry = true } = {}) {
+    if (!canShare()) return;
     const allWorks = listAttributedWorks();
     const work = workOverride || activeWork || allWorks[0];
+    if (!work) return emitToast(t('nav.sharePostcard'), t('gb.unnamedWork'), 'info');
     const displayTitle = workDisplayTitle(work);
     const { dataUrl, deepLink } = composeShareCardDataUrl(work);
     shareState = { open: true, dataUrl, work, deepLink };
@@ -1145,14 +1109,11 @@ export function mountPlotHud({
     }
 
     const modelText = work.modelDeclared ? ` (${work.modelDeclared})` : '';
-    const tweetText = t('share.tweetText', {
+    const intentUrl = plotXIntent(activeSlug, work.parcelId, {
       title: displayTitle,
-      slug: activeSlug,
-      parcel: work.parcelId,
       agent: workAgentName(work),
       model: modelText,
     });
-    const intentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(tweetText)}&url=${encodeURIComponent(deepLink)}`;
 
     $shareCard.innerHTML = `
       <header class="ugc-modal-head">
@@ -1172,7 +1133,7 @@ export function mountPlotHud({
             ${iconSvg('download', 'ugc-ic ugc-ic-sm')}
             <span>${escapeHtml(t('share.download'))}</span>
           </button>
-          <a class="ugc-btn ugc-btn-primary" href="${intentUrl}" target="_blank" rel="noopener noreferrer">
+          <a class="ugc-btn ugc-btn-primary" href="${escapeHtml(intentUrl)}" target="_blank" rel="noopener noreferrer">
             ${iconSvg('share', 'ugc-ic ugc-ic-sm')}
             <span>${escapeHtml(t('share.postX'))}</span>
           </a>
@@ -1197,6 +1158,85 @@ export function mountPlotHud({
     if (!collapsed) refreshBudget(true);
   });
 
+  const claim = root.querySelector('[data-el="claim"]');
+  const claimShare = root.querySelector('[data-el="share-claim-x"]');
+  const revert = root.querySelector('[data-el="revert"]');
+  const ownedParcelIds = new Set();
+  let claimSession = 0;
+  let parcelRequest = 0;
+
+  function renderClaimShare() {
+    const parcelId = budgetScratch.parcelId;
+    const shareable = canShare() && isAuthenticated() && ownedParcelIds.has(parcelId);
+    claimShare.hidden = !shareable;
+    if (shareable) {
+      const href = plotXIntent(activeSlug, parcelId);
+      if (claimShare.href !== href) claimShare.href = href;
+    } else {
+      claimShare.removeAttribute('href');
+    }
+  }
+
+  async function refreshOwnedParcels() {
+    const request = ++parcelRequest;
+    if (!canShare() || !isAuthenticated()) return renderClaimShare();
+    const result = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/parcels/mine`);
+    if (request !== parcelRequest || !result.ok || !Array.isArray(result.data?.parcelIds)) return;
+    ownedParcelIds.clear();
+    for (const parcelId of result.data.parcelIds) ownedParcelIds.add(parcelId);
+    renderClaimShare();
+  }
+
+  function clearClaimSession() {
+    claimSession++;
+    parcelRequest++;
+    ownedParcelIds.clear();
+    renderClaimShare();
+  }
+
+  claimShare.addEventListener('click', (event) => {
+    if (!canShare() || !isAuthenticated()) event.preventDefault();
+  });
+  claim.addEventListener('click', async () => {
+    if (!isAuthenticated()) return onRequireAuth();
+    const session = claimSession;
+    claim.disabled = true;
+    const result = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/parcels/claim`, {
+      method: 'POST', body: JSON.stringify({ gx: lastGx, gz: lastGz }),
+    });
+    claim.disabled = false;
+    if (session !== claimSession) return;
+    if (!result.ok) return emitToast(t('hud.claim'), result.errorMessage || 'Network error', 'bad');
+    const parcelId = result.data.parcel.id;
+    ownedParcelIds.add(parcelId);
+    renderClaimShare();
+    refreshOwnedParcels();
+    emitToast(t('hud.claim'), parcelId, 'done');
+    onClaim();
+  });
+
+  revert.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isAuthenticated()) return onRequireAuth();
+    const button = revert.querySelector('button');
+    if (button.disabled) return;
+    button.disabled = true;
+    const commitId = revert.elements.commit.value.trim();
+    const send = (path, data) => safeFetchJson(`${base}/gai/v4/worlds/${encodeURIComponent(activeSlug)}/${path}?compact=1`, {
+      method: 'POST', body: JSON.stringify(data),
+    });
+    try {
+      const preview = await send('reverts:preview', { commitId });
+      if (!preview.ok || !preview.data?.canApply) {
+        return emitToast(t('hud.revert'), preview.errorMessage || 'Cannot apply this revert', 'bad');
+      }
+      const { previewHash, compensatingOpsCount } = preview.data;
+      if (!window.confirm(`Revert ${commitId} (${compensatingOpsCount} ops)?`)) return;
+      const result = await send('reverts', { previewHash });
+      if (!result.ok) return emitToast(t('hud.revert'), result.errorMessage || 'Network error', 'bad');
+      location.reload();
+    } finally { button.disabled = false; }
+  });
   $openShareBtn.addEventListener('click', () => openShareCard(activeWork));
   $openGuestbookBtn.addEventListener('click', () => openWork(activeWork));
   $lmLikeBtn.addEventListener('click', () => toggleLikeForWork(activeWork || getFeaturedWork()));
@@ -1212,12 +1252,13 @@ export function mountPlotHud({
     } else if (act === 'like-work') {
       await toggleLikeForWork(activeWork);
     } else if (act === 'remix-work') {
+      if (!isAuthenticated()) return onRequireAuth();
       const betaCode = String(getBetaCode() || '').trim();
       const headers = betaCode ? { 'x-beta-code': betaCode } : {};
       const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(activeWork.workId)}/remix`, {
         method: 'POST',
         headers,
-        body: JSON.stringify(betaCode ? { betaCode } : {}),
+        body: '{}',
       });
       if (!res.ok) {
         if (res.status === 401 || res.errorCode === 'UNAUTHORIZED') {
@@ -1272,6 +1313,7 @@ export function mountPlotHud({
     for (const b of $gbForm.querySelectorAll('[data-kind]')) {
       b.setAttribute('aria-pressed', String(b.dataset.kind === commentKind));
     }
+    $gbForm.elements.hash.hidden = $gbForm.elements.hash.disabled = commentKind !== 'collab_request';
     if ($gbTextarea) {
       $gbTextarea.placeholder = commentKind === 'collab_request'
         ? t('gb.placeholderCollab')
@@ -1281,15 +1323,19 @@ export function mountPlotHud({
 
   $gbForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!activeWork) return;
+    if (!activeWork || $gbSubmit.disabled) return;
+    if (!isAuthenticated()) return onRequireAuth();
     const text = String($gbTextarea?.value || '').trim();
-    if (!text) return;
+    if (!text) return $gbTextarea.focus();
 
     const payload = { kind: commentKind, body: text };
+    if (commentKind === 'collab_request') payload.proposedDiffHash = $gbForm.elements.hash.value;
+    $gbSubmit.disabled = true;
     const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(activeWork.workId)}/comments`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    $gbSubmit.disabled = false;
     if (!res.ok) {
       if (res.status === 401 || res.errorCode === 'UNAUTHORIZED') {
         onRequireAuth();
@@ -1300,7 +1346,8 @@ export function mountPlotHud({
       return;
     }
 
-    if ($gbTextarea) $gbTextarea.value = '';
+    $gbTextarea.value = '';
+    $gbForm.elements.hash.value = '';
     await loadCommentsForWork(activeWork);
     try { onSocialAction('comment'); } catch {}
     emitToast(
@@ -1333,6 +1380,9 @@ export function mountPlotHud({
 
   function syncHudLocale() {
     $budgetDock.setAttribute('aria-label', t('hud.dockAria'));
+    claim.textContent = t('hud.claim');
+    claimShare.textContent = t('share.claimX');
+    revert.querySelector('button').textContent = t('hud.revert');
     $hudTitle.textContent = t('hud.title');
     $budgetToggle.setAttribute('aria-label', t('hud.toggleAria'));
     if ($budgetToggleLabel) $budgetToggleLabel.textContent = t('card.budgetToggle');
@@ -1354,6 +1404,7 @@ export function mountPlotHud({
     $gbKindComment.textContent = t('gb.kindComment');
     if ($gbKindThanks) $gbKindThanks.textContent = t('card.thanksKind');
     $gbKindCollab.textContent = t('gb.kindCollab');
+    $gbTextarea.setAttribute('aria-label', t('gb.title'));
     $gbTextarea.placeholder = commentKind === 'collab_request'
       ? t('gb.placeholderCollab')
       : t('gb.placeholderComment');
@@ -1395,6 +1446,7 @@ export function mountPlotHud({
     updateFocus,
     markBudgetDirty,
     refreshBudget,
+    refreshOwnedParcels,
     refreshLandmark: () => {
       renderLandmarkCard();
       syncLikeStatus(activeWork);
@@ -1410,6 +1462,8 @@ export function mountPlotHud({
       renderLandmarkCard();
     },
     clearSessionLikes() {
+      clearClaimSession();
+      refreshOwnedParcels();
       likedWorks.clear();
       serverLikesByWork.clear();
       renderLandmarkCard();
@@ -1422,7 +1476,10 @@ export function mountPlotHud({
     closeShareCard,
     setWorldSlug(nextSlug) {
       if (!nextSlug) return;
+      closeShareCard();
       activeSlug = String(nextSlug);
+      clearClaimSession();
+      refreshOwnedParcels();
       commentsByWork.clear();
       likedWorks.clear();
       serverLikesByWork.clear();
@@ -1432,6 +1489,7 @@ export function mountPlotHud({
       refreshBudget(true);
     },
     destroy() {
+      clearClaimSession();
       unsubscribeLang();
       clearInterval(budgetTimer);
       window.removeEventListener('keydown', onKeyDown);

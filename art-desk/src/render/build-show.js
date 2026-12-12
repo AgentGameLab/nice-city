@@ -13,6 +13,9 @@ const STAGES = [
 ];
 
 const TOTAL_DUR = 8.4;
+const DELTA_DUR = 2.2;
+
+const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function classifyNode(json) {
   const kind = json?.kind || '';
@@ -33,6 +36,8 @@ function easeOutBack(t) {
 export function createBuildShow({ runtime, onDirtyShadow, onStateChange } = {}) {
   let active = false;
   let elapsed = 0;
+  let totalDur = TOTAL_DUR;
+  let isDeltaRun = false;
   let items = [];
   let audioCtx = null;
   let hudEl = null;
@@ -86,13 +91,23 @@ export function createBuildShow({ runtime, onDirtyShadow, onStateChange } = {}) 
     onStateChange?.(false);
   }
 
-  function start() {
-    if (active) { restoreAll(); return false; }
+  function start(options = {}) {
+    const filterIds = options?.nodeIds ? new Set(options.nodeIds) : null;
+    const isDelta = Boolean(filterIds && filterIds.size > 0);
+    if (active) {
+      restoreAll();
+      if (!isDelta) return false;
+    }
+    if (prefersReducedMotion()) {
+      onDirtyShadow?.();
+      return false;
+    }
     if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
 
     const grouped = STAGES.map(() => []);
     for (const [id, rec] of runtime.nodes.entries()) {
       if (!rec.group || !rec.json) continue;
+      if (isDelta && !filterIds.has(id)) continue;
       const stageIdx = classifyNode(rec.json);
       grouped[stageIdx].push({
         id,
@@ -106,23 +121,30 @@ export function createBuildShow({ runtime, onDirtyShadow, onStateChange } = {}) 
     }
 
     items = [];
+    const timeScale = isDelta ? (DELTA_DUR / TOTAL_DUR) : 1;
     for (let sIdx = 0; sIdx < STAGES.length; sIdx++) {
       const list = grouped[sIdx];
       // 按 X+Z 空间波浪顺序依次飞入，观感更有建筑生长节奏
       list.sort((a, b) => (a.origPos.x + a.origPos.z * 0.6) - (b.origPos.x + b.origPos.z * 0.6));
       const [t0, t1] = STAGES[sIdx].win;
-      const span = Math.max(0.1, t1 - t0);
+      const scaledT0 = isDelta ? Math.min(0.6, t0 * timeScale) : t0;
+      const scaledT1 = isDelta ? Math.min(DELTA_DUR - 0.5, t1 * timeScale) : t1;
+      const span = Math.max(0.08, scaledT1 - scaledT0);
       list.forEach((it, idx) => {
         const frac = list.length > 1 ? idx / (list.length - 1) : 0.5;
-        it.startT = t0 + frac * span;
-        it.dur = sIdx === 4 ? 0.55 : 0.42;
-        it.dropY = STAGES[sIdx].dropY;
+        it.startT = scaledT0 + frac * span;
+        it.dur = isDelta ? 0.38 : (sIdx === 4 ? 0.55 : 0.42);
+        it.dropY = isDelta ? STAGES[sIdx].dropY * 0.75 : STAGES[sIdx].dropY;
         it.group.visible = false;
         items.push(it);
       });
     }
 
+    if (!items.length) return false;
+
     elapsed = 0;
+    totalDur = isDelta ? DELTA_DUR : TOTAL_DUR;
+    isDeltaRun = isDelta;
     active = true;
     const hud = ensureHud();
     if (hud) hud.style.display = 'flex';
@@ -165,17 +187,18 @@ export function createBuildShow({ runtime, onDirtyShadow, onStateChange } = {}) 
 
     if (hudEl) {
       const st = STAGES[activeStage] || STAGES[0];
+      const title = isDeltaRun ? 'LIVE BUILD · 新增节点落位' : 'BLUEPRINT · 逐层盖房演示';
       hudEl.innerHTML = `
-        <div style="font-size:11px;letter-spacing:0.08em;opacity:0.72;text-transform:uppercase">BLUEPRINT · 逐层盖房演示</div>
+        <div style="font-size:11px;letter-spacing:0.08em;opacity:0.72;text-transform:uppercase">${title}</div>
         <div style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600">
           <span style="width:9px;height:9px;border-radius:99px;background:${st.color};display:inline-block"></span>
           <span>${st.label}</span>
         </div>
-        <div style="font-size:12px;opacity:0.85;font-variant-numeric:tabular-nums">已拼装 <b>${landedCount}</b> / ${items.length} 件 · ${Math.min(elapsed, TOTAL_DUR).toFixed(1)}s</div>
+        <div style="font-size:12px;opacity:0.85;font-variant-numeric:tabular-nums">已拼装 <b>${landedCount}</b> / ${items.length} 件 · ${Math.min(elapsed, totalDur).toFixed(1)}s</div>
       `;
     }
 
-    if (elapsed >= TOTAL_DUR) {
+    if (elapsed >= totalDur) {
       restoreAll();
     }
   }

@@ -19,23 +19,22 @@ export async function ensureDirs() {
   await fs.mkdir(scenesDir, { recursive: true });
   await fs.mkdir(ticketsDir, { recursive: true });
   if (scenesDir !== builtinScenesDir) {
-    const existing = (await fs.readdir(scenesDir).catch(() => [])).filter((name) => name.endsWith('.json'));
-    if (!existing.length) {
-      const builtin = await fs.readdir(builtinScenesDir).catch(() => []);
-      const candidates = SEED_SCENES.filter((name) => builtin.includes(name));
-      const toCopy = candidates.length ? candidates : builtin.filter((name) => name.endsWith('.json') && isSceneId(name.slice(0, -5)));
-      for (const name of toCopy) {
-        await fs.copyFile(path.join(builtinScenesDir, name), path.join(scenesDir, name), fs.constants.COPYFILE_EXCL).catch((error) => {
+    const existing = (await fs.readdir(scenesDir)).some((name) => name.endsWith('.json'));
+    if (!existing) {
+      const builtin = await fs.readdir(builtinScenesDir);
+      for (const name of SEED_SCENES) {
+        const source = builtin.includes(name) ? builtinScenesDir : path.join(desk, 'bases');
+        await fs.copyFile(path.join(source, name), path.join(scenesDir, name), fs.constants.COPYFILE_EXCL).catch((error) => {
           if (error.code !== 'EEXIST') throw error;
         });
       }
     }
   }
 }
-export async function atomicWrite(file, data) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
+export async function atomicWrite(file, data, mode) {
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: mode === 0o600 ? 0o700 : undefined });
   const temp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
-  await fs.writeFile(temp, data, 'utf8');
+  await fs.writeFile(temp, data, { encoding: 'utf8', mode, flag: 'wx' });
   for (let attempt = 0; ; attempt++) {
     try {
       await fs.rename(temp, file);

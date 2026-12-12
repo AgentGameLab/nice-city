@@ -19,19 +19,26 @@ export function getClientSessionId() {
   return cachedSessionId;
 }
 
+let legacyEnabled = true;
+export function setLegacyEnabled(enabled) {
+  legacyEnabled = enabled;
+}
+
 let unauthorizedHandler = null;
 export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = typeof fn === 'function' ? fn : null;
 }
 
 async function call(method, url, body, { ignoreUnauthorized = false } = {}) {
+  if (!legacyEnabled) return { ok: false, status: 403, data: { error: 'Legacy collaboration is disabled' } };
   const res = await fetch(url, {
     method,
     credentials: 'same-origin',
     cache: 'no-store',
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }).catch(() => null);
+  if (!res) return { ok: false, status: 0, data: { error: '网络不可用' } };
   let data = null;
   try { data = await res.json(); } catch { /* 空响应 */ }
   if (res.status === 401 && !ignoreUnauthorized && unauthorizedHandler) {
@@ -94,7 +101,7 @@ export const api = {
     let retryDelay = 1500;
 
     const open = () => {
-      if (closed) return;
+      if (closed || !legacyEnabled) return;
       es = new EventSource(url, { withCredentials: true });
       es.onopen = () => {
         retryDelay = 1500;
@@ -110,6 +117,7 @@ export const api = {
         // 断线时探测是否因未登录/会话过期被拒，避免 401 死循环
         try {
           const me = await api.authMe();
+          if (closed) return;
           if (me.ok && me.data && !me.data.authenticated && !me.data.authDisabled) {
             closed = true;
             if (onUnauthorized) onUnauthorized(me.data);

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { build as buildVehicleMesh } from '../objects/vehicle.js';
 import { getLang, onLangChange, t, resolveText } from '../ugc/i18n.js';
+import { buildHumanAvatar, buildAgentAvatar, HUMAN_PALETTES, disposeAvatar } from './avatar-builder.js';
 
 const PARCEL_SIZE = 16;
 const GRAVITY = 24;
@@ -28,26 +29,6 @@ function parcelIdOf(x, z) {
 
 function escapeText(s) {
   return String(s ?? '').slice(0, 240);
-}
-
-function makeWalkAvatar() {
-  const g = new THREE.Group();
-  g.name = 'play-walk-avatar';
-  const bodyMat = new THREE.MeshStandardMaterial({ color: '#e6b45c', roughness: 0.35, metalness: 0.15 });
-  const headMat = new THREE.MeshStandardMaterial({ color: '#f3efe6', roughness: 0.3, metalness: 0.1 });
-  const visorMat = new THREE.MeshStandardMaterial({ color: '#2ee6ff', emissive: '#2ee6ff', emissiveIntensity: 1.8, roughness: 0.2 });
-  visorMat.userData.noWeather = true;
-
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.56, 6, 12), bodyMat);
-  torso.position.y = 0.88;
-  torso.castShadow = true;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 14), headMat);
-  head.position.y = 1.56;
-  head.castShadow = true;
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.12), visorMat);
-  visor.position.set(0, 1.58, 0.22);
-  g.add(torso, head, visor);
-  return g;
 }
 
 function createParcelGridHelper(radiusCells = 6, baseY = 0.08) {
@@ -108,9 +89,12 @@ export function createPlayMode({
   let drivenOriginalPos = null;
   let drivenOriginalRotY = 0;
   let fallbackCar = null;
-  const walkAvatar = makeWalkAvatar();
-  walkAvatar.visible = false;
-  scene.add(walkAvatar);
+  const humanAvatar = buildHumanAvatar({ mode: 'holo', pose: 'standing' });
+  const initGy = groundY(state.x, state.z);
+  if (Number.isFinite(initGy)) state.y = initGy;
+  humanAvatar.position.set(state.x, state.y, state.z);
+  humanAvatar.visible = true;
+  scene.add(humanAvatar);
 
   const parcelGrid = createParcelGridHelper(6, 0.12);
   scene.add(parcelGrid);
@@ -119,16 +103,22 @@ export function createPlayMode({
   const keys = new Set();
   const likedWorks = new Set();
   const collectedCheckpoints = new Set();
-  // L1 空间哈希分桶碰撞索引（16m cell -> collider[]）与按行为类型分桶索引（消除每帧 O(N) 全图 traverse/getWorldPosition）
+  // L1 空间哈希分桶碰撞索引（16m cell -> collider[]）与脏节点增量维护（稳态零全城遍历）
   const colliderBuckets = new Map();
-  const colliderCache = []; // { id, box, isJumpPad, jumpParams }
+  const colliderCache = []; // { id, box, isJumpPad, jumpParams, kind }
+  const colliderById = new Map(); // id -> { entry, bucketKeys, cacheIdx }
+  const behaviorByNode = new Map(); // id -> Set<'hoverSpin'|'nightEmissive'|'bubbles'|'checkpoints'|'attributions'>
+  const dirtyNodes = new Map(); // id -> 'add' | 'update' | 'remove'
   const behaviorIndex = {
-    hoverSpin: [],      // { content, axis, speedRad, bobAmp }
-    nightEmissive: [],  // { mats: Material[], intensity }
-    bubbles: [],        // { x, z, radiusSq, speaker, text, textI18n, renderedText }
-    checkpoints: [],    // { id, x, z, label, labelI18n }
-    attributions: [],   // { json, x, z, pos }
+    hoverSpin: [],      // { nodeId, content, axis, speedRad, bobAmp }
+    nightEmissive: [],  // { nodeId, mats: Material[], intensity }
+    bubbles: [],        // { nodeId, x, z, radiusSq, speaker, speakerI18n, text, textI18n, renderedText }
+    checkpoints: [],    // { nodeId, id, x, z, label, labelI18n }
+    attributions: [],   // { nodeId, json, x, z, pos }
   };
+  let indexedInitialized = false;
+  let fullRebuildCount = 0;
+  let incrementalUpdateCount = 0;
   let lastIndexNodeCount = -1;
   let lastHudSpeedText = '';
   let lastHudParcelText = '';
@@ -136,7 +126,6 @@ export function createPlayMode({
   let lastBubbleText = '';
   let lastAttrId = null;
   let lastNightFactor = -1;
-  let colliderDirtyAt = 0;
 
   // 顶部与底部悬浮 UI（全部挂载在 overlayEl 中，遵守 Warm Atelier 风格）
   const hudRoot = document.createElement('div');
@@ -148,6 +137,8 @@ export function createPlayMode({
       <span class="play-sep" aria-hidden="true">·</span>
       <span id="play-parcel-val" class="play-parcel-val tabular">Plot p_0_0</span>
       <span id="play-cp-val" class="play-cp-val tabular" hidden>★ 0/0</span>
+      <span class="play-sep" aria-hidden="true">·</span>
+      <button type="button" id="play-avatar-color-btn" class="play-action-btn" title="Switch Avatar Palette (C)" aria-label="Switch Avatar Palette">🎨</button>
       <span class="play-sep" aria-hidden="true">·</span>
       <span id="play-keys-hint" class="play-keys-hint">${t('play.keysDrive')}</span>
     </div>
@@ -175,6 +166,7 @@ export function createPlayMode({
   const $speedVal = hudRoot.querySelector('#play-speed-val');
   const $parcelVal = hudRoot.querySelector('#play-parcel-val');
   const $cpVal = hudRoot.querySelector('#play-cp-val');
+  const $avatarColorBtn = hudRoot.querySelector('#play-avatar-color-btn');
   const $keysHint = hudRoot.querySelector('#play-keys-hint');
   const $bubble = hudRoot.querySelector('#play-bubble-toast');
   const $attrCard = hudRoot.querySelector('#play-attr-card');
@@ -246,6 +238,41 @@ export function createPlayMode({
     setMode('build');
   });
 
+  function syncAvatarColorButton() {
+    if (!$avatarColorBtn) return;
+    const cfg = humanAvatar.userData.avatarApi.getConfig();
+    $avatarColorBtn.title = `${cfg.palette.name} (C)`;
+    $avatarColorBtn.style.borderColor = cfg.palette.primary;
+  }
+  syncAvatarColorButton();
+
+  function setHumanAvatarPalette(paletteOrId) {
+    const next = humanAvatar.userData.avatarApi.setPalette(paletteOrId);
+    syncAvatarColorButton();
+    return next;
+  }
+
+  function cycleHumanAvatarPalette() {
+    const next = humanAvatar.userData.avatarApi.cyclePalette();
+    syncAvatarColorButton();
+    return next;
+  }
+
+  function randomizeHumanAvatarPalette() {
+    const next = humanAvatar.userData.avatarApi.randomizePalette();
+    syncAvatarColorButton();
+    return next;
+  }
+
+  function setHumanAvatarHeadwear(headwear) {
+    return humanAvatar.userData.avatarApi.setHeadwear(headwear);
+  }
+
+  $avatarColorBtn?.addEventListener('click', () => {
+    const pal = cycleHumanAvatarPalette();
+    onToast('Avatar', pal.name, 'info', 1600);
+  });
+
   function showAttributionCard(nodeJson, worldPos) {
     const attr = nodeJson?.meta?.attribution;
     if (!attr) {
@@ -286,104 +313,211 @@ export function createPlayMode({
     $attrCard.hidden = false;
   }
 
+  function swapPopEntry(arr, entry) {
+    const idx = arr.indexOf(entry);
+    if (idx < 0) return;
+    const last = arr.length - 1;
+    if (idx !== last) arr[idx] = arr[last];
+    arr.pop();
+  }
+
+  function removeBehaviorItems(arr, nodeId) {
+    let write = 0;
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i].nodeId !== nodeId) arr[write++] = arr[i];
+    }
+    arr.length = write;
+  }
+
+  function removeNodeFromIndex(id) {
+    const colMeta = colliderById.get(id);
+    if (colMeta) {
+      const { entry, bucketKeys, cacheIdx } = colMeta;
+      for (let i = 0; i < bucketKeys.length; i++) {
+        const bk = bucketKeys[i];
+        const bucket = colliderBuckets.get(bk);
+        if (!bucket) continue;
+        swapPopEntry(bucket, entry);
+        if (bucket.length === 0) colliderBuckets.delete(bk);
+      }
+      const lastIdx = colliderCache.length - 1;
+      if (cacheIdx !== lastIdx) {
+        const moved = colliderCache[lastIdx];
+        colliderCache[cacheIdx] = moved;
+        const movedMeta = colliderById.get(moved.id);
+        if (movedMeta) movedMeta.cacheIdx = cacheIdx;
+      }
+      colliderCache.pop();
+      colliderById.delete(id);
+    }
+
+    const cats = behaviorByNode.get(id);
+    if (cats) {
+      for (const cat of cats) {
+        removeBehaviorItems(behaviorIndex[cat], id);
+      }
+      behaviorByNode.delete(id);
+    }
+  }
+
+  function indexSingleNode(id) {
+    const rec = runtime.nodes.get(id);
+    if (!rec) return;
+    const json = rec.json;
+    if (!json || !rec.group || !rec.group.visible || json.overrides?.visible === false) return;
+    const behaviors = Array.isArray(json.meta?.behaviors) ? json.meta.behaviors : [];
+
+    if (json.meta?.attribution || behaviors.length) {
+      rec.group.getWorldPosition(_v3);
+      const wx = _v3.x, wz = _v3.z;
+      let cats = behaviorByNode.get(id);
+      const trackCat = (cat) => {
+        if (!cats) {
+          cats = new Set();
+          behaviorByNode.set(id, cats);
+        }
+        cats.add(cat);
+      };
+      if (json.meta?.attribution) {
+        behaviorIndex.attributions.push({ nodeId: id, json, x: wx, z: wz, pos: _v3.clone() });
+        trackCat('attributions');
+      }
+      for (const b of behaviors) {
+        if (!b || typeof b !== 'object') continue;
+        if (b.type === 'hover_spin' && rec.content) {
+          behaviorIndex.hoverSpin.push({
+            nodeId: id,
+            content: rec.content,
+            axis: b.axis === 'x' || b.axis === 'z' ? b.axis : 'y',
+            speedRad: THREE.MathUtils.degToRad(clamp(Number(b.speedDegPerSec) || 35, -180, 180)),
+            bobAmp: clamp(Number(b.bobAmp) || 0, 0, 1.5),
+          });
+          trackCat('hoverSpin');
+        } else if (b.type === 'night_emissive') {
+          const mats = [];
+          rec.group.traverse((o) => {
+            if (o.material && 'emissiveIntensity' in o.material && o.material.emissive && o.material.emissive.getHex() !== 0) {
+              mats.push(o.material);
+            }
+          });
+          if (mats.length) {
+            behaviorIndex.nightEmissive.push({ nodeId: id, mats, intensity: clamp(Number(b.intensity) || 2.0, 0, 4) });
+            trackCat('nightEmissive');
+            lastNightFactor = -1;
+          }
+        } else if (b.type === 'proximity_bubble') {
+          const r = clamp(Number(b.radius) || 9, 2, 24);
+          const speaker = json.meta?.attribution?.agentName || json.name || 'Agent';
+          const speakerI18n = json.meta?.attribution?.agentNameI18n || json.meta?.titleI18n || json.meta?.i18n?.title || null;
+          const bubbleEntry = {
+            nodeId: id,
+            x: wx,
+            z: wz,
+            radiusSq: r * r,
+            speaker,
+            speakerI18n,
+            text: b.text || '',
+            textI18n: b.textI18n || b.i18n?.text || b.i18n || null,
+            renderedText: '',
+          };
+          bubbleEntry.renderedText = formatBubbleLine(bubbleEntry);
+          behaviorIndex.bubbles.push(bubbleEntry);
+          trackCat('bubbles');
+        } else if (b.type === 'checkpoint_collect') {
+          behaviorIndex.checkpoints.push({
+            nodeId: id,
+            id,
+            x: wx,
+            z: wz,
+            label: b.label || json.name || '',
+            labelI18n: b.labelI18n || b.i18n?.label || b.i18n || json.meta?.titleI18n || null,
+          });
+          trackCat('checkpoints');
+        }
+      }
+    }
+
+    if (json.kind === 'terrain' || json.kind === 'group' || json.kind === 'path' || json.kind === 'scatter' || json.kind === 'fx') return;
+    if (id === drivenNodeId) return;
+    const jumpBeh = behaviors.find((b) => b?.type === 'jump_pad');
+    _tmpBox.setFromObject(rec.group);
+    if (_tmpBox.isEmpty()) return;
+    const size = _tmpBox.getSize(_v3);
+    if (!jumpBeh && (size.y < 0.7 || (size.x > 60 && size.z > 60))) return;
+    const entry = {
+      id,
+      box: _tmpBox.clone(),
+      isJumpPad: Boolean(jumpBeh),
+      jumpParams: jumpBeh || null,
+      kind: json.kind,
+    };
+    const cacheIdx = colliderCache.length;
+    colliderCache.push(entry);
+    const minGx = Math.floor((entry.box.min.x - 1.6) / PARCEL_SIZE);
+    const maxGx = Math.floor((entry.box.max.x + 1.6) / PARCEL_SIZE);
+    const minGz = Math.floor((entry.box.min.z - 1.6) / PARCEL_SIZE);
+    const maxGz = Math.floor((entry.box.max.z + 1.6) / PARCEL_SIZE);
+    const bucketKeys = [];
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gz = minGz; gz <= maxGz; gz++) {
+        const bk = `${gx},${gz}`;
+        let arr = colliderBuckets.get(bk);
+        if (!arr) { arr = []; colliderBuckets.set(bk, arr); }
+        arr.push(entry);
+        bucketKeys.push(bk);
+      }
+    }
+    colliderById.set(id, { entry, bucketKeys, cacheIdx });
+  }
+
+  function markNodeDirty(id, kind = 'update') {
+    if (!id) return;
+    if (!indexedInitialized && kind === 'remove') return;
+    dirtyNodes.set(id, kind);
+  }
+
+  const unsubNodeMutated = typeof runtime?.onNodeMutated === 'function'
+    ? runtime.onNodeMutated((nodeId, kind) => markNodeDirty(nodeId, kind || 'update'))
+    : null;
+
   function rebuildColliders() {
     colliderCache.length = 0;
     colliderBuckets.clear();
+    colliderById.clear();
+    behaviorByNode.clear();
+    dirtyNodes.clear();
     behaviorIndex.hoverSpin.length = 0;
     behaviorIndex.nightEmissive.length = 0;
     behaviorIndex.bubbles.length = 0;
     behaviorIndex.checkpoints.length = 0;
     behaviorIndex.attributions.length = 0;
 
-    for (const [id, rec] of runtime.nodes.entries()) {
-      const json = rec.json;
-      if (!json || !rec.group || !rec.group.visible) continue;
-      const behaviors = Array.isArray(json.meta?.behaviors) ? json.meta.behaviors : [];
-
-      if (json.meta?.attribution || behaviors.length) {
-        rec.group.getWorldPosition(_v3);
-        const wx = _v3.x, wz = _v3.z;
-        if (json.meta?.attribution) {
-          behaviorIndex.attributions.push({ json, x: wx, z: wz, pos: _v3.clone() });
-        }
-        for (const b of behaviors) {
-          if (!b || typeof b !== 'object') continue;
-          if (b.type === 'hover_spin' && rec.content) {
-            behaviorIndex.hoverSpin.push({
-              content: rec.content,
-              axis: b.axis === 'x' || b.axis === 'z' ? b.axis : 'y',
-              speedRad: THREE.MathUtils.degToRad(clamp(Number(b.speedDegPerSec) || 35, -180, 180)),
-              bobAmp: clamp(Number(b.bobAmp) || 0, 0, 1.5),
-            });
-          } else if (b.type === 'night_emissive') {
-            const mats = [];
-            rec.group.traverse((o) => {
-              if (o.material && 'emissiveIntensity' in o.material && o.material.emissive && o.material.emissive.getHex() !== 0) {
-                mats.push(o.material);
-              }
-            });
-            if (mats.length) {
-              behaviorIndex.nightEmissive.push({ mats, intensity: clamp(Number(b.intensity) || 2.0, 0, 4) });
-            }
-          } else if (b.type === 'proximity_bubble') {
-            const r = clamp(Number(b.radius) || 9, 2, 24);
-            const speaker = json.meta?.attribution?.agentName || json.name || 'Agent';
-            const speakerI18n = json.meta?.attribution?.agentNameI18n || json.meta?.titleI18n || json.meta?.i18n?.title || null;
-            const bubbleEntry = {
-              x: wx,
-              z: wz,
-              radiusSq: r * r,
-              speaker,
-              speakerI18n,
-              text: b.text || '',
-              textI18n: b.textI18n || b.i18n?.text || b.i18n || null,
-              renderedText: '',
-            };
-            bubbleEntry.renderedText = formatBubbleLine(bubbleEntry);
-            behaviorIndex.bubbles.push(bubbleEntry);
-          } else if (b.type === 'checkpoint_collect') {
-            behaviorIndex.checkpoints.push({
-              id,
-              x: wx,
-              z: wz,
-              label: b.label || json.name || '',
-              labelI18n: b.labelI18n || b.i18n?.label || b.i18n || json.meta?.titleI18n || null,
-            });
-          }
-        }
-      }
-
-      if (json.kind === 'terrain' || json.kind === 'group' || json.kind === 'path' || json.kind === 'scatter' || json.kind === 'fx') continue;
-      if (id === drivenNodeId) continue;
-      const jumpBeh = behaviors.find((b) => b?.type === 'jump_pad');
-      _tmpBox.setFromObject(rec.group);
-      if (_tmpBox.isEmpty()) continue;
-      const size = _tmpBox.getSize(_v3);
-      if (!jumpBeh && (size.y < 0.7 || (size.x > 60 && size.z > 60))) continue;
-      const entry = {
-        id,
-        box: _tmpBox.clone(),
-        isJumpPad: Boolean(jumpBeh),
-        jumpParams: jumpBeh || null,
-        kind: json.kind,
-      };
-      colliderCache.push(entry);
-      const minGx = Math.floor((entry.box.min.x - 1.6) / PARCEL_SIZE);
-      const maxGx = Math.floor((entry.box.max.x + 1.6) / PARCEL_SIZE);
-      const minGz = Math.floor((entry.box.min.z - 1.6) / PARCEL_SIZE);
-      const maxGz = Math.floor((entry.box.max.z + 1.6) / PARCEL_SIZE);
-      for (let gx = minGx; gx <= maxGx; gx++) {
-        for (let gz = minGz; gz <= maxGz; gz++) {
-          const bk = `${gx},${gz}`;
-          let arr = colliderBuckets.get(bk);
-          if (!arr) { arr = []; colliderBuckets.set(bk, arr); }
-          arr.push(entry);
-        }
-      }
+    for (const id of runtime.nodes.keys()) {
+      indexSingleNode(id);
     }
+    indexedInitialized = true;
+    fullRebuildCount++;
     lastIndexNodeCount = runtime.nodes.size;
     lastNightFactor = -1;
-    colliderDirtyAt = performance.now();
+  }
+
+  function flushDirtyNodes() {
+    if (!indexedInitialized) {
+      if (runtime.nodes.size > 0) rebuildColliders();
+      return;
+    }
+    if (!unsubNodeMutated && runtime.nodes.size !== lastIndexNodeCount) {
+      rebuildColliders();
+      return;
+    }
+    if (dirtyNodes.size === 0) return;
+    for (const [id, kind] of dirtyNodes.entries()) {
+      removeNodeFromIndex(id);
+      if (kind !== 'remove') indexSingleNode(id);
+      incrementalUpdateCount++;
+    }
+    dirtyNodes.clear();
+    lastIndexNodeCount = runtime.nodes.size;
   }
 
   function queryNearbyColliders(x, z) {
@@ -425,24 +559,66 @@ export function createPlayMode({
 
   function releaseDrivenVehicle() {
     if (drivenNodeId) {
-      const rec = runtime.nodes.get(drivenNodeId);
+      const prevId = drivenNodeId;
+      const rec = runtime.nodes.get(prevId);
       if (rec?.group && drivenOriginalPos) {
         rec.group.position.copy(drivenOriginalPos);
         rec.group.rotation.y = drivenOriginalRotY;
+        rec.group.updateMatrixWorld(true);
       }
       drivenNodeId = null;
       drivenOriginalPos = null;
+      markNodeDirty(prevId, 'update');
     }
     if (fallbackCar) fallbackCar.visible = false;
   }
 
   function getActiveEntityGroup() {
-    if (mode === 'walk') return walkAvatar;
+    if (mode === 'walk') return humanAvatar;
     if (drivenNodeId) {
       const rec = runtime.nodes.get(drivenNodeId);
       if (rec?.group) return rec.group;
     }
     return ensureFallbackCar();
+  }
+
+  function syncHumanAvatarTransform(dt = 0, elapsed = 0) {
+    const api = humanAvatar.userData.avatarApi;
+    const rm = reducedMotion();
+    if (mode === 'build') {
+      const gy = groundY(state.x, state.z);
+      if (Number.isFinite(gy)) state.y = gy;
+      api.setVisualMode('holo');
+      api.setPose('standing');
+      humanAvatar.scale.setScalar(1);
+      humanAvatar.position.set(state.x, state.y, state.z);
+      humanAvatar.rotation.y = state.yaw;
+      humanAvatar.visible = true;
+      api.update(dt, elapsed, { speed: 0, reducedMotion: rm });
+      return;
+    }
+    if (mode === 'drive') {
+      api.setVisualMode('solid');
+      api.setPose('seated');
+      humanAvatar.scale.setScalar(0.86);
+      const seatBack = 0.18;
+      humanAvatar.position.set(
+        state.x - Math.sin(state.yaw) * seatBack,
+        state.y + 0.42,
+        state.z - Math.cos(state.yaw) * seatBack,
+      );
+      humanAvatar.rotation.y = state.yaw;
+      humanAvatar.visible = true;
+      api.update(dt, elapsed, { speed: 0, reducedMotion: rm });
+      return;
+    }
+    api.setVisualMode('solid');
+    api.setPose('standing');
+    humanAvatar.scale.setScalar(1);
+    humanAvatar.position.set(state.x, state.y, state.z);
+    humanAvatar.rotation.y = state.yaw;
+    humanAvatar.visible = true;
+    api.update(dt, elapsed, { speed: state.speed, reducedMotion: rm });
   }
 
   function setParcelGridVisible(next) {
@@ -465,7 +641,6 @@ export function createPlayMode({
 
     if (targetMode === 'build') {
       releaseDrivenVehicle();
-      walkAvatar.visible = false;
       orbit.enabled = true;
       keys.clear();
       // 丝滑停留在当前漫游位置上方，方便「玩到哪、就在哪原地 Build」
@@ -482,6 +657,8 @@ export function createPlayMode({
       $speedBar.hidden = true;
       $bubble.hidden = true;
       mode = 'build';
+      syncHumanAvatarTransform(0, runtime.elapsed || 0);
+      flushDirtyNodes();
       onModeChange(mode, prevMode);
       return mode;
     }
@@ -499,6 +676,7 @@ export function createPlayMode({
         const nearest = findNearestDrivableVehicle(refX, refZ);
         if (nearest) {
           drivenNodeId = nearest.id;
+          markNodeDirty(drivenNodeId, 'update');
           drivenOriginalPos = nearest.rec.group.position.clone();
           drivenOriginalRotY = nearest.rec.group.rotation.y;
           state.x = nearest.pos.x;
@@ -537,6 +715,7 @@ export function createPlayMode({
       const nearest = findNearestDrivableVehicle(state.x, state.z);
       if (nearest && Math.hypot(nearest.pos.x - state.x, nearest.pos.z - state.z) < 28) {
         drivenNodeId = nearest.id;
+        markNodeDirty(drivenNodeId, 'update');
         drivenOriginalPos = nearest.rec.group.position.clone();
         drivenOriginalRotY = nearest.rec.group.rotation.y;
         state.x = nearest.pos.x;
@@ -552,14 +731,9 @@ export function createPlayMode({
       state.speed = 0;
     }
 
-    walkAvatar.visible = targetMode === 'walk';
-    if (targetMode === 'walk') {
-      walkAvatar.position.set(state.x, state.y, state.z);
-      walkAvatar.rotation.y = state.yaw;
-    }
-
     mode = targetMode;
-    rebuildColliders();
+    syncHumanAvatarTransform(0, runtime.elapsed || 0);
+    flushDirtyNodes();
     $speedBar.hidden = false;
     $modeBadge.textContent = mode === 'drive' ? t('play.badgeDrive') : t('play.badgeWalk');
     $keysHint.textContent = mode === 'drive' ? t('play.keysDrive') : t('play.keysWalk');
@@ -572,10 +746,10 @@ export function createPlayMode({
     return setMode('build');
   }
 
-  // L0/L1 安全声明式微交互每帧更新：仅遍历预分桶缓存 + DOM 脏检查零回流
+  // L0/L1 安全声明式微交互每帧更新：仅消费脏节点增量队列 + 预分桶缓存 + DOM 脏检查零回流
   let totalCheckpoints = 0;
   function updateBehaviors(dt, elapsed, nightFactor) {
-    if (runtime.nodes.size !== lastIndexNodeCount) rebuildColliders();
+    flushDirtyNodes();
 
     if (!reducedMotion()) {
       const spins = behaviorIndex.hoverSpin;
@@ -663,9 +837,11 @@ export function createPlayMode({
 
   function update(dt, elapsed = 0, nightFactor = 0) {
     updateBehaviors(dt, elapsed, nightFactor);
-    if (mode === 'build') return;
+    if (mode === 'build') {
+      syncHumanAvatarTransform(dt, elapsed);
+      return;
+    }
 
-    if (performance.now() - colliderDirtyAt > 2500) rebuildColliders();
     if (state.jumpCooldown > 0) state.jumpCooldown = Math.max(0, state.jumpCooldown - dt);
 
     const fwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
@@ -795,6 +971,7 @@ export function createPlayMode({
 
     entity.position.set(state.x, state.y, state.z);
     entity.rotation.y = state.yaw;
+    syncHumanAvatarTransform(dt, elapsed);
 
     // 丝滑追尾电影相机（遵守 reduced-motion）
     const backDist = mode === 'drive' ? 9.5 + Math.min(3.5, Math.abs(state.speed) * 0.12) : 5.4;
@@ -830,9 +1007,10 @@ export function createPlayMode({
 
   function handleKeyDown(e) {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.target?.isContentEditable;
-    if (typing) return false;
+    if (typing || e.defaultPrevented || e.target?.closest?.('[role="dialog"], [role="tablist"]')) return false;
+    if (e.target?.closest?.('button, a') && ['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) return false;
 
-    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === 'Tab' && e.target?.id === 'view' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       togglePlayBuild();
       return true;
@@ -842,6 +1020,12 @@ export function createPlayMode({
     if (e.code === 'KeyF') {
       e.preventDefault();
       setMode(mode === 'drive' ? 'walk' : 'drive');
+      return true;
+    }
+    if (e.code === 'KeyC') {
+      e.preventDefault();
+      const pal = cycleHumanAvatarPalette();
+      onToast('Avatar', pal.name, 'info', 1600);
       return true;
     }
     if (e.key === 'Escape') {
@@ -861,9 +1045,32 @@ export function createPlayMode({
     keys.delete(e.code);
   }
 
+  function handleBlur() {
+    keys.clear();
+  }
+
   addEventListener('keyup', handleKeyUp);
-  addEventListener('blur', () => keys.clear());
-  onLangChange(refreshPlayLocale);
+  addEventListener('blur', handleBlur);
+  const unsubLang = onLangChange(refreshPlayLocale);
+
+  function dispose() {
+    removeEventListener('keyup', handleKeyUp);
+    removeEventListener('blur', handleBlur);
+    if (typeof unsubLang === 'function') unsubLang();
+    if (typeof unsubNodeMutated === 'function') unsubNodeMutated();
+    releaseDrivenVehicle();
+    humanAvatar.removeFromParent();
+    disposeAvatar(humanAvatar);
+    if (fallbackCar) {
+      fallbackCar.removeFromParent();
+      disposeAvatar(fallbackCar);
+      fallbackCar = null;
+    }
+    parcelGrid.removeFromParent();
+    parcelGrid.geometry?.dispose?.();
+    parcelGrid.material?.dispose?.();
+    hudRoot.remove();
+  }
 
   return {
     getMode: () => mode,
@@ -876,6 +1083,23 @@ export function createPlayMode({
     handleKeyDown,
     update,
     rebuildColliders,
+    markNodeDirty,
+    setHumanAvatarPalette,
+    cycleHumanAvatarPalette,
+    randomizeHumanAvatarPalette,
+    setHumanAvatarHeadwear,
+    getHumanAvatarConfig: () => humanAvatar.userData.avatarApi.getConfig(),
+    getHumanAvatar: () => humanAvatar,
+    getHumanPalettes: () => HUMAN_PALETTES,
+    buildAgentAvatar,
+    getIndexStats: () => ({
+      colliderCount: colliderCache.length,
+      bucketCount: colliderBuckets.size,
+      fullRebuildCount,
+      incrementalUpdateCount,
+      dirtyPending: dirtyNodes.size,
+    }),
+    dispose,
     getState: () => ({ ...state, mode, parcelId: parcelIdOf(state.x, state.z), checkpoints: collectedCheckpoints.size, totalCheckpoints }),
   };
 }

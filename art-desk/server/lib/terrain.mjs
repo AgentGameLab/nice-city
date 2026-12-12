@@ -67,11 +67,15 @@ function footprintRadius(region) {
   return Math.hypot(w, d) / 2;
 }
 
-function discSamples(field, lx, lz, r) {
+function discSamples(field, lx, lz, r, minHeight = -Infinity) {
   const out = [];
   const step = Math.max(field.step / 2, r / 24);
   for (let dx = -r; dx <= r + 1e-9; dx += step) for (let dz = -r; dz <= r + 1e-9; dz += step) {
-    if (dx * dx + dz * dz <= r * r) out.push(field.hAt(lx + dx, lz + dz));
+    if (dx * dx + dz * dz <= r * r) {
+      const h = field.hAt(lx + dx, lz + dz);
+      if (h < minHeight) return null;
+      out.push(h);
+    }
   }
   return out.sort((a, b) => a - b);
 }
@@ -84,11 +88,14 @@ export async function findFlat(scene, radius, { limit = 6, near = null } = {}) {
     const field = await fieldOf(node);
     const [ox, oy, oz] = node.transform?.p ?? [0, 0, 0];
     const half = field.size / 2 - radius - 8, grid = Math.max(radius, 12);
+    // With NaN samples the first sorted value need not be the minimum.
+    const threshold = field.seaY + 0.3;
+    const minHeight = field.heights.every(Number.isFinite) ? threshold : -Infinity;
     for (let lx = -half; lx <= half; lx += grid) for (let lz = -half; lz <= half; lz += grid) {
       if (field.onPad(lx, lz, radius)) continue;
-      const hs = discSamples(field, lx, lz, radius);
+      const hs = discSamples(field, lx, lz, radius, minHeight);
+      if (!hs || hs[0] < threshold) continue;
       const mid = hs[hs.length >> 1];
-      if (hs[0] < field.seaY + 0.3) continue;
       const cost = (hs.at(-1) - mid) + (mid - hs[0]);
       const pos = [ox + lx, oy + mid, oz + lz];
       const dist = near ? Math.hypot(pos[0] - near[0], pos[2] - near[2]) : 0;
