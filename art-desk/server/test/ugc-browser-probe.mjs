@@ -56,10 +56,22 @@ try {
       for (const [key, value] of Object.entries(data)) form.elements[key].value = value;
       form.requestSubmit();
     }, values);
-    await page.click('[data-el=mode-drive]');
-    await page.waitForFunction(() => artDesk.playMode.isPlaying());
+    await page.waitForFunction(() => artDesk.playMode.getMode() === 'walk');
+    const visible = selector => page.evaluate(sel => !!document.querySelector(sel)?.offsetHeight, selector);
+    for (const el of ['mode-drive', 'plots-pill', 'budget-toggle', 'minimap', 'drive-bar']) {
+      assert.equal(await visible('[data-el=' + el + ']'), false, el);
+    }
+    assert(await visible('[data-el=connect-btn]'));
+    await page.click('[data-el=more-btn]');
+    await page.click('[data-mact=map]');
+    assert(await visible('[data-el=minimap]'));
     await page.click('[data-el=mode-build]');
     await page.waitForFunction(() => !artDesk.playMode.isPlaying());
+    assert(await visible('[data-el=budget-toggle]'));
+    await page.focus('#view');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => artDesk.playMode.getMode() === 'walk');
+    await page.click('[data-el=mode-build]');
     for (const [action, id] of [['quality', 'quality-menu'], ['view-mode', 'view-menu']]) {
       await page.click('[data-el=more-btn]');
       await page.click('[data-mact=' + action + ']');

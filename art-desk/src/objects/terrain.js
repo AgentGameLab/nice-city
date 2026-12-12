@@ -318,12 +318,11 @@ export async function build(params, { THREE, quality, env } = {}) {
     const waterGeo = new THREE.PlaneGeometry(size, size, wSegs, wSegs);
     waterGeo.rotateX(-Math.PI / 2);
     const wPos = waterGeo.attributes.position;
-    const depths = new Float32Array(wPos.count);
+    const bed = new Float32Array(wPos.count);
     for (let k = 0; k < wPos.count; k++) {
-      const bedY = hAt(wPos.getX(k), wPos.getZ(k));
-      depths[k] = Math.max(0, seaY - bedY);
+      bed[k] = hAt(wPos.getX(k), wPos.getZ(k));
     }
-    waterGeo.setAttribute('aDepth', new THREE.BufferAttribute(depths, 1));
+    waterGeo.setAttribute('aBedY', new THREE.BufferAttribute(bed, 1));
     waterUniforms = matsMod.createWaterUniforms(p, seaY);
     matsMod.syncWaterUniforms(waterUniforms, p, seaY, env?.lastAtmo);
     const waterMat = matsMod.createWaterMaterial(waterUniforms, waterDetail);
@@ -433,11 +432,17 @@ export async function build(params, { THREE, quality, env } = {}) {
     terrainUniforms.uTime.value += dt;
     if (waterUniforms) {
       waterUniforms.uTime.value += dt;
+      const level = seaY + (state.envRef?.cityTime?.tideM ?? 0);
+      if (state.seaY !== level || waterUniforms.uSeaY.value !== level) {
+        state.seaY = level;
+        water.position.y = level;
+        terrainUniforms.uSeaY.value = level;
+        waterUniforms.uSeaY.value = level;
+      }
       const atmo = state.envRef?.lastAtmo;
-      if (atmo) {
-        waterUniforms.uSkyReflect.value.copy(atmo.horizon).lerp(atmo.zenith, 0.35);
-        waterUniforms.uSunDir.value.copy(atmo.sunDir);
-        waterUniforms.uSunColor.value.copy(atmo.sunColor);
+      if (atmo && state.lastWaterAtmo !== atmo) {
+        matsMod.syncWaterLighting(waterUniforms, atmo);
+        state.lastWaterAtmo = atmo;
       }
     }
   };

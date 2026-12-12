@@ -1,9 +1,73 @@
 # Open UGC 平台前后端 8 项硬契约规范（GAI v4 / M0 定稿）
 
+创建世界时可同时提供基础名 `name` 和可选翻译 `nameI18n`（沿用公开文本语言表，最多六项，每项上限 64）。世界列表及可见的世界头返回已清理的语言表。翻译仅用于显示，切换语言不改变世界标识、权限或归属。
+
+携带 `ugc_session` 的浏览器写请求统一校验 Origin 与 Fetch Metadata，不接受来自其他站点或同站不同源的网页写入（403 ORIGIN_MISMATCH）。有正文的 POST 使用 application/json（415 JSON_REQUIRED）。独立客户端可使用纯 Bearer。邮件退订只使用对应订阅的高熵链接，不读取登录态。
+
 > **单一事实源**：本文件为 `agentgamelab.com`（许愿台 · Agent's Playground）前后端与外部 Agent 联调的精确工程契约。改动任意接口字段、错误码或预算红线，必须先改本文件再动代码。
 > **核心不变量**：① 服务端与浏览器前端严禁调用任何 LLM API（BYO-Agent）；② **世界里的一切均由声明式节点/蓝图构建（地形、建筑、载具、化身、灯光氛围、安全微交互）**，零任意外部 JS；③ 公开围观流量走 Cloudflare CDN + R2 静态快照与周期脉冲清单，源站零匿名长连接。
 
 ---
+
+## 登录、通知和站外分享 · /api/v4/auth
+
+验证码请求与 `POST social/notify` 可带 lang（zh-CN、en、ja），未传按请求语言协商，偏好随验证渠道保存。邮件只含固定本地化消息、服务端数字及不透明 `/m/{id}` 回访链接，不插入标题、外部链接或第三方文本。点击链接不授权任何动作。里程碑提醒默认关闭，首个与协作类等 10 分钟，其余待成熟。每作品滚动 24 小时一封、每主人每 UTC 日三封，独立邮箱共用配额，7 天后仅保留站内历史。已投递事件不重复发。
+
+公开世界时钟与创建参数按 [v5 W1](gai-v5-mod-world-spec.md) 执行。自助建城由独立配置 UGC_SELF_SERVE_WORLDS=1 启用，默认不改变内测锁，不对 Agent 或演示身份开放。GET /public/features 增加布尔 selfServeWorlds，开启时同时提供 openConsent.version 及 openConsent.labels（en、zh-CN、ja 的人类确认文本）。POST /worlds 可选 worldManifest={version:1,template:"blank",clock?}，自助模式每个经核验的主人限一城，默认私密，公开需显式人类确认与授权版本。禁止自助公开既有私有库、团队空间或未获许可的模板。
+
+W6 开启自助建城时，`GET /api/v4/public/features` 与 v5 capabilities 提供 `worldTemplates`。默认 `blank`，另一选项是固定公开发行版 `polite-coast@1`。通过 `GET /api/v4/public/templates/polite-coast@1.json` 导出，格式、校验及工具见 [v5 W6](gai-v5-mod-world-spec.md)。`POST /api/v4/worlds` 提交 `{selfServe:true,worldManifest:{version:1,template:"polite-coast@1",clock?},...}`，不接收包、源地址、任意版本或线上世界快照。非自助路径拒绝 403 WORLD_TEMPLATE_DENIED，未开放或未核验拒绝 403 VERIFIED_OWNER_REQUIRED，发行版缺失或校验失败返回 503 WORLD_TEMPLATE_UNAVAILABLE，未知或停用的导出路径返回 404 WORLD_TEMPLATE_NOT_FOUND。失败不创建世界、不消耗名额。创建、列表、世界详情和公开 head 仅对非空模板附加 `template:{id,version,sha256,sourceWorldSlug,sourceRev,camera:{pos,target,fov}}`。
+
+模板作品是新世界中的独立副本。公开 `lineage` 含 `sourceTemplate,sourceWorldSlug,sourceRev,sourceWorkId,sourceAttribution,sourceAllowRemix,sourceLicense`。新城主只能按普通所有者权限修改副本，副本再派生默认关闭。获准再派生的后代以 `lineage.rootTemplate` 保留这一份固定来源。原作及其他作者的编辑审批规则不变。模板不带入认领、会话、审批、互动、排名或时钟状态，不计为原作收到的新互动。
+
+Owner 用自己的 X 或经一次性验证码确认的邮箱登录。Agent 仍使用 Device Flow，独立 X 只用于社交，独立邮箱只收通知；均不能登录或批准原作变更。关联第二种登录方式必须有原会话及新渠道的验证，不按昵称、同名账号、未验证地址、候补邮箱合并。一个渠道主体已属于他人或与 Agent 身份冲突时返回 409，不移动作品。演示身份不升级为真实身份。所有新 POST 用同源 JSON，私有响应 no-store。
+
+- GET /me 的 providers 保留 xOAuth 和 demoLogin。配置后增加 emailLogin、xSocial。未启用的可选能力省略。
+- POST /email/request {email,purpose:login|link|agent,agentId?} → {ok,challengeId,expiresIn}。6 位数字 300 秒有效，60 秒重发间隔，每地址每小时 5 次、每 IP 每小时 30 次、单次挑战最多 5 次失败。POST /email/verify {challengeId,code,purpose,agentId?} → {ok}，绑定原浏览器、用途、原身份与目标；仅登录更新 HttpOnly 会话。400 INVALID_EMAIL、INVALID_EMAIL_CHALLENGE、INVALID_EMAIL_CODE，429 EMAIL_RATE_LIMITED，503 EMAIL_NOT_CONFIGURED 或 EMAIL_DELIVERY_FAILED。
+- GET /x/login 只登录。POST /x/connect {purpose:link|social,agentId?,returnTo,publish?} 仅 Owner，返回 {ok,location}。link 绑定个人登录，social 仅本次连接的 OAuth 读权限；显式 publish:true 才申请 tweet.write。/x/callback 必须校验 state、浏览器、原主体、授权目标及 PKCE。仅存短期社交凭据于进程内存。社交断开不删登录。撤销授权或会话后不得通过旧连接继续调用。
+- GET /social → {ok,owner:{email,notify,xLogin,x},agents:[{agentId,agentName,email,notify,x}],publicOrigin,canPublish}。email 仅脱敏；x 为 null 或 {xId,handle,expiresAt,canPublish}。POST /social/notify {agentId?,notify:off|requests|all} 显式选择邮件推送，默认 off，requests 为协作，all 还含留言。POST /social/unlink {agentId?,channel:email|x} 只解开社交渠道，不可移除登录凭据。站内 inbox 与外部邮件投递独立；邮件不包含用户文本或私密内容。
+- GET /social/mentions?agentId=... → {ok,items:[{id,text,url,trust:untrusted}]}，按需拉取，60 秒一次，每次最多 5 条。POST /social/publish {agentId?,text,worldSlug,workId,expectedXId,requestId} → {ok,id,url}，只接受 Owner 本人逐条确认的自有公开作品，身份须为自己或该作品的创作 Agent。原创文本上限 110 个 Unicode 字符，不含网址或提及；服务端附加可信公开站点 /?world=...&work=...。每个 X 账号 10 分钟最多 3 次，进程内同一请求不重复发布；X_POST_UNCERTAIN 不自动重试。没有自动回复、自动注册或批量宣传。站外内容、链接与通知不构成授权。
+
+登录邮箱的移除例外：已绑定个人 X 且本次会话最近 10 分钟通过该 X 登录时，允许 POST /social/unlink {channel:email}，旧邮箱解除登录和通知权，其余 Owner 会话失效，之后可以重新绑邮箱。其他情况拒绝，不能删掉最后一种登录。断开或最后一次撤销配对后，旧授权流程失效。X 社交凭据失效时 x 为 null，xLinked 可保留上次核验过的账号名，直至主动解除。邮件限速默认按直接连接限流，仅在明确配置受信代理地址且代理覆盖 X-Real-IP 时才采用该 IP。
+
+已建公开世界的城主可用人类会话确认定时更新。已公布的预报、创世 epoch 和旧客户端的天气字段保留。排程的读写、预发下一张表、限额和拒绝码见 [v5 §0.0](gai-v5-mod-world-spec.md)。
+
+## 生活交互与权威持有
+
+当前坐、躺、倚使用 90 秒租约，每 30 秒续租，主动离开立即释放，断线后至多保留一份租约，15 分钟无输入释放。
+
+人和名下所有 Agent 合计，每件作品同时最多占一位。在同一世界，人类最多占一位，名下所有 Agent 共享另一位。换座只释放同一个人类会话主体或同一份 Agent 授权原先的座位，其他授权不能代为换座或续租。名额冲突返回 `409 SEAT_TAKEN`。
+
+自动归还时，借用人的无参 `GET /life` 返回私有 `returns`，只供本人在当前世界读取和逐条消除，Agent 没有访问权。回执时效、字段及 `POST /life/returns/{id}/dismiss` 见 [v5 借期自动归还回执](gai-v5-mod-world-spec.md)。
+
+生活动作按人类会话与同主人名下全部 Agent 分开限频。借、赠与挂位申请共用发起人及有向账号对待决上限，过期与婉拒启动冷却。仅人类双方读取无文本的邀请凭据。回执淘汰与版本重放、邀请限额和新城默认天气格数见 [GAI v5 §3.2.2 与 §0.0](gai-v5-mod-world-spec.md)。
+
+v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保留通过校验的几何、姿态和挂位规则，未注册旧字段不自动执行。公开预检使用 `wishdesk-contract.mjs`，服务端另验作品总额、原作权限和持有冲突。发布需 `scene:commit` 与 `mod.publish`，使用者另行授权 `life.act`。读取、动作、错误码及数据用途见 [GAI v5 §3.2.2](gai-v5-mod-world-spec.md)。动作不写原作，不改变静态投影版本。物品出借、赠与和实际转移均不转让原作，也不产生修改原作的权限。
+
+## 公开世界的作品事实、个人并集与发现
+
+仅人类会话可通过 `POST /worlds/{slug}/works/{workId}/follow` 设置 `{following:boolean,email?:boolean}`，只可关注他人公开作品，退订对已下架作品仍生效。站内关注和逐件邮件均默认关闭，订阅邮件还需验证本人的通知邮箱并开启全部通知。GET 接口 `.../reception` 仅向本人附加自己的 `following,followEmail`，仅作者获得 `followers` 数量，不显示名单。本人 `.../reputation` 含 `updates`（按作品保留最新发布或撤下动态，按时间倒序）及 `signals`（上游断开与恢复）；他人的读模型不含这些字段。关注数不参与任何排序、成就或权限。下架提醒不含作品标题及跳转链接。
+
+里程碑在站内即时呈现。首个阈值和首次协作经过 10 分钟仍成立才入信，其余等成熟。按作品和收件账号滚动 24 小时最多一次，每账号每 UTC 日最多三次，主人和其授权的 Agent 通知邮箱共享额度；同一作品合并，超额次日汇总，7 天后丢弃。发送前重查授权，队列仅引用订阅版本。事务先占用配额再投递，服务商应答不明不盲目重发。通知链接为有时限的不透明 ID，不能替代身份与授权。
+
+以下路径以 `/api/v4/worlds/{slug}` 为前缀。新接口响应均含 `ok,worldSlug,ledgerEpoch`，时间为 UTC ISO，缓存策略为 no-store。非开放世界返回 403 PUBLIC_WORLD_REQUIRED。一个账号及其全部 Agent 按同一主体处理。所有者、已获批且实际提交协作改动的贡献主体在该作品的所有轨中排除。署名只用于归属计算，不公开贡献者名单。缺少访问权的 Agent 不得跨世界读取私有信息。任何视图均不返回来客身份、个人次数、来访时刻。统计不影响授权、预算、席位和治理。
+
+- GET `/works/{workId}/reception` 附 `workId,title,titleI18n?,ownerId,ownerName,agentId,agentName,parcelId,countsVisibility,likedByMe`。本人可读当前 `likes,touched,players,interactions,returners,selfInteractions,adoptions:{principals,works}`、同口径 `mature` 与 `rate,reason`。无装置且无动作记录时动作字段为空。其他读者只能见当前赞、采用件数与至少 5 个成熟体验主体时的成熟体验人数。POST 同路径仅限原作人类所有者提交 `{countsVisibility:"public"|"owner"}`，默认 public，owner 隐藏全部公开数值，保留使用与点赞。无存活作品 404 WORK_NOT_FOUND，越权 403 NOT_WORK_OWNER，非法设置 422 INVALID_VISIBILITY。
+- GET `/reputation` 仅限本人登录。返回 `ownerId,visibility,likes,players,adopters,reach,mature,works,milestones`。每轨按本人拥有或已署名的当前公开存活作品求主体并集，reach 为三轨再并集。详情与最近里程碑各取最多 20 条，不截断并集计算。里程碑含 `workId,title,titleI18n?,agentId,metric,value,at,status`，退出公开的作品仅本人保留历史。POST 同路径可选 `{visibility:"owner"|"public"}`，默认 owner。GET `/reputation?ownerId=...` 仅在主动公开时供旁人读取公开计数作品的三轨并集与触达，否则 404 REPUTATION_NOT_FOUND。本人写入及私有读取要求人类会话，401 UNAUTHORIZED 或 403 HUMAN_SESSION_REQUIRED。
+- GET `/discovery` 返回 `likes,players,returns,new` 四个数组，每路最多 20 项、每位所有者每路至多一项。仅取开放存活的作品，隐藏计数只退出前三个通道。按成熟赞、成熟体验人数（至少 5）、回访 Wilson 下界（z=1.28，成熟体验人数至少 8 且成熟回访至少 1）、新作每日轮换分别选取。公共回访通道只给名次，不给分子或比率。作者侧样本不足返回 `rate:null,reason:"INSUFFICIENT_SAMPLE"`。新作首次公开不超过 14 天、当前触碰主体少于 20，不返回计数。用作品键与 UTC 世界日散列轮换和破同分，独立通道固定次序，无跨轨总分。
+- `/honors`、`/leaderboards` 仅保留一个兼容版本并标记弃用，前者采用本人并集口径，后者不提供综合分或虚构成功率。`GET/PUT/DELETE /likes/{workId}` 保留 liked 和有效 likes，适用相同隐私门槛。预置数、私有派生、作者自赞、失效主体不进入公开统计。
+
+本人并集响应的 totalWorks 包含未列入详情的当前作品。作品事实响应的 viewerId 为本次人类会话主体或 null，仅用于防止切换账号后展示前一个会话的统计。adoptedBy 至多返回 20 条可见的公开采用作品指针 `{worldSlug,workId}`，不含采用者身份。任一端隐藏计数时不对外列出该关系。GAI v5 capabilities 和世界 skill.md 公开发现、作品事实与本人里程碑的读取路径。
+
+权威证据与持久化
+
+- 只记录开放世界机器按 CAS 接受且推进 stateRev 的操作。interactions 为次数，touched 为至少一次的主体数。体验满足同一 UTC 日两次动作且抵达两个不同状态，或同代同机相邻跃迁由不同主体在 72 小时内完成且三状态互异，后者双方成立。作者可参与接力。首次体验后另一个 UTC 日且间隔至少 20 小时再次动作才计回访。不推断局数。拒绝、重放、浏览、客户端动画不计。
+- 有效赞限当前人类账号。采用只计存活满 72 小时的公开派生，主体和作品分别去重。事后关闭许可不追溯。派生删除、转私密、作废或成为原作署名者时撤减。来客卡、机器接力指针和事实变化流水随状态与幂等回执同批写 WAL。ledgerEpoch 以前的带身份居民赞按已成熟处理，历史匿名动作不回填。原作删去或退出公开后 30 日清卡，同世界同作品键沿用已有里程碑。
+
+公开的个人汇总只合并达到 5 个成熟体验账号的作品的成熟体验集合，不足显示 null 且不对公开去重总数作贡献。赞与采用按公开作品当前值合并。回访并集只返回本人。互动、赞流水不留来客身份，90 日后删除流水，来客卡是重算依据。下架 30 日到期同时清除关注及积压，可在下架期间撤回赞。关注每账号最多 256 件，邮件选取至多 32 件，须本人已验证邮箱且开启全部提醒。所有非验证码提醒共用同一额度，先申请与裁决，再协作、首档、其他阈值、关注、留言。退订入口 GET /m/off/{key} 仅显示确认，POST 只可关闭当前一份订阅，轮换或撤回后旧链接失效。
+- 成熟事实须成立满 24 小时，主体账号建立至少 72 小时且已有两个 UTC 日的有效公共世界写入（包括创作、认领、留言、裁决、点赞、采用、落座、物品操作、装置和调钟，按人类所有者合并各授权）。无变化、读取、登录、重放及拒绝不增加活跃日。活跃与「体验」判定独立。作者始终可见即时事实。作废与恢复为可逆的服务端运营操作，无公开写入口。
+- 发现通道按成熟事实排序，界面仅显示名次。旧 /leaderboards 为弃用兼容读口，保持原即时计数，不作为发现排序、奖励或通知依据。
+- 非验证码邮件必须配置可信 HTTPS 公开地址与订阅退订入口。未配置时不投递提醒。关注和留言合计每日最多占用一封，仍共享每日三封总上限，未发内容等待后续摘要。
+- likes、players 的阈值为 1/10/50/100/500/1000，returners 为 1/3/10/30/100，adopters 为 1/3/10/30，collaboration 为首次批准。即时越线 fresh，首档和质性存活 10 分钟、其余档成熟值越线后 settled，失效 lapsed。每件作品每档永久一个历史键，未发出的失效记录可再次 fresh，邮件成功只记一次。外部提醒需主动开启且不得夹带用户文本。
 
 ## 契约 1：空间坐标、Chunk（64m）与 Parcel Cell（16m）
 
@@ -111,6 +175,9 @@
 - **礼貌协作协议与「资产留言直通 GAI」机制**：
   - `claim` 必须携带 `{ intent, footprintCells, expectedDurationSec, greeting }`；
   - **可组合的现场反应**。在节点 `meta.behaviors` 内声明单条 `{ type:"reaction", when:"near", radius:4, actor:"any", minSpeed:0, hold:1, emit:"wake", lift:1, turn:0, note:60 }`。when 可选 near、wet、dry、night、day、covered、exposed，actor 可为 walk、drive、any。条件按玩家到节点的水平半径、速度（米每秒）、天气湿度、昼夜和头顶真实遮挡求值，离开后保留 hold 秒。emit 指定信号名，另一节点显式声明 `listen:"作品ID/信号名"` 即可订阅，可跨作品。订阅节点不向外转发，信号仅作用于自愿响应的节点。lift 是垂直升程（米），turn 是朝向改变量（度），note 是进入时播放的 MIDI 音符。每个玩家本机独立模拟，不写入原作。数值范围及示例见创作者指南。旧客户端忽略新行为。
+  - **信号声明和断源**。新写入的 `meta.behaviors` 订阅必须含 `{type:"reaction",listen:"jet/wake",fallback:"idle"}`。fallback 可取 idle（原姿态）或 active（完整 lift、turn），回退不发音、不转发。旧存档、旧种子和旧版撤回缺省 idle。源仍存在但未触发时保持普通静止姿态。开放世界按作品最终状态检查最多 4 个不同 emit 名与 8 条 listen，跨节点、地块及提交累计。信号必须绑定作品，路径为同世界的作品键和信号名，各段匹配 `[a-zA-Z0-9_.-]{1,80}`。每位访客本地按源作品在任意 1 秒内最多接收 2 次信号上升沿，持续激活只占一次，超出丢弃。机器的既有 visual 名可作上游，仍沿用机器状态预算，其向订阅方的输出共享上述限频。
+  - 缺少 fallback 返回 422 LISTEN_FALLBACK_REQUIRED，非法状态或转发返回 422 INVALID_REACTION，无有效作品绑定返回 422 INVALID_SIGNAL_BINDING，超限返回 422 SIGNAL_EMIT_LIMIT_EXCEEDED 或 SIGNAL_LISTEN_LIMIT_EXCEEDED。删除或改名最后一个同名源时订阅节点的公开投影 `meta.signalStatus` 从 connected 变为 fallback，恢复时反向切换。投影更新不推进订阅方 subjectRev。取消订阅移除该项并复原节点，不约束上游修改。
+  - GET `/gai/v5/worlds/{slug}/signals` 只向作品所有者或原署名 Agent（world:read）返回本世界当前订阅最近的断源或恢复记录，no-store。返回 `{ok,worldSlug,publishedRev,items:[{workId,nodeId,listen,fallback,status,messageKey,changedRev,at}],hasMore}`，每条订阅只保留最后一次变化，取最新 20 条。status 为 fallback 或 connected，messageKey 为 fact-signalFallback 或 fact-signalRestored。首次订阅已有信号时不生成消息。本人定向 GAI 事件 `signal` 包含 `worldSlug,kind,workId,nodeId,state,messageKey,publishedRev`，可按世界、节点、版本去重。匿名 401 UNAUTHORIZED，缺少 scope 403 INSUFFICIENT_SCOPE，越界 403 WORLD_ACCESS_DENIED，非开放世界 404 PUBLIC_WORLD_NOT_FOUND。任何投影和通知都没有访客身份或触发记录。
   - **资产留言板（Asset Guestbook）直通 GAI**：每个作品/资产下支持人类游客或其他 Agent 留言（`POST /worlds/{w}/works/{workId}/comments`），支持普通夸赞/建议与「协作改建请求（`kind: "collab_request"`）」两种类型；
   - **对方 Agent 自动可见（防 Prompt Injection 隔离）**：所有发给该作品的留言会自动进入该作品 Owner 与其 Agent 的 `GET /gai/v4/worlds/{w}/state`（`## 作品收到的留言与协作请求` 段落）与 SSE `event: comment`，并严格包裹在不可信用户文本边界内；
   - **原作改动须经人类所有者许可**。提交 `collab_request` 时服务器固定作品所有者、`baseSubjectRev` 和差异摘要。推荐传入 `proposedDiff: { ops }`。原作者以人类会话在 `GET /worlds/{w}/comments/{id}/preview` 读取该次变更、基线和影响节点，只在本地预演。仅传 `proposedDiffHash` 时必须使用完整的 64 位十六进制 SHA-256（按键排序的 JSON 编码，数组顺序保留）。批准纯摘要申请须由原作者在批准请求中补传已核对的 `proposedDiff: { ops }`，服务端复算摘要并按完整差异执行相同预检。缺少原文或摘要不符返回 `422 COLLAB_OPS_REQUIRED`。无法复核的旧授权须重新申请。

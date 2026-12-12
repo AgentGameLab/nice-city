@@ -1,0 +1,128 @@
+.nc-forecast {
+  position: absolute;
+  z-index: 24;
+  left: 50%;
+  top: 19px;
+  transform: translateX(-50%);
+  font: 500 13px/1.4 system-ui, sans-serif;
+  color: #f5f6fa;
+  pointer-events: auto;
+  font-variant-numeric: tabular-nums;
+}
+.nc-forecast [hidden],
+body:is(.nc-wardrobe-open,.nc-drawer-open) .nc-forecast,
+#stage:has(.life-panel:not([hidden])) .nc-forecast { display: none; }
+.nc-forecast button { color: inherit; background: none; border: none; padding: 0; font: inherit; cursor: pointer; }
+.nc-forecast button:hover:not(:disabled) { color: #ffe1aa; }
+.nc-forecast :focus-visible { outline: 2px solid #8be5f1; outline-offset: 3px; }
+.nc-forecast .fc-pill, .nc-forecast #fc-card {
+  box-sizing: border-box;
+  background: rgba(20,29,41,.91);
+  border: 1px solid #e3f8ff34;
+  box-shadow: 0 4px 14px #0c142831;
+  backdrop-filter: blur(12px);
+}
+.nc-forecast .fc-pill {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 22px;
+  display: flex; align-items: center; gap: 8px; white-space: nowrap;
+}
+.nc-forecast .fc-pill svg {
+  width: 20px;
+  height: 20px;
+  stroke: #ffce88;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.nc-forecast .fc-pill svg:last-child { width: 15px; stroke: currentColor; }
+.nc-forecast .fc-pill[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.nc-forecast .fc-pill b:empty { display: none; }
+.nc-forecast .fc-pill span { color: #c6dee7; }
+.nc-forecast #fc-card {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  transform: translateX(-50%);
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 172px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #9eb7ca transparent;
+  background: rgba(18,31,45,.97);
+  padding: 12px 16px 15px;
+  border-radius: 20px;
+}
+.nc-forecast header, .nc-forecast .fc-head, .nc-forecast .fc-times {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+}
+.nc-forecast .fc-close { flex: none; width: 30px; height: 30px; border-radius: 50%; font-size: 20px; background: #c5d7ec1c; }
+.nc-forecast .fc-head { padding: 10px 0; }
+.nc-forecast time { font-size: 20px; font-weight: 650; }
+.nc-forecast output { color: #a4effa; }
+.nc-forecast .fc-times { min-height: 32px; }
+.nc-forecast .fc-times small { font-size: 11.5px; color: #d2dae6; text-align: right; }
+.nc-forecast .fc-times button { color: #ffd18c; min-height: 32px; white-space: nowrap; font-size: 12px; }
+.nc-forecast p { margin: 4px 0; }
+.nc-forecast .fc-tides { display: flex; gap: 8px; margin-top: 10px; }
+.nc-forecast .fc-tides[hidden] { display: none; }
+.nc-forecast .fc-tides button {
+  flex: 1; white-space: normal; border-radius: 10px;
+  background: #c2dcff12; color: #bbebf6;
+  padding: 6px 8px; min-height: 38px; font-size: 12px;
+}
+.nc-forecast .fc-graph {
+  position: relative; overflow: hidden;
+  background: #0c1b29; border-radius: 10px; height: 60px;
+}
+.nc-forecast .fc-graph svg, .nc-forecast .fc-track {
+  position: absolute; top: 0; left: var(--start); width: calc(100% - var(--start)); height: 50px;
+}
+.nc-forecast .fc-track { height: 8px; top: auto; bottom: 0; }
+.nc-forecast .fc-fill { fill: #44c7d731; }
+.nc-forecast .fc-line { fill: none; stroke: #6cdbea; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.nc-forecast .fc-graph i {
+  pointer-events: none; position: absolute; height: 100%; width: 3px;
+  background: white; box-shadow: 0 0 3px #103452; top: 0;
+  left: clamp(0px, var(--cursor), calc(100% - 3px));
+}
+.nc-forecast .fc-graph input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: ew-resize; opacity: 0; }
+.nc-forecast .fc-graph:focus-within { outline: 2px solid #96f5ff; outline-offset: 2px; }
+@media (max-width: 1080px) {
+  .nc-forecast { left: auto; right: 16px; top: 110px; transform: none; }
+  .nc-forecast #fc-card { top: calc(100% + 6px); left: auto; right: 0; transform: none; max-height: calc(100dvh - 232px); }
+}
+@media (max-width: 760px) {
+  .nc-forecast { right: 12px; top: 102px; }
+  .nc-forecast .fc-pill { min-height: 32px; font-size: 12px; gap: 5px; padding: 4px 8px; }
+  #stage:has(.nc-forecast) .life-bar { top: 143px; }
+  .nc-forecast #fc-card { top: calc(100% + 58px); max-height: calc(100dvh - 296px); }
+}
+@media (max-height: 560px) {
+  .nc-forecast { right: 12px; top: 108px; left: auto; transform: none; }
+  .nc-forecast #fc-card { left: auto; right: 0; transform: none; top: calc(100% + 4px); max-height: calc(100dvh - 278px); }
+  #stage:has(.nc-forecast) .life-bar { top: 119px; max-width: 45vw; }
+}
+@media (max-height: 560px) and (min-width: 785px) {
+  .nc-forecast #fc-card {
+    position: fixed; top: 12px; left: 248px; right: auto;
+    width: min(338px,calc(100vw - 594px));
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  #stage:has(.nc-forecast) .life-bar { max-width: 220px; }
+  .nc-forecast time { font-size: 15px; }
+  .nc-forecast .fc-graph { height: 46px; }
+  .nc-forecast .fc-graph svg { height: 38px; }
+  .nc-forecast .fc-head { padding: 4px 0; }
+  .nc-forecast .fc-tides { margin-top: 4px; }
+  .nc-forecast .fc-tides button { padding: 5px; font-size: 11.5px; }
+  .nc-forecast .fc-times button, .nc-forecast .fc-times { min-height: 24px; }
+}
+.nc-forecast #fc-card { max-height: var(--fc-available,calc(100dvh - 178px)); }
+@media (max-width: 680px) {
+  body[data-public-ui="true"] .play-bubble { bottom: 150px; }
+}

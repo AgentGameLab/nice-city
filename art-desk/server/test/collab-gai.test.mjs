@@ -336,7 +336,8 @@ test('GAI /stream 按场景统计在线订阅并实时广播场景变更', async
       signal: AbortSignal.any([controller.signal, signal]),
     });
     assert.equal(response.status, 200);
-    return controller;
+    // Keep each SSE response reachable until the client explicitly leaves.
+    return {response,abort(){controller.abort();}};
   }
 
   try {

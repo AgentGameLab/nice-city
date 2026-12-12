@@ -198,7 +198,7 @@ test('social HTTP · human likes, idempotence, immediate revalidation and 24h ag
     .data.risingToday.find((row) => row.workId === id);
   assert.equal(aged.likesDelta, 0);
   assert.equal(aged.likes, freshRow.likes);
-  assert.equal(aged.risingScore, Number((freshRow.risingScore - 10).toFixed(2)));
+  assert.equal('risingScore' in aged, false);
 });
 
 test('social HTTP · owner-only preview, revision binding, rejection and revocation', async (t) => {
@@ -380,7 +380,7 @@ test('social HTTP · Remix preserves source credit and updates the blueprint ran
   assert.equal(work.lineage.sourceAttribution.owner.xHandle, 'OriginQA');
   assert.equal(work.lineage.sourceAttribution.owner.xVerified, true);
   const { data: after } = await api('GET', boards, 200, { headers: { 'if-none-match': before.headers.get('etag') } });
-  assert.equal(after.mostRemixed.find((row) => row.workId === 'qa_remix_source').remixes, 1);
+  assert.equal(after.mostRemixed.find((row) => row.workId === 'qa_remix_source').remixes, 0);
   assert.equal(after.mostRemixed.find((row) => row.workId === work.id).lineage.sourceAttribution.owner.xHandle, 'OriginQA');
   const persisted = await persistedSnapshot(snapshot, (state) => state.remixes.some(([, item]) => item.targetWorkId === work.id));
   const cloned = persisted.nodes.map(([, node]) => node).filter((node) => node.meta?.workId === work.id);
@@ -424,14 +424,15 @@ test('social HTTP · three rankings, model arena, multilingual pulse and 8 KiB p
     titleI18n: { en: 'Garden', ja: '庭園', 'zh-CN': '花园' },
   })], { summary: greeting });
   const { data: rank } = await api('GET', boards, 200);
-  assertSorted(rank.topContributors, 'score', 'likes');
-  assertSorted(rank.risingToday, 'risingScore', 'likes');
+  assertSorted(rank.topContributors, 'likes');
+  assertSorted(rank.risingToday, 'likesDelta', 'likes');
   assertSorted(rank.mostRemixed, 'remixes', 'likes');
   assertSorted(rank.modelArena, 'avgLikesPerWork');
   const work = rank.risingToday.find((row) => row.workId === 'qa_arena_work');
   assert.deepEqual(work.titleI18n, { en: 'Garden', ja: '庭園', 'zh-CN': '花园' });
-  assert.equal(work.score, 1);
-  assert.equal(work.risingScore, 0);
+  assert.equal(rank.deprecated, true);
+  assert.equal('score' in work || 'risingScore' in work, false);
+  assert.ok(rank.modelArena.some(entry => entry.firstPassRate === null));
   const model = rank.modelArena.find((row) => row.modelDeclared === 'SocialQA');
   assert.equal(model.avgLikesPerWork, 0);
   assert.equal(model.firstPassRate, 1);
@@ -456,7 +457,7 @@ test('social HTTP · three rankings, model arena, multilingual pulse and 8 KiB p
     headers: builder, code: 'WRITE_CONFLICT', body: { requestId: 'arena-private-failed', ops: [privateOp] },
   });
   const privateArena = (await api('GET', `/worlds/${privateWorld}/leaderboards`, 200, { headers: owner })).data.modelArena;
-  assert.equal(privateArena.find((row) => row.modelDeclared === 'SocialQA').firstPassRate, 0.5);
+  assert.deepEqual(privateArena, []);
   assert.equal((await api('GET', boards, 200)).data.modelArena.find((row) => row.modelDeclared === 'SocialQA').firstPassRate, 1);
 });
 

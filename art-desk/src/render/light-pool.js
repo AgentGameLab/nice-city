@@ -4,15 +4,18 @@
 //   medium: <= 6 active local lights, <= 1 local shadow caster
 //   high:   <= 8 active local lights, <= 3 local shadow casters
 import * as THREE from 'three';
+import { QUALITY_PRESETS } from './quality.js';
 
-const MAX_POOL = 8;
+const tiers = Object.values(QUALITY_PRESETS);
+const MAX_POOL = Math.max(...tiers.map(t => t.maxLocalLights));
+const MAX_CASTERS = Math.max(...tiers.map(t => t.maxShadowLights));
 const LAMP_ASSET_RE = /(?:^|[/_\-.])(lamp|lantern|candle|torch|sconce|chandelier|streetlight|light|neon|fire|brazier)(?:$|[/_\-.\d])/i;
 const DEFAULT_WARM_COLOR = '#ffcf86';
 
 // Pure deterministic candidate budget allocator (exported for Node unit testing!)
 export function allocateLightBudget(candidates, preset) {
-  const maxLocal = preset?.maxLocalLights ?? 8;
-  const maxShadow = preset?.maxShadowLights ?? 3;
+  const maxLocal = Math.min(MAX_POOL, preset?.maxLocalLights ?? MAX_POOL);
+  const maxShadow = Math.min(MAX_CASTERS, preset?.maxShadowLights ?? MAX_CASTERS);
   const sorted = [...candidates].sort((a, b) => a.distSq - b.distSq);
   const active = [];
   let shadowCount = 0;
@@ -73,6 +76,17 @@ function makeGlowTexture() {
 
 export function createLightPool(scene) {
   const pool = [];
+  const moving = new Map();
+  function trackMobile() {
+    for (const [light, source] of moving) {
+      if (!source.group.visible || !source.group.parent?.visible || !source.group.parent.parent) {
+        light.intensity = 0;
+        continue;
+      }
+      source.group.localToWorld(light.position.set(0,source.height,0));
+      light.intensity = source.intensity;
+    }
+  }
   const pointSources = new Map();
   function releaseSources() {
     for (const [light, state] of pointSources) {
@@ -82,10 +96,13 @@ export function createLightPool(scene) {
     }
     pointSources.clear();
   }
-  for (let i = 0; i < MAX_POOL; i++) {
+  // A compiled WebGPU material keeps the point shadow node for its light
+  // identity. Switching castShadow off disposes that node's depth texture.
+  // Permanently separate identities for the two roles and hide idle ones.
+  for (let i = 0; i < MAX_POOL + MAX_CASTERS; i++) {
     const l = new THREE.PointLight(DEFAULT_WARM_COLOR, 0, 12, 2);
     l.visible = false;
-    l.castShadow = false;
+    l.castShadow = i >= MAX_POOL;
     l.shadow.mapSize.set(512, 512);
     l.shadow.bias = -0.002;
     l.name = `art-desk-pooled-light-${i}`;
@@ -169,10 +186,19 @@ export function createLightPool(scene) {
     const candidates = [];
     const seenHalos = new Set();
     let nightLitSockets = 0;
+    moving.clear();
+    // A carried or shelved luminous object competes for the same camera-local
+    // lights as street lamps. Moving it never creates another shadow pass.
+    for (const [id,source] of runtime.mobileLights || []) {
+      if (!source.group.visible || !source.group.parent?.visible) continue;
+      const worldPos = source.group.localToWorld(new THREE.Vector3(0,source.height,0));
+      candidates.push({kind:'portable',id,worldPos,color:source.color,intensity:source.intensity,
+        distance:2.6,distSq:cameraPos ? worldPos.distanceToSquared(cameraPos) : 0,wantsShadow:false,source});
+    }
 
     for (const [id, rec] of runtime.nodes.entries()) {
       const content = rec.content;
-      if (!content || !content.visible) continue;
+      if (!content || !content.visible || rec.group?.visible === false) continue;
 
       // 1. Collect explicit PointLight / SpotLight objects owned by nodes (e.g. `lamp` kind)
       let hasOwnLight = false;
@@ -244,8 +270,10 @@ export function createLightPool(scene) {
           }
         }
         // Soft glow halo sprite ensures night scenes stay warm & inviting even on Low tier (<=2 lights)!
-        ensureHalo(id, tmpPos, emitColor, 0.75 + Math.min(0.65, emitIntensity * 0.22));
-        seenHalos.add(id);
+        if (!content.userData.noHalo) {
+          ensureHalo(id, tmpPos, emitColor, 0.75 + Math.min(0.65, emitIntensity * 0.22));
+          seenHalos.add(id);
+        }
 
         const distSq = cameraPos ? tmpPos.distanceToSquared(cameraPos) : 0;
         candidates.push({
@@ -269,16 +297,11 @@ export function createLightPool(scene) {
     // Reset all pooled lights before assigning top candidates
     for (const l of pool) {
       l.visible = false;
-      l.castShadow = false;
       l.intensity = 0;
     }
 
     const plan = allocateLightBudget(candidates, preset);
-    // Keep the identities of the shadowed point lights stable. Swapping the
-    // castShadow flag between an authored lamp and a socket when the camera
-    // moves invalidates pipelines for the entire WebGPU scene.
-    plan.items.sort((a, b) => Number(b.castShadow) - Number(a.castShadow));
-    let poolIdx = 0;
+    let poolIdx = 0, casterIdx = MAX_POOL;
     for (const item of plan.items) {
       if (item.light?.isPointLight) {
         pointSources.set(item.light, { visible: item.light.visible, castShadow: item.light.castShadow });
@@ -298,16 +321,16 @@ export function createLightPool(scene) {
         }
         continue;
       }
-      if (item.enabled && poolIdx < pool.length) {
+      if (item.enabled) {
         const source = item.light || item;
-        const pl = pool[poolIdx++];
+        const pl = pool[item.castShadow ? casterIdx++ : poolIdx++];
+        if (item.kind === 'portable') moving.set(pl,item.source);
         pl.visible = true;
         pl.position.copy(item.worldPos);
         pl.color.set(source.color);
         pl.intensity = source.intensity;
         pl.distance = source.distance;
         pl.decay = source.decay ?? 2;
-        pl.castShadow = item.castShadow;
         if (item.castShadow && pl.shadow?.camera) {
           const far = Math.max(4, Math.min(source.distance || 12, 14));
           if (pl.shadow.camera.far !== far) {
@@ -333,6 +356,7 @@ export function createLightPool(scene) {
   }
 
   function dispose() {
+    moving.clear();
     releaseSources();
     for (const l of pool) {
       scene.remove(l);
@@ -343,5 +367,5 @@ export function createLightPool(scene) {
     glowTex?.dispose?.();
   }
 
-  return { update, getStats, dispose };
+  return { update, trackMobile, getStats, dispose };
 }

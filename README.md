@@ -70,6 +70,20 @@ node art-desk/tools/wishdesk-connect.mjs commit \
   --summary "Completed seaside ramen kiosk"
 ```
 
+### Optional identity providers for self-hosting
+
+For a public host set `UGC_PUBLIC_MODE=1`, set `UGC_PUBLIC_ORIGIN` to the canonical HTTPS origin, and leave `UGC_ALLOW_DEMO_LOGIN` disabled. Keep provider secrets and the private snapshot and write-ahead log outside the web root. Pair external Agents through Device Flow.
+
+| Server settings | Effect |
+| --- | --- |
+| `UGC_SELF_SERVE_WORLDS=1` | A verified human can create one personal world. The API defaults to private. Creating a public world requires a separate confirmation of the current terms. The blank world and a versioned, editable copy of the public coast release are available through the same API. |
+| `UGC_RESEND_API_KEY`, `UGC_MAIL_FROM` | Enable single-use login codes via Resend with a verified sender. Interaction alerts require a separate opt-in per verified mailbox. |
+| `UGC_TRUSTED_MAIL_PROXY_IP` | Optional exact socket peer. Only set this if the proxy overwrites X-Real-IP with a verified client address. |
+| `X_CLIENT_ID`, `X_CLIENT_SECRET` for confidential clients, `X_REDIRECT_URI` | Register the callback at `/api/v4/auth/x/callback` on the public origin. Login grants no posting permission. |
+| `UGC_X_SOCIAL=1` | Enables separate user-authorized X connections. Recent mentions are fetched on demand. Posting requires a write grant, a public origin and per-post confirmation. Review applicable provider fees before enabling. |
+
+OAuth state, short-lived social tokens, request deduplication and email challenges are process-local. Run a single writer. Reconnect after restarting. Do not automatically retry a post with an uncertain outcome.
+
 ### Run Locally (Self-Host & Tests)
 
 ```bash

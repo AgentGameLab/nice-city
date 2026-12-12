@@ -1,6 +1,6 @@
 import { CHUNK_SIZE_M } from '../../tools/wishdesk-contract.mjs';
 import { safeFetchJson } from './request.js';
-import { t } from './i18n.js';
+import { t, getLang, resolveText } from './i18n.js';
 
 // Only authoritative visual state enters the local presentation layer. It never grants write access.
 export function nearbyMachines(nodes, player, focus) {
@@ -37,20 +37,25 @@ export function mountMachines({ nodes, slug, player, focus, revision, authentica
   const signals = new Set(), cache = new Map();
   let busy = false, stopped = false, view = '', run = 0, lastRev;
   function render(item) {
-    const key = JSON.stringify([item, busy]);
+    const sameWork = item && item.nodeId === focus()?.nodeId;
+    const key = JSON.stringify([item, busy, getLang(), sameWork]);
     if (key === view) return;
     view = key;
     bar.hidden = !item;
     bar.replaceChildren();
     if (!item) return;
     const label = document.createElement('span');
-    label.textContent = (nodes.get(item.nodeId)?.json.name || item.nodeId) + ' · ' + item.state;
+    const node=nodes.get(item.nodeId)?.json;
+    const text=id=>resolveText(item.labels?.[id]) || id.replaceAll('_',' ');
+    label.textContent = sameWork ? text(item.state) :
+      (resolveText(node?.meta?.titleI18n) || node?.name || item.nodeId) + ' · ' + text(item.state);
     bar.append(label);
     for (const event of item.actions) {
       const button = document.createElement('button');
       button.type = 'button';
       button.disabled = busy;
-      button.textContent = event;
+      button.textContent = text(event);
+      button.dataset.event = event;
       button.addEventListener('click', () => act(item, event));
       bar.append(button);
     }

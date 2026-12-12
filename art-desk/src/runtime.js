@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createKit } from './kit/index.js';
 import { applyExternalPbr, isSafeTexturePath } from './kit/pbr/external-pbr.js';
 import { createSkySystem, computeAtmosphere } from './render/sky.js';
+import { syncLotSurface } from './render/lot-surface.js';
 import { enhanceMaterialWithWeather, syncWeatherUniforms, tickWeatherUniforms } from './render/weather-uniforms.js';
 import { createPrecipitationSystem } from './render/precipitation.js';
 
@@ -164,6 +165,7 @@ export class SceneRuntime {
         if (!mutated.has(n.id)) mutated.set(n.id, 'update');
       }
     }
+    this.lotSurface = syncLotSurface(this.env?.scene, this.nodes, this.lotSurface);
     if (mutated.size && this._mutationListeners.size) {
       for (const [id, kind] of mutated.entries()) {
         const rec = this.nodes.get(id);
@@ -233,6 +235,7 @@ export class SceneRuntime {
         }
       }
 
+      this.lotSurface = syncLotSurface(this.env?.scene, this.nodes, this.lotSurface);
       if (notifyIds.size && this._mutationListeners.size) {
         for (const [id, kind] of notifyIds.entries()) {
           this.#emitNodeMutated(id, kind);
@@ -240,6 +243,7 @@ export class SceneRuntime {
       }
       return { addedIds, updatedIds, removedIds, fallbackFull: false };
     }
+    if (removedIds.length) this.lotSurface = syncLotSurface(this.env?.scene, this.nodes, this.lotSurface);
     return { addedIds: [], updatedIds: [], removedIds, fallbackFull: false };
   }
 
@@ -256,6 +260,7 @@ export class SceneRuntime {
         }
       }
     }
+    this.lotSurface = syncLotSurface(this.env?.scene, this.nodes, this.lotSurface);
   }
 
   async #upsert(n) {
@@ -622,6 +627,7 @@ export function applyOverrides(root, ov, getKit, onBake) {
           m.color.multiply(partTint).multiplyScalar(bright);
         }
         if (b.emissive) {
+          if (root.userData.selfEmissive) m.userData.emitOverride = !!emitCfg;
           if (emitCfg && typeof emitCfg === 'object') {
             emitTmp.set(emitCfg.color || '#ffcf86');
             m.emissive.copy(emitTmp);
@@ -679,8 +685,8 @@ export class Environment {
     this.sun.shadow.mapSize.set(1536, 1536);
     const c = this.sun.shadow.camera;
     c.left = -35; c.right = 35; c.top = 35; c.bottom = -35; c.near = 0.5; c.far = 160;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.bias = -0.000065;
+    this.sun.shadow.normalBias = 0.012;
     scene.add(this.hemi, this.sun, this.sun.target);
     scene.fog = new THREE.Fog('#9fb4c8', 30, 120);
 
@@ -738,10 +744,14 @@ export class Environment {
     this.scene.background = atmo.horizon.clone();
     this.hemi.color.copy(atmo.hemiSky);
     this.hemi.groundColor.copy(atmo.ground);
-    this.hemi.intensity = atmo.ambient;
-    this.sun.color.copy(atmo.sunColor);
-    this.sun.intensity = atmo.sunIntensity;
-    this.sunDir = atmo.sunDir;
+    this.hemi.intensity = atmo.ambient - 0.68 * atmo.skyKey;
+    this.sun.color.copy(atmo.keyColor);
+    this.sun.intensity = atmo.sunIntensity + 1.30 * atmo.skyKey;
+    this.sun.shadow.radius = 1 + 3.5 * atmo.skyKey;
+    for (const layer of this.sun.shadow.shadowNode?.lights || []) {
+      layer.shadow.radius = this.sun.shadow.radius;
+    }
+    this.sunDir = atmo.keyDir;
     this.follow(this.sun.target.position.clone());
 
     this.scene.fog.color.copy(atmo.fogColor);

@@ -1,16 +1,18 @@
 // Nice City · AgentGameLab Open UGC Shell
 // Single-row minimal topbar + Blurred-Sunset Arrival & X OAuth 2.0 PKCE Welcome Card +
-// Polite 5-Star meter + Private Beta Teaser/Waitlist/Invite gate + Plaza & Glory Drawer +
+// Private Beta Teaser/Waitlist/Invite gate + Plaza & Discovery Drawer +
 // 20s Agent Device Flow modal with Step 0 persona & authoritative Clickwrap consent.
-import { worldPrompt } from './work-link.js';
+import { worldPrompt, resolveWorkLink } from './work-link.js';
+import { msg } from './fluent.js';
 import { mountLiveMap, mapLabels } from './live-map.js';
 import { getLang, setLang, onLangChange, t, resolveText } from './i18n.js';
 import { safeFetchJson, whileSubmitting } from './request.js';
+import { openSocialPanel, takeSocialReturn, visitLink, milestoneList } from './social-panel.js';
+import { socialText, soloCredit } from './social-text.js';
 
-const CONSENT_VERSION = 'v1.0-open-ugc';
+const CONSENT_VERSION = 'v4.0-2026-04';
 const AGENT_PROFILE_KEY = 'agl:agentProfile';
 const WELCOME_SEEN_KEY = 'agl:niceCityWelcomeSeen';
-const POLITE_STARS_KEY = 'agl:politeStars';
 const WARDROBE_KEY_PREFIX = 'agl:wardrobe:';
 const V4_AGENT_SCOPES = ['world:read', 'wish:read', 'ticket:claim', 'scene:commit', 'comment:write'];
 
@@ -52,24 +54,6 @@ function saveAgentProfile(profile) {
     }));
   } catch {
     // ignore storage errors
-  }
-}
-
-function loadPoliteStars() {
-  try {
-    const raw = Number(localStorage.getItem(POLITE_STARS_KEY));
-    if (Number.isFinite(raw) && raw >= 1 && raw <= 5) return Math.round(raw);
-  } catch {
-    // ignore
-  }
-  return 4; // Polite visitors start at 4/5 stars (0 Crimes)
-}
-
-function savePoliteStars(n) {
-  try {
-    localStorage.setItem(POLITE_STARS_KEY, String(Math.max(1, Math.min(5, Math.round(n)))));
-  } catch {
-    // ignore
   }
 }
 
@@ -151,12 +135,6 @@ function createBaselineState(currentWorldSlug) {
         },
       },
     ],
-    leaderboards: {
-      topContributors: [],
-      risingToday: [],
-      mostRemixed: [],
-      modelArena: [],
-    },
   };
 }
 
@@ -216,8 +194,10 @@ function normalizeWorld(raw) {
   return {
     slug,
     ownerId: raw.ownerId,
+    template: raw.template,
     publishedRev: raw.publishedRev ?? raw.published_rev ?? 1,
     name: displayWorldName(raw.nameI18n || raw.titleI18n || raw.name || raw.title, slug),
+    nameI18n: raw.nameI18n || raw.titleI18n,
     visibility,
     dataLicenseTier: raw.dataLicenseTier || raw.data_license_tier || (visibility === 'open' ? 'open_trainable' : 'private_process_telemetry'),
     description: raw.descriptionI18n || raw.description || raw.blurb || '',
@@ -231,14 +211,42 @@ function normalizeWorld(raw) {
   };
 }
 
-function normalizeLeaderboards(raw, fallback) {
-  if (!raw || typeof raw !== 'object') return fallback;
-  return {
-    topContributors: Array.isArray(raw.topContributors) ? raw.topContributors : fallback.topContributors,
-    risingToday: Array.isArray(raw.risingToday) ? raw.risingToday : fallback.risingToday,
-    mostRemixed: Array.isArray(raw.mostRemixed) ? raw.mostRemixed : fallback.mostRemixed,
-    modelArena: Array.isArray(raw.modelArena) ? raw.modelArena : fallback.modelArena,
+const channels = { new:'fact-newWorks', likes:'fact-byLikes', players:'fact-byPlayers', returns:'fact-byReturns' };
+
+export function discoveryView(data, channel) {
+  const label = key => escapeHtml(msg(getLang(), key));
+  const rows = data[channel].filter(item => {
+    if (!item?.workId) return false;
+    if (channel === 'new') return true;
+    if (!Number.isSafeInteger(item.rank) || item.rank <= 0) return false;
+    if (channel === 'returns') return true;
+    return Number.isSafeInteger(item[channel]) && item[channel] >= (channel === 'players' ? 5 : 1);
+  });
+  const itemHtml = work => {
+    let value = '';
+    // Never derive a rank, rate or hidden count from other fields.
+    if (channel !== 'new') value = '#' + work.rank;
+    const owners = [work.ownerName,soloCredit(work) ? null : resolveText(work.agentNameI18n) || work.agentName || work.agentId]
+      .filter(Boolean).map(v => `<bdi>${escapeHtml(v)}</bdi>`).join(' × ');
+    return `<li class="nc-discovery-work">
+      <div class="nc-discovery-name">
+        <strong><bdi>${escapeHtml(resolveText(work.titleI18n) || work.title || work.workId)}</bdi></strong>
+        <small>${owners}</small>
+      </div>
+      ${visitLink(data.worldSlug, work)}
+      <div class="nc-discovery-meta">
+        ${value ? `<span class="ugc-tabular">${value}</span>` : ''}
+      </div>
+    </li>`;
   };
+  return `<section class="nc-discovery">
+    <div class="nc-discovery-channels" role="group" aria-label="${label('fact-discovery')}">
+      ${Object.entries(channels).map(([id, key]) => `<button type="button" class="ugc-tab-btn" data-act="channel" data-channel="${id}" aria-pressed="${id === channel}">${label(key)}</button>`).join('')}
+    </div>
+    <p class="nc-id-note">${label('fact-discoveryNote')}</p>
+    ${rows.length ? `<ul>${rows.map(itemHtml).join('')}</ul>` : `<p class="nc-id-note">${label('fact-discoverEmpty')}</p>`}
+    <button type="button" class="ugc-btn ugc-btn-sm" data-act="reload-discovery">${label('fact-refresh')}</button>
+  </section>`;
 }
 
 function langShortLabel(lang) {
@@ -283,24 +291,23 @@ export function mountWorldShell({
   let activeTab = 'open';
   let isLiveOnline = false;
   let sceneReady = false;
-  let politeStars = loadPoliteStars();
 
   let headData = { ...baseline.head };
   let liveOnlineAgents = 0;
   let worlds = baseline.worlds.map((w) => ({ ...w }));
-  let leaderboards = structuredClone(baseline.leaderboards);
   let showCreateOpenForm = false;
   let showCreateTeamForm = false;
   let xMenuOpen = false;
   let moreMenuOpen = false;
   let devXFormOpen = false;
 
-  const etags = { head: '', leaderboards: '' };
+  const etags = { head: '' };
   const capsuleCache = { world: '', plots: '', pct: -1, badgeClass: '', badgeText: '' };
 
   // Authoritative Auth & Private Beta Feature State
   const authState = {
     loaded: false,
+    fetchFailed: false,
     grants: [],
     authenticated: false,
     user: null,
@@ -323,6 +330,8 @@ export function mountWorldShell({
   // 首屏 0 秒直入日落霓虹海岸：默认不再弹出居中模糊欢迎弹窗（仍可通过右上角账号/登录入口或 API 随时打开）
   let welcomeOpen = false;
   let welcomeAuthReason = '';
+  let accountDialog = null;
+  let approvedAgentId = '';
   let pendingWardrobeTab = null;
   let loadedWardrobeUserId = '';
   try {
@@ -447,6 +456,7 @@ export function mountWorldShell({
     persona: savedProfile.persona,
     consentAccepted: false,
     machines: false,
+    life: false,
     consentRecordId: '',
   };
 
@@ -486,10 +496,7 @@ export function mountWorldShell({
 
       <div class="nc-bar-right nc-corner-tr">
         <div class="nc-tr-row">
-          <div class="nc-mode-pill" role="radiogroup" data-el="mode-group">
-            <button type="button" class="nc-mode-btn" role="radio" data-nc-mode="drive" aria-checked="false" data-el="mode-drive">Play</button>
-            <button type="button" class="nc-mode-btn" role="radio" data-nc-mode="build" aria-checked="true" data-el="mode-build">Build</button>
-          </div>
+          <button type="button" class="nc-mode-entry" data-el="mode-build"></button>
           <button type="button" class="nc-wardrobe-btn" data-el="wardrobe-btn" aria-expanded="false" aria-controls="nc-wardrobe-panel" title="Wardrobe">
             ${iconSvg('hanger', 'ugc-ic ugc-ic-sm')}
             <span class="nc-wardrobe-btn-label" data-el="wardrobe-btn-label">Wardrobe</span>
@@ -509,7 +516,6 @@ export function mountWorldShell({
             <div class="nc-x-menu" data-el="x-menu" role="menu" hidden></div>
           </div>
           <button type="button" class="nc-icon-pill nc-lang-mini" data-el="lang-btn" title="EN / 中 / 日">EN</button>
-          <button type="button" class="nc-polite-pill ugc-tabular" data-el="polite-pill" hidden></button>
         </div>
       </div>
     </div>
@@ -532,14 +538,10 @@ export function mountWorldShell({
 
     <div class="nc-drive-bar" data-el="drive-bar" role="region" aria-label="Play Controls" hidden>
       <button type="button" class="nc-drive-badge" data-el="drive-mode-badge" title="F"></button>
-      <span class="nc-drive-telemetry ugc-tabular" data-el="drive-telemetry">0 km/h · p_0_0</span>
+      <span class="nc-drive-telemetry ugc-tabular" data-el="drive-telemetry"></span>
       <span class="nc-drive-sep nc-drive-hint-sep" aria-hidden="true"></span>
       <span class="nc-drive-hint" data-el="drive-hint"></span>
       <span class="nc-drive-sep" aria-hidden="true"></span>
-      <button type="button" class="nc-postcard-btn nc-drive-avatar-btn" data-el="drive-wardrobe-btn">
-        ${iconSvg('hanger', 'ugc-ic ugc-ic-sm')}
-        <span data-el="drive-wardrobe-label"></span>
-      </button>
       <button type="button" class="nc-postcard-btn" data-el="postcard-btn">
         ${iconSvg('camera', 'ugc-ic ugc-ic-sm')}
         <span data-el="postcard-label"></span>
@@ -556,7 +558,7 @@ export function mountWorldShell({
           <button type="button" class="ugc-tab-btn" role="tab" data-tab="open" aria-selected="true" tabindex="0"></button>
           <button type="button" class="ugc-tab-btn" role="tab" data-tab="private" aria-selected="false" tabindex="-1"></button>
           <button type="button" class="ugc-tab-btn" role="tab" data-tab="team" aria-selected="false" tabindex="-1"></button>
-          <button type="button" class="ugc-tab-btn" role="tab" data-tab="leaderboards" aria-selected="false" tabindex="-1"></button>
+          <button type="button" class="ugc-tab-btn" role="tab" data-tab="discovery" aria-selected="false" tabindex="-1"></button>
         </div>
         <button type="button" class="ugc-btn ugc-btn-sm" data-el="drawer-close">${iconSvg('close', 'ugc-ic ugc-ic-sm')}</button>
       </header>
@@ -580,7 +582,7 @@ export function mountWorldShell({
   const $capWorld = root.querySelector('[data-el="cap-world"]');
   const $capPlots = root.querySelector('[data-el="cap-plots"]');
   const $capsuleFill = root.querySelector('[data-el="capsule-fill"]');
-  const $modeDrive = root.querySelector('[data-el="mode-drive"]');
+  let showMapOnFoot = false;
   const $modeBuild = root.querySelector('[data-el="mode-build"]');
   const $wardrobeBtn = root.querySelector('[data-el="wardrobe-btn"]');
   const $wardrobeBtnLabel = root.querySelector('[data-el="wardrobe-btn-label"]');
@@ -589,7 +591,6 @@ export function mountWorldShell({
   const $wardrobeSub = root.querySelector('[data-el="wardrobe-sub"]');
   const $wardrobePanel = root.querySelector('[data-el="wardrobe-panel"]');
   const $minimap = root.querySelector('[data-el="minimap"]');
-  const $politePill = root.querySelector('[data-el="polite-pill"]');
   const $connectBtn = root.querySelector('[data-el="connect-btn"]');
   const $connectBtnLabel = root.querySelector('[data-el="connect-btn-label"]');
   const $xBtn = root.querySelector('[data-el="x-btn"]');
@@ -601,8 +602,6 @@ export function mountWorldShell({
   const $driveModeBadge = root.querySelector('[data-el="drive-mode-badge"]');
   const $driveTelemetry = root.querySelector('[data-el="drive-telemetry"]');
   const $driveHint = root.querySelector('[data-el="drive-hint"]');
-  const $driveWardrobeBtn = root.querySelector('[data-el="drive-wardrobe-btn"]');
-  const $driveWardrobeLabel = root.querySelector('[data-el="drive-wardrobe-label"]');
   const $postcardBtn = root.querySelector('[data-el="postcard-btn"]');
   const $postcardLabel = root.querySelector('[data-el="postcard-label"]');
   const $drawer = root.querySelector('#ugc-plaza-drawer');
@@ -653,25 +652,48 @@ export function mountWorldShell({
     return true;
   }
 
-  function renderPoliteStars() {
-    let html = '';
-    for (let i = 1; i <= 5; i++) {
-      html += i <= politeStars ? '<span>★</span>' : '<span class="nc-star-dim">★</span>';
-    }
-    $politePill.innerHTML = html;
-    $politePill.title = t('polite.tooltip');
-    $politePill.setAttribute('aria-label', `${t('polite.title')} ${politeStars}/5`);
-  }
-
-  function earnPoliteStar() {
-    if (politeStars < 5) {
-      politeStars += 1;
-      savePoliteStars(politeStars);
-      renderPoliteStars();
-      emitToast(t('polite.starEarnedTitle'), t('polite.starEarnedBody', { stars: politeStars }), 'done', 3000);
+  let lastCheck = null;
+  let unseen = false;
+  function showMilestone() {
+    for (const el of [$xBtn, $xMenu.querySelector('[data-xact="reputation"]')]) {
+      if (!el) continue;
+      el.querySelector('.nc-echo-dot')?.remove();
+      if (!unseen || !authState.authenticated) continue;
+      const mark = document.createElement('span');
+      mark.className = 'nc-echo-dot';
+      mark.setAttribute('role','img');
+      mark.setAttribute('aria-label',socialText('newMilestone'));
+      mark.title = socialText('newMilestone');
+      el.append(mark);
     }
   }
-
+  function updateMilestone(data, read = false) {
+    const {worldSlug,ownerId,milestones} = data;
+    if (worldSlug !== activeSlug || !ownerId || ownerId !== authState.user?.id || !Array.isArray(milestones)) return;
+    const key = 'nc:seen-reputation:' + JSON.stringify([worldSlug,ownerId,data.ledgerEpoch]);
+    let stamp = milestoneList(data).find(item => item.status !== 'lapsed')?.at;
+    for (const list of [data.updates,data.signals]) for (const entry of list || []) {
+      if (entry.at && (!stamp || entry.at>stamp)) stamp=entry.at;
+    }
+    unseen = !!stamp && !read;
+    try {
+      if (stamp && read) localStorage.setItem(key,stamp);
+      else if (unseen) unseen = stamp > (localStorage.getItem(key) || '');
+    } catch {}
+    showMilestone();
+  }
+  async function checkMilestones(world) {
+    const ownerId = authState.user?.id;
+    if (lastCheck?.ownerId !== ownerId || lastCheck?.slug !== activeSlug || world?.visibility !== 'open') {
+      unseen = false;
+      showMilestone();
+      lastCheck = null;
+    }
+    if (!ownerId || world?.visibility !== 'open' || (lastCheck && Date.now()-lastCheck.at < 60000)) return;
+    const check = lastCheck = {slug:activeSlug,ownerId,at:Date.now()};
+    const res = await safeFetchJson(base+'/worlds/'+encodeURIComponent(activeSlug)+'/reputation',{cache:'no-store'});
+    if (res.ok && res.data && lastCheck === check && root.isConnected) updateMilestone(res.data);
+  }
   function renderXButton() {
     if (authState.authenticated && authState.user) {
       const handle = safeXHandle(authState.user.xHandle);
@@ -688,6 +710,12 @@ export function mountWorldShell({
           <span class="nc-menu-badge">${authState.user.xVerified ? '✓ X' : ''}</span>
         </div>
         <div class="nc-menu-sep"></div>
+        <button type="button" class="nc-menu-item" data-xact="account">
+          <span>${socialText('account')}</span>
+        </button>
+        <button type="button" class="nc-menu-item" data-xact="reputation">
+          <span>${escapeHtml(msg(getLang(),'life-reputation'))}</span>
+        </button>
         <button type="button" class="nc-menu-item" data-xact="open-connect">
           <span>${escapeHtml(t('shell.connectCta'))}</span>
         </button>
@@ -697,16 +725,17 @@ export function mountWorldShell({
       `;
     } else {
       $xBtn.dataset.signedIn = 'false';
-      $xBtn.innerHTML = `${iconSvg('x', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('auth.signInX'))}</span>`;
+      $xBtn.innerHTML = `${iconSvg('lock', 'ugc-ic ugc-ic-sm')}<span>${socialText('login')}</span>`;
       $xMenu.hidden = true;
       xMenuOpen = false;
     }
+    showMilestone();
   }
 
   function renderMoreMenu() {
     $moreMenu.innerHTML = `
-      <button type="button" class="nc-menu-item" data-mact="walk">
-        <span>${escapeHtml(t('nav.walkMode'))}</span>
+      <button type="button" class="nc-menu-item" data-mact="map" aria-pressed="${!$minimap.hidden}">
+        <span>${escapeHtml(mapLabels(getLang()).map)}</span>
       </button>
       <button type="button" class="nc-menu-item" data-mact="parcel-grid">
         <span>${escapeHtml(t('nav.parcelGrid'))}</span>
@@ -737,24 +766,24 @@ export function mountWorldShell({
 
   let lastPlayTelemetryText = '';
   function syncModeButtons() {
-    const isDriveLike = currentPlayMode === 'drive' || currentPlayMode === 'walk';
-    $modeDrive.setAttribute('aria-checked', String(isDriveLike));
-    $modeBuild.setAttribute('aria-checked', String(!isDriveLike));
-    $modeDrive.textContent = currentPlayMode === 'walk' ? t('nav.walk') : t('nav.drive');
-    $modeBuild.textContent = t('nav.build');
-    $driveBar.hidden = !isDriveLike;
-    if ($driveModeBadge) {
-      $driveModeBadge.textContent = currentPlayMode === 'walk' ? t('play.badgeWalk') : t('play.badgeDrive');
-      $driveModeBadge.dataset.mode = currentPlayMode;
-      $driveModeBadge.title = currentPlayMode === 'walk' ? t('topbar.modeDriveTitle') : t('topbar.modeWalkTitle');
+    const build = currentPlayMode === 'build';
+    root.dataset.mode = currentPlayMode;
+    $modeBuild.textContent = msg(getLang(), build ? 'nav-mode-walk' : 'nav-mode-build');
+    $modeBuild.title = $modeBuild.textContent + ' (Tab)';
+    $plotsPill.hidden = !build;
+    $minimap.hidden = currentPlayMode === 'walk' && !showMapOnFoot;
+    for (const item of $moreMenu.querySelectorAll('[data-mact=parcel-grid], [data-mact=build-show]')) {
+      item.hidden = !build;
     }
-    $driveHint.textContent = currentPlayMode === 'walk' ? t('nav.walkShortHint') : t('nav.driveShortHint');
-    if ($driveWardrobeLabel) $driveWardrobeLabel.textContent = t('nav.wardrobe');
-    if ($driveWardrobeBtn) $driveWardrobeBtn.title = t('nav.wardrobeTitle');
+    $moreMenu.querySelector('[data-mact="map"]')?.setAttribute('aria-pressed', String(!$minimap.hidden));
+    $driveBar.hidden = currentPlayMode !== 'drive';
+    $driveModeBadge.textContent = msg(getLang(), 'nav-mode-walk');
+    $driveModeBadge.title = t('nav.walkMode');
+    $driveHint.textContent = t('nav.driveShortHint');
     $postcardLabel.textContent = t('nav.sharePostcard');
   }
 
-  function updatePlayHud({ mode: m, speedText = '', parcelId = '', checkpointsText = '' } = {}) {
+  function updatePlayHud({ mode: m, speedText = '', checkpointsText = '' } = {}) {
     if (m && m !== currentPlayMode) {
       currentPlayMode = m === 'drive' || m === 'walk' ? m : 'build';
       syncModeButtons();
@@ -762,7 +791,6 @@ export function mountWorldShell({
     if (!$driveTelemetry) return;
     const parts = [];
     if (speedText) parts.push(speedText);
-    if (parcelId) parts.push(parcelId);
     if (checkpointsText) parts.push(checkpointsText);
     const nextText = parts.join(' · ');
     if (nextText && nextText !== lastPlayTelemetryText) {
@@ -774,10 +802,9 @@ export function mountWorldShell({
   function syncShellChromeLocale() {
     const lang = getLang();
     $shellTop.setAttribute('aria-label', t('shell.topRegionAria'));
-    $capsule.title = t('shell.capsuleTitle');
+    $capsule.title = t('plaza.title');
     $connectBtn.title = t('shell.connectCtaTitle');
     $connectBtn.setAttribute('aria-label', t('shell.connectCta'));
-    $modeDrive.parentElement.setAttribute('aria-label', t('topbar.modeGroupAria'));
     $connectBtnLabel.textContent = t('shell.connectCta');
     if ($wardrobeBtnLabel) $wardrobeBtnLabel.textContent = t('nav.wardrobe');
     if ($wardrobeBtn) {
@@ -793,9 +820,9 @@ export function mountWorldShell({
     }
     $langBtn.textContent = langShortLabel(lang);
     $moreBtn.setAttribute('aria-label', t('nav.moreAria'));
-    $drawer.setAttribute('aria-label', t('plaza.dialogAria'));
+    $drawer.setAttribute('aria-label', t('plaza.title'));
     $plazaTitle.textContent = t('plaza.title');
-    $tablist.setAttribute('aria-label', t('plaza.tabsAria'));
+    $tablist.setAttribute('aria-label', t('plaza.title'));
     $drawerClose.setAttribute('aria-label', t('plaza.closeAria'));
 
     const privLocked = isFeatureLocked('privateStudio');
@@ -804,15 +831,14 @@ export function mountWorldShell({
       open: escapeHtml(t('plaza.tabOpen')),
       private: `${escapeHtml(t('plaza.tabPrivate'))}${privLocked ? `<span class="nc-tab-lock">${escapeHtml(t('beta.badge'))}</span>` : ''}`,
       team: `${escapeHtml(t('plaza.tabTeam'))}${teamLocked ? `<span class="nc-tab-lock">${escapeHtml(t('beta.badge'))}</span>` : ''}`,
-      leaderboards: escapeHtml(t('plaza.tabLeaderboards')),
+      discovery: escapeHtml(msg(getLang(),'fact-discovery')),
     };
     for (const btn of $tablist.querySelectorAll('[role="tab"]')) {
       btn.innerHTML = tabLabels[btn.dataset.tab] || '';
     }
-    syncModeButtons();
-    renderPoliteStars();
     renderXButton();
     renderMoreMenu();
+    syncModeButtons();
     syncLegacyDockLocale();
   }
 
@@ -838,8 +864,7 @@ export function mountWorldShell({
     const lit = Math.max(0, Number(ms.litPlots) || 0);
     const total = Math.max(1, Number(ms.totalPlots) || 64);
     const pct = Math.min(100, Math.round((lit / total) * 100));
-    const baseWorldLabel = displayWorldName(headData?.name, activeSlug);
-    const worldLabel = activeSlug === 'polite-coast' ? `${baseWorldLabel} · Polite Coast` : baseWorldLabel;
+    const worldLabel = displayWorldName(headData?.nameI18n || headData?.name, activeSlug);
     const plotsText = t('shell.plotsLitCount', { lit, total });
     const nextBadgeClass = `ugc-live-badge${isLiveOnline ? '' : ' is-demo'}`;
     const nextBadgeText = isLiveOnline
@@ -861,6 +886,7 @@ export function mountWorldShell({
     if (force || nextBadgeClass !== capsuleCache.badgeClass) {
       capsuleCache.badgeClass = nextBadgeClass;
       $connBadge.className = nextBadgeClass;
+      $connBadge.hidden = isLiveOnline;
     }
     if (force || nextBadgeText !== capsuleCache.badgeText) {
       capsuleCache.badgeText = nextBadgeText;
@@ -871,6 +897,7 @@ export function mountWorldShell({
   function renderWelcomeModal() {
     $welcomeModal.hidden = !welcomeOpen;
     if (!welcomeOpen || $welcomeCard.querySelector('input:focus')) return;
+    const { xOAuth, demoLogin, emailLogin } = authState.providers;
     const lang = getLang();
     const ms = headData?.milestones || baseline.head.milestones;
     const lit = Math.max(0, Number(ms.litPlots) || 0);
@@ -909,7 +936,7 @@ export function mountWorldShell({
       </div>
       <div>
         <h1 id="nc-welcome-title" class="nc-welcome-title">${escapeHtml(t('welcome.title'))}</h1>
-        <p class="nc-welcome-sub">${escapeHtml(t('welcome.subtitle'))}</p>
+        <p class="nc-welcome-sub">${escapeHtml(msg(lang,'life-arrival'))}</p>
       </div>
       ${authReasonHtml}
       <div class="nc-ready-wrap">
@@ -919,11 +946,21 @@ export function mountWorldShell({
           <span class="ugc-tabular">${escapeHtml(readyText)}</span>
         </div>
       </div>
-      <button type="button" class="nc-btn-x-primary" data-wact="continue-x">
+      ${xOAuth ? `<button type="button" class="nc-btn-x-primary" data-wact="continue-x">
         ${iconSvg('x', 'ugc-ic')}
         <span>${escapeHtml(t('welcome.continueX'))}</span>
-      </button>
-      <p class="nc-x-benefit">${escapeHtml(t('welcome.xBenefit'))}</p>
+      </button>` : ''}
+      ${emailLogin ? `<button type="button" class="nc-btn-x-primary nc-email-primary" data-wact="continue-email">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="2" y="4" width="20" height="16" rx="3"/><path d="M3 6l9 7 9-7"/>
+        </svg>
+        <span>${socialText('emailLogin')}</span>
+      </button>` : ''}
+      ${xOAuth || emailLogin ? `<p class="nc-x-benefit">${socialText('loginNote')}</p>` : ''}
+      ${authState.fetchFailed ? `<p role="status" class="nc-x-benefit">${socialText('failure')}</p>
+        <button type="button" class="nc-btn-x-primary" data-wact="retry-auth">${socialText('retry')}</button>` :
+        !xOAuth && !demoLogin && !emailLogin ? `<p class="nc-x-benefit">${socialText(authState.loaded ? 'unavailable' : 'wait')}</p>` : ''}
+      ${!xOAuth && demoLogin && !devXFormOpen ? `<button type="button" class="nc-btn-guest" data-wact="continue-x">${socialText('demo')}</button>` : ''}
       ${devXHtml}
       <button type="button" class="nc-btn-guest" data-wact="enter-guest">
         <span>${escapeHtml(t('welcome.guestBtn'))}</span>
@@ -939,11 +976,12 @@ export function mountWorldShell({
     welcomeOpen = true;
     welcomeAuthReason = authReason || (focusAuth ? 'action' : '');
     if (welcomeAuthReason !== 'wardrobe') pendingWardrobeTab = null;
-    if (focusAuth && !authState.providers.xOAuth && authState.providers.demoLogin) {
+    if (focusAuth && !authState.providers.xOAuth && !authState.providers.emailLogin && authState.providers.demoLogin) {
       devXFormOpen = true;
     }
     try { onLayerOpen('welcome'); } catch {}
     renderWelcomeModal();
+    if (!authState.loaded) void refreshAuthAndFeatures(epoch);
   }
 
   function closeWelcomeModal({ keepPendingWardrobe = false } = {}) {
@@ -985,12 +1023,21 @@ export function mountWorldShell({
   function renderOpenWorldsTab() {
     const list = worlds.filter((w) => w.visibility === 'open');
     const createLocked = isFeatureLocked('createOpenWorld');
+    const templates = featureState.coastTemplate && !featureState.betaCode ? `
+      <label class="nc-template-picker">
+        ${escapeHtml(msg(getLang(),'life-templateLabel'))}
+        <select class="ugc-input" name="template">
+          <option value="blank">${escapeHtml(msg(getLang(),'life-newWorld'))}</option>
+          <option value="polite-coast@1">${escapeHtml(msg(getLang(),'life-coastTemplate'))}</option>
+        </select>
+        <small hidden>${escapeHtml(msg(getLang(),'life-templateHint'))}</small>
+      </label>` : '';
     const cardsHtml = list.map((w) => {
       const lit = Number(w.milestones?.litPlots) || 0;
       const total = Math.max(1, Number(w.milestones?.totalPlots) || 64);
       const pct = Math.min(100, Math.round((lit / total) * 100));
       const isCurrent = w.slug === activeSlug;
-      const wName = displayWorldName(w.name, w.slug);
+      const wName = displayWorldName(w.nameI18n || w.name, w.slug);
       const wDesc = resolveText(w.description) || t('open.defaultDesc');
       const nextUnlockText = formatNextUnlock(w.milestones?.nextUnlock);
       return `
@@ -1028,9 +1075,10 @@ export function mountWorldShell({
               <input class="ugc-input" name="slug" maxlength="36" placeholder="${escapeHtml(t('open.formSlugPlaceholder'))}">
             </div>
             <input class="ugc-input" name="description" maxlength="160" placeholder="${escapeHtml(t('open.formDescPlaceholder'))}">
+            ${templates}
             <label class="ugc-consent-box">
               <input type="checkbox" class="ugc-consent-check" name="consentAccepted" required>
-              <span class="ugc-consent-text">${escapeHtml(t('consent.openLabel'))}</span>
+              <span class="ugc-consent-text">${escapeHtml(featureState.openConsent?.labels?.[getLang()] || t('consent.openLabel'))}</span>
             </label>
             <div class="ugc-card-actions">
               <button type="submit" class="ugc-btn ugc-btn-primary ugc-btn-sm">${escapeHtml(t('open.formSubmit'))}</button>
@@ -1043,8 +1091,8 @@ export function mountWorldShell({
     return `
       <div class="ugc-section-head">
         <div>
-          <h3 class="ugc-section-title">${escapeHtml(t('open.sectionTitle'))}</h3>
-          <p class="ugc-section-sub">${escapeHtml(t('open.sectionSub'))}</p>
+          <h3 class="ugc-section-title">${escapeHtml(msg(getLang(),'life-public'))}</h3>
+          <p class="ugc-section-sub">${escapeHtml(msg(getLang(),'life-arrival'))}</p>
         </div>
         <button type="button" class="ugc-btn ugc-btn-sm ${createLocked ? '' : 'ugc-btn-primary'}" data-act="toggle-create-open">
           ${iconSvg(createLocked ? 'lock' : 'plus', 'ugc-ic ugc-ic-sm')}
@@ -1201,102 +1249,52 @@ export function mountWorldShell({
     `;
   }
 
-  function renderLeaderboardRows(rows, metricBuilder) {
-    if (!Array.isArray(rows) || !rows.length) {
-      return `<li class="ugc-section-sub">${escapeHtml(t('lb.empty'))}</li>`;
+  // Work links also work outside the current scene. Only intercept when the exact work is loaded.
+  function visitWork(event) {
+    const link = event.target.closest('[data-visit-work]');
+    if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return false;
+    const workId = link.dataset.visitWork;
+    const scene = getMapScene();
+    if (!workId || !scene?.records || scene.slug !== activeSlug || !scene.remember) return false;
+    const target = resolveWorkLink(new URLSearchParams({work:workId}), scene.records);
+    if (!target?.nodeIds?.length || !onMinimapFocus(target)) return false;
+    event.preventDefault();
+    return true;
+  }
+
+  let discovery = null;
+  let channel = 'new';
+  function clearDiscovery() {
+    discovery = null;
+    lastCheck = null;
+    unseen = false;
+    showMilestone();
+  }
+  function renderDiscovery() {
+    if (!canShare()) {
+      discovery = null;
+      $drawerBody.textContent = socialText('quiet');
+      return;
     }
-    return rows.slice(0, 6).map((item, idx) => {
-      const rank = item.rank ?? idx + 1;
-      const agent = resolveText(item.agent?.nameI18n || item.agentNameI18n || item.agent?.name || item.agentName) || item.agent?.id || 'Agent';
-      const model = item.agent?.modelDeclared || item.modelDeclared || '';
-      const owner = item.owner?.displayName || item.ownerName || 'Creator';
-      const handle = safeXHandle(item.owner?.xHandle || item.xHandle || item.ownerHandle);
-      const xHtml = handle
-        ? `<a class="ugc-x-anchor" href="https://x.com/${escapeHtml(handle)}" target="_blank" rel="noopener noreferrer">@${escapeHtml(handle)} ↗</a>`
-        : `<span>${escapeHtml(owner)}</span>`;
-      const titleText = resolveText(item.titleI18n || item.workTitleI18n || item.title || item.workTitle) || t('lb.worksFallback', { agent, count: item.worksCount ?? 1 });
-      const remixSrc = item.lineage?.sourceAttribution;
-      const remixBadge = remixSrc
-        ? ` · ${escapeHtml(t('lb.remixedFrom', { agent: resolveText(remixSrc.agentNameI18n || remixSrc.agentName) || 'Agent' }))}`
-        : '';
-      return `
-        <li class="ugc-lb-row">
-          <span class="ugc-lb-rank ugc-tabular">#${rank}</span>
-          <div class="ugc-lb-main">
-            <span class="ugc-lb-name">${escapeHtml(titleText)}</span>
-            <span class="ugc-lb-credits">
-              <span>${escapeHtml(agent)}${model ? ` · ${escapeHtml(model)}` : ''}</span>
-              <span>×</span>
-              ${xHtml}${remixBadge}
-            </span>
-          </div>
-          <span class="ugc-lb-metric ugc-tabular">${escapeHtml(metricBuilder(item))}</span>
-        </li>
-      `;
-    }).join('');
-  }
-
-  function formatRate(val) {
-    if (typeof val === 'string') return val;
-    const n = Number(val);
-    if (!Number.isFinite(n)) return '—';
-    return n <= 1 ? `${(n * 100).toFixed(1)}%` : `${n.toFixed(1)}%`;
-  }
-
-  function renderLeaderboardsTab() {
-    const arenaRows = (leaderboards.modelArena || []).map((m) => `
-      <tr>
-        <td class="ugc-arena-model">${escapeHtml(m.modelDeclared || m.model || 'Model')}</td>
-        <td class="ugc-tabular">${escapeHtml(formatRate(m.firstPassRate))}</td>
-        <td class="ugc-tabular">${escapeHtml(String(m.worksCount ?? '—'))}</td>
-        <td class="ugc-tabular">${escapeHtml(formatRate(m.undoRate))}</td>
-        <td class="ugc-tabular">${escapeHtml(m.avgLikesPerWork != null ? Number(m.avgLikesPerWork).toFixed(1) : '—')}</td>
-      </tr>
-    `).join('');
-
-    return `
-      <div class="ugc-section-head">
-        <div>
-          <h3 class="ugc-section-title">${escapeHtml(t('lb.sectionTitle'))}</h3>
-          <p class="ugc-section-sub">${escapeHtml(t('lb.sectionSub'))}</p>
-        </div>
-      </div>
-      <div class="ugc-lb-grid">
-        <section class="ugc-lb-panel">
-          <h4 class="ugc-lb-title">${escapeHtml(t('lb.topContributors'))}</h4>
-          <ol class="ugc-lb-list">
-            ${renderLeaderboardRows(leaderboards.topContributors, (it) => t('lb.scoreUnit', { score: Number(it.score ?? it.likes ?? 0).toFixed(1) }))}
-          </ol>
-        </section>
-        <section class="ugc-lb-panel">
-          <h4 class="ugc-lb-title">${escapeHtml(t('lb.risingToday'))}</h4>
-          <ol class="ugc-lb-list">
-            ${renderLeaderboardRows(leaderboards.risingToday, (it) => t('lb.likesDelta', { count: it.likesDelta ?? it.likes ?? 0 }))}
-          </ol>
-        </section>
-        <section class="ugc-lb-panel">
-          <h4 class="ugc-lb-title">${escapeHtml(t('lb.mostRemixed'))}</h4>
-          <ol class="ugc-lb-list">
-            ${renderLeaderboardRows(leaderboards.mostRemixed, (it) => t('lb.remixesUnit', { count: it.remixes ?? 0 }))}
-          </ol>
-        </section>
-      </div>
-      <section class="ugc-lb-panel">
-        <h4 class="ugc-lb-title">${escapeHtml(t('lb.arenaTitle'))}</h4>
-        <table class="ugc-arena-table">
-          <thead>
-            <tr>
-              <th>${escapeHtml(t('lb.colModel'))}</th>
-              <th>${escapeHtml(t('lb.colFirstPass'))}</th>
-              <th>${escapeHtml(t('lb.colWorksCount'))}</th>
-              <th>${escapeHtml(t('lb.colUndo'))}</th>
-              <th>${escapeHtml(t('lb.colAvgLikes'))}</th>
-            </tr>
-          </thead>
-          <tbody>${arenaRows || `<tr><td colspan="5">${escapeHtml(t('lb.empty'))}</td></tr>`}</tbody>
-        </table>
-      </section>
-    `;
+    if (discovery?.data) {
+      $drawerBody.innerHTML = discoveryView(discovery.data, channel);
+      return;
+    }
+    if (discovery?.failed) {
+      $drawerBody.innerHTML = `<p role="alert">${escapeHtml(socialText('failure'))}</p>
+        <button type="button" class="ugc-btn" data-act="reload-discovery">${escapeHtml(socialText('retry'))}</button>`;
+      return;
+    }
+    $drawerBody.textContent = msg(getLang(),'life-loading');
+    if (discovery) return;
+    const ticket = discovery = { slug:activeSlug };
+    safeFetchJson(base+'/worlds/'+encodeURIComponent(activeSlug)+'/discovery',{ cache:'no-store' }).then(res => {
+      if (ticket !== discovery || ticket.slug !== activeSlug || !root.isConnected) return;
+      if (res.ok && res.data?.worldSlug === ticket.slug && Object.keys(channels).every(k => Array.isArray(res.data[k]))) {
+        ticket.data = res.data;
+      } else ticket.failed = true;
+      if (drawerOpen && activeTab === 'discovery') renderDiscovery();
+    });
   }
 
   function renderDrawerBody() {
@@ -1308,7 +1306,7 @@ export function mountWorldShell({
     if (activeTab === 'open') $drawerBody.innerHTML = renderOpenWorldsTab();
     else if (activeTab === 'private') $drawerBody.innerHTML = renderPrivateStudioTab();
     else if (activeTab === 'team') $drawerBody.innerHTML = renderTeamRoomsTab();
-    else $drawerBody.innerHTML = renderLeaderboardsTab();
+    else renderDiscovery();
   }
 
   function getConnectOrigin() {
@@ -1327,7 +1325,7 @@ export function mountWorldShell({
     const lang = getLang();
     const nameFlag = shellArg(deviceState.agentName) ? ` --agent ${shellArg(deviceState.agentName)}` : '';
     const personaFlag = shellArg(deviceState.persona) ? ` --persona ${shellArg(deviceState.persona)}` : '';
-    return `curl -fsSL ${origin}/wishdesk-connect.mjs -o wishdesk-connect.mjs && node wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}${nameFlag}${personaFlag}${deviceState.machines ? ' --machines' : ''}`;
+    return `curl -fsSL ${origin}/wishdesk-connect.mjs -o wishdesk-connect.mjs && node wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}${nameFlag}${personaFlag}${deviceState.machines ? ' --machines' : ''}${deviceState.life ? ' --life' : ''}`;
   }
 
   function getAgentOneLinePrompt(style = '') {
@@ -1385,6 +1383,7 @@ export function mountWorldShell({
         <button type="button" class="ugc-btn ugc-btn-sm" data-dact="revoke">${escapeHtml(t('connect.revoke'))}</button>
         <button type="button" class="ugc-btn ugc-btn-sm" data-dact="reset">${escapeHtml(t('connect.rePair'))}</button>
       </div>
+      <button type="button" class="ugc-btn" data-dact="account">${socialText('account')}</button>
     ` : '';
 
     $connectCard.innerHTML = `
@@ -1436,6 +1435,7 @@ export function mountWorldShell({
             <span class="ugc-section-sub">${V4_AGENT_SCOPES.join(' · ')}</span>
           </div>
           ${!isPrivateScope && !isApproved ? `<label class="ugc-section-sub"><input type="checkbox" data-machines ${deviceState.machines ? 'checked' : ''} ${deviceState.busy ? 'disabled' : ''}> ${escapeHtml(t('connect.machines'))} · play.act · mod.publish</label>` : ''}
+          ${!isPrivateScope && !isApproved ? `<label class="ugc-section-sub"><input type="checkbox" data-life-scope ${deviceState.life ? 'checked' : ''} ${deviceState.busy ? 'disabled' : ''}> ${escapeHtml(msg(getLang(), 'fact-lifeAct'))} · life.act</label>` : ''}
           ${consentBlockHtml}
           <div class="ugc-card-actions">
             <button type="button" class="ugc-btn ugc-btn-primary" data-dact="approve-device" data-el="approve-btn" ${canApproveDevice() ? '' : 'disabled'}>
@@ -1454,7 +1454,18 @@ export function mountWorldShell({
     `;
   }
 
-  async function refreshAuthAndFeatures(current) {
+  let authFlight;
+  function refreshAuthAndFeatures(current) {
+    if (authFlight?.epoch === current) return authFlight.result;
+    authState.fetchFailed = false;
+    if (welcomeOpen) renderWelcomeModal();
+    const result = fetchAuthAndFeatures(current).finally(()=>{
+      if (authFlight?.result === result) authFlight = undefined;
+    });
+    authFlight = {epoch:current,result};
+    return result;
+  }
+  async function fetchAuthAndFeatures(current) {
     const [meRes, featRes] = await Promise.all([
       safeFetchJson(`${base}/auth/me`),
       featureState.loaded ? null : (bootFeatures?.ok ? bootFeatures : safeFetchJson(`${base}/public/features`)),
@@ -1469,6 +1480,8 @@ export function mountWorldShell({
       authState.grants = meRes.data.grants || [];
       authState.providers = {
         xOAuth: Boolean(meRes.data.providers?.xOAuth),
+        emailLogin: Boolean(meRes.data.providers?.emailLogin),
+        xSocial: Boolean(meRes.data.providers?.xSocial),
         demoLogin: Boolean(meRes.data.providers?.demoLogin),
       };
       renderXButton();
@@ -1479,13 +1492,22 @@ export function mountWorldShell({
       } else if (!authState.authenticated) {
         loadedWardrobeUserId = '';
       }
-      if (previousUser !== authState.user?.id) onAuthChange({ ...authState });
+      if (previousUser !== authState.user?.id) {
+        clearDiscovery();
+        accountDialog?.close();
+        onAuthChange({ ...authState });
+      }
     }
 
+    authState.fetchFailed = !meRes.ok && !authState.loaded;
     if (featRes?.ok && featRes.data) {
       featureState.loaded = true;
       featureState.publicMode = Boolean(featRes.data.publicMode);
       featureState.privateBetaLock = Boolean(featRes.data.privateBetaLock);
+      featureState.selfServeWorlds = featRes.data.selfServeWorlds === true;
+      featureState.coastTemplate = featureState.selfServeWorlds && Array.isArray(featRes.data.worldTemplates) &&
+        featRes.data.worldTemplates.some(t=>t.id==='polite-coast@1' && t.version===1);
+      featureState.openConsent = featRes.data.openConsent;
       if (featRes.data.features) {
         featureState.features = {
           privateStudio: featRes.data.features.privateStudio || 'open',
@@ -1511,6 +1533,8 @@ export function mountWorldShell({
       worlds = baseline.worlds;
     }
     const world = worlds.find((w) => w.slug === activeSlug);
+    if (world?.visibility !== 'open') discovery = null;
+    void checkMilestones(world);
     $postcardBtn.hidden = !canShare();
     if (deviceState.open && !deviceState.busy) renderConnectModal();
     if (!world) {
@@ -1521,10 +1545,7 @@ export function mountWorldShell({
       ? `${base}/public/world/${encodeURIComponent(activeSlug)}/head.json`
       : `${base}/worlds/${encodeURIComponent(activeSlug)}`;
 
-    const [headRes, lbRes] = await Promise.all([
-      safeFetchJson(headUrl, etags.head ? { headers: { 'if-none-match': etags.head } } : {}),
-      safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/leaderboards`, etags.leaderboards ? { headers: { 'if-none-match': etags.leaderboards } } : {}),
-    ]);
+    const headRes = await safeFetchJson(headUrl, etags.head ? { headers: { 'if-none-match': etags.head } } : {});
 
     if (current !== epoch) return;
     let anyLive = false;
@@ -1551,16 +1572,7 @@ export function mountWorldShell({
     }
 
     if (worldsRes.ok) dataChanged = true;
-    if (lbRes.ok) {
-      anyLive = true;
-      if (lbRes.etag) etags.leaderboards = lbRes.etag;
-      if (!lbRes.notModified && lbRes.data) {
-        leaderboards = normalizeLeaderboards(lbRes.data, baseline.leaderboards);
-        dataChanged = true;
-      }
-    }
-
-    if (worldsRes.ok && headRes.ok && lbRes.ok) refreshedAt = Date.now();
+    if (worldsRes.ok && headRes.ok) refreshedAt = Date.now();
     isLiveOnline = anyLive;
     renderCapsule();
     if (welcomeOpen) renderWelcomeModal();
@@ -1629,7 +1641,10 @@ export function mountWorldShell({
       body: JSON.stringify({
         worldSlug: activeSlug,
         userCode: deviceState.userCode,
-        ...(worldVis === 'open' && deviceState.machines ? { scopes: [...V4_AGENT_SCOPES, 'play.act', 'mod.publish'] } : {}),
+        ...(worldVis === 'open' && (deviceState.machines || deviceState.life) ? { scopes: [
+          ...V4_AGENT_SCOPES, ...(deviceState.machines ? ['play.act','mod.publish'] : []),
+          ...(deviceState.life ? ['life.act'] : []),
+        ] } : {}),
         ...(agentName ? { agentName } : {}),
         ...(persona ? { persona } : {}),
         languages,
@@ -1638,9 +1653,9 @@ export function mountWorldShell({
     deviceState.busy = false;
     if (res.ok && res.data) {
       deviceState.grantId = res.data.grantId || '';
+      approvedAgentId = res.data.agentId || '';
       authState.grants.push({ grantId: deviceState.grantId, worldSlug: activeSlug, agentName: res.data.agentName });
       deviceState.step = 'approved';
-      earnPoliteStar();
       emitToast(t('toast.agentApproved'), t('toast.agentApprovedBody', { code: deviceState.userCode }), 'done');
     } else {
       formatApiError(res, 'Could not approve Agent device code.');
@@ -1650,6 +1665,7 @@ export function mountWorldShell({
 
   async function createWorld(payload) {
     const mode = payload.mode || payload.visibility || 'open';
+    const selfServe = featureState.selfServeWorlds && mode === 'open' && !featureState.betaCode;
     const dataLicenseTier = mode === 'open' ? 'open_trainable' : 'private_process_telemetry';
     const headers = featureState.betaCode ? { 'x-beta-code': featureState.betaCode } : {};
     const res = await safeFetchJson(`${base}/worlds`, {
@@ -1658,6 +1674,9 @@ export function mountWorldShell({
       body: JSON.stringify({
         name: payload.name,
         slug: payload.slug || undefined,
+        ...(selfServe && {selfServe:true,worldManifest:{version:1,template:payload.template || 'blank'},
+          openConsent:{accepted:payload.consentAccepted===true,version:featureState.openConsent?.version,commercialGameUse:true,
+            commercialTrainable:true,researchTrainable:true,thirdPartyAssetCleared:true}}),
         description: payload.description || '',
         mode,
         dataLicenseTier,
@@ -1667,11 +1686,16 @@ export function mountWorldShell({
       const created = normalizeWorld(res.data.world);
       if (created) {
         worlds = [created, ...worlds.filter((w) => w.slug !== created.slug)];
-        return { ok: true, world: created };
+        return { ok: true, world: created, consentRecorded:selfServe };
       }
     }
     formatApiError(res, 'Could not create world.');
     return { ok: false, res };
+  }
+
+  function showIdentity(options = {}) {
+    if (accountDialog?.open) return;
+    accountDialog = openSocialPanel({ base, ...options });
   }
 
   function startXLogin() {
@@ -1717,7 +1741,6 @@ export function mountWorldShell({
     if (!binding.ok) { await refresh(); return formatApiError(binding, 'X account binding failed.'); }
     closeWelcomeModal({ keepPendingWardrobe: Boolean(resumeWardrobeTab) });
     etags.head = '';
-    etags.leaderboards = '';
     const world = await refresh();
     if (!authState.authenticated) return formatApiError(null, 'Could not verify session.');
     if (world && (!sceneReady || activeSlug !== 'polite-coast' || world.publishedRev > 1)) {
@@ -1738,7 +1761,7 @@ export function mountWorldShell({
   }
 
   async function handleLogout() {
-    const result = await safeFetchJson(`${base}/auth/logout`, { method: 'POST' });
+    const result = await safeFetchJson(`${base}/auth/logout`, { method: 'POST',body:'{}' });
     if (!result.ok) return formatApiError(result, 'Sign out failed.');
     if (getCurrentWorldVisibility() !== 'open') {
       location.replace('/');
@@ -1746,7 +1769,7 @@ export function mountWorldShell({
     }
     closeConnectModal();
     closeWardrobe();
-    Object.assign(deviceState, { step: 'idle', userCode: '', machines: false, consentAccepted: false, grantId: '' });
+    Object.assign(deviceState, { step: 'idle', userCode: '', machines: false, life: false, consentAccepted: false, grantId: '' });
     Object.assign(featureState, { betaUnlocked: false, betaCode: '' });
     xMenuOpen = false;
     $xMenu.hidden = true;
@@ -1754,9 +1777,9 @@ export function mountWorldShell({
     authState.user = null;
     authState.grants = [];
     worlds = baseline.worlds;
+    clearDiscovery();
     if (drawerOpen) renderDrawerBody();
     etags.head = '';
-    etags.leaderboards = '';
     renderXButton();
     try { onAuthChange({ ...authState }); } catch {}
     await refresh();
@@ -1776,6 +1799,7 @@ export function mountWorldShell({
   }
 
   function closeDrawer({ restoreFocus = true } = {}) {
+    discovery = null;
     if (!drawerOpen) return;
     drawerOpen = false;
     $drawer.hidden = true;
@@ -1802,7 +1826,9 @@ export function mountWorldShell({
     if (!nextSlug || nextSlug === activeSlug) return;
     activeSlug = nextSlug;
     etags.head = '';
-    etags.leaderboards = '';
+    accountDialog?.close();
+    clearDiscovery();
+    if (drawerOpen) renderDrawerBody();
     liveOnlineAgents = 0;
     refresh();
   }
@@ -1836,17 +1862,9 @@ export function mountWorldShell({
   $drawerClose.addEventListener('click', closeDrawer);
   $connectBtn.addEventListener('click', openConnectModal);
   $postcardBtn.addEventListener('click', () => onOpenPostcard());
-  $driveModeBadge?.addEventListener('click', () => {
-    onModeSelect(currentPlayMode === 'walk' ? 'drive' : 'walk');
-  });
-  $driveWardrobeBtn?.addEventListener('click', () => openWardrobe('human'));
+  $driveModeBadge.addEventListener('click', () => onModeSelect('walk'));
 
-  $modeDrive.addEventListener('click', () => onModeSelect('drive'));
-  $modeBuild.addEventListener('click', () => onModeSelect('build'));
-
-  $politePill.addEventListener('click', () => {
-    emitToast(t('polite.title'), t('polite.tooltip'), 'info', 4000);
-  });
+  $modeBuild.addEventListener('click', () => onModeSelect(currentPlayMode === 'build' ? 'walk' : 'build'));
 
   $langBtn.addEventListener('click', () => {
     setLang(nextLang(getLang()));
@@ -1871,6 +1889,19 @@ export function mountWorldShell({
     xMenuOpen = false;
     $xMenu.hidden = true;
     if (act === 'logout') await handleLogout();
+    else if (act === 'account') showIdentity();
+    else if (act === 'reputation' && authState.user?.id) {
+      const slug = activeSlug;
+      const ownerId = authState.user.id;
+      const world = worlds.find(w => w.slug === slug);
+      showIdentity({reputation: {
+        slug, worldName: resolveText(world?.name) || slug, ownerId,
+        public: world?.visibility === 'open',
+        current: () => activeSlug === slug && authState.user?.id === ownerId && canShare(),
+        visit: visitWork,
+        onRead: data => updateMilestone(data,true),
+      }});
+    }
     else if (act === 'open-connect') openConnectModal();
   });
 
@@ -1889,7 +1920,12 @@ export function mountWorldShell({
     moreMenuOpen = false;
     $moreMenu.hidden = true;
     $moreBtn.setAttribute('aria-expanded', 'false');
-    onMoreAction(btn.dataset.mact);
+    if (btn.dataset.mact === 'map') {
+      if (currentPlayMode === 'walk') showMapOnFoot = !showMapOnFoot;
+      $minimap.hidden = !$minimap.hidden;
+      btn.setAttribute('aria-pressed', String(!$minimap.hidden));
+      if (!$minimap.hidden) $minimap.focus();
+    } else onMoreAction(btn.dataset.mact);
   });
 
   function dismissMenus(e) {
@@ -1920,6 +1956,14 @@ export function mountWorldShell({
     if (!actBtn) return;
     const act = actBtn.dataset.wact;
     if (act === 'continue-x') startXLogin();
+    else if (act === 'retry-auth') void refreshAuthAndFeatures(epoch);
+    else if (act === 'continue-email' && authState.providers.emailLogin) {
+      showIdentity({ login:true, onLogin() {
+        const next = new URL(location.href);
+        if (pendingWardrobeTab) next.searchParams.set('open_wardrobe', '1');
+        location.replace(next.href);
+      }});
+    }
     else if (act === 'enter-guest') closeWelcomeModal();
     else if (act === 'open-beta') {
       closeWelcomeModal();
@@ -1950,17 +1994,25 @@ export function mountWorldShell({
   $tablist.addEventListener('click', (e) => {
     const btn = e.target.closest('[role="tab"]');
     if (!btn?.dataset.tab) return;
+    if (activeTab !== btn.dataset.tab) discovery = null;
     activeTab = btn.dataset.tab;
     renderDrawerBody();
   });
 
   $drawerBody.addEventListener('click', async (e) => {
+    if (visitWork(e)) return closeDrawer({ restoreFocus:false });
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
     const act = btn.dataset.act;
     const slug = btn.dataset.slug || '';
-
-    if (act === 'enter-world' && slug) {
+    if (act === 'channel' && activeTab === 'discovery' && Object.hasOwn(channels, btn.dataset.channel)) {
+      channel = btn.dataset.channel;
+      renderDiscovery();
+      $drawerBody.querySelector('[data-channel="'+channel+'"]')?.focus();
+    } else if (act === 'reload-discovery' && activeTab === 'discovery') {
+      discovery = null;
+      renderDiscovery();
+    } else if (act === 'enter-world' && slug) {
       const target = worlds.find((w) => w.slug === slug);
       closeDrawer();
       if (slug !== activeSlug) onSwitchWorld(slug, target || null);
@@ -2075,9 +2127,10 @@ export function mountWorldShell({
         return emitToast(t('open.formTitle'), 'Slug · 2–49 · a–z, 0–9, -', 'bad');
       }
       const description = String(fd.get('description') || '').trim();
-      const createdRes = await createWorld({ visibility: 'open', name, slug: targetSlug, description });
+      const createdRes = await createWorld({ visibility: 'open', name, slug: targetSlug, description,
+        consentAccepted:true, template:fd.get('template') });
       if (!createdRes.ok || !createdRes.world) return;
-      const consentRes = await recordConsent({ worldSlug: createdRes.world.slug, mode: 'open' });
+      const consentRes = createdRes.consentRecorded ? {ok:true} : await recordConsent({ worldSlug: createdRes.world.slug, mode: 'open' });
       if (!consentRes.ok) {
         formatApiError(consentRes.res, 'License consent record failed.');
         return;
@@ -2123,6 +2176,9 @@ export function mountWorldShell({
       deviceState.userCode = /^AGL-[A-HJ-NP-Z2-9]{6}$/.test(code) ? code : '';
       deviceState.consentAccepted = false;
       deviceState.machines = false;
+      deviceState.life = false;
+      const lifeChoice=$connectCard.querySelector('[data-life-scope]');
+      if (lifeChoice) lifeChoice.checked = false;
       const choice = $connectCard.querySelector('[data-machines]');
       if (choice) choice.checked = false;
       syncCommand();
@@ -2141,7 +2197,18 @@ export function mountWorldShell({
     if (cmd) cmd.textContent = getConnectCommand();
   }
 
+  $drawerBody.addEventListener('change', (e) => {
+    if (e.target.matches('.nc-template-picker select')) {
+      e.target.nextElementSibling.hidden = e.target.value === 'blank';
+      e.target.form.elements.consentAccepted.checked = false;
+    }
+  });
+
   $connectModal.addEventListener('change', (e) => {
+    if (e.target?.matches('[data-life-scope]')) {
+      deviceState.life = e.target.checked;
+      syncCommand();
+    }
     if (e.target?.matches('[data-machines]')) {
       deviceState.machines = e.target.checked;
       syncCommand();
@@ -2162,18 +2229,19 @@ export function mountWorldShell({
     if (!btn) return;
     const act = btn.dataset.dact;
     if (act === 'close') closeConnectModal();
+    else if (act === 'account') showIdentity({ agentId: approvedAgentId });
     else if (act === 'approve-device') await handleApproveDevice();
     else if (act === 'reset' || act === 'revoke') {
       if (act === 'revoke') {
         btn.disabled = true;
         const grantId = btn.dataset.grant || deviceState.grantId;
-        const res = await safeFetchJson(`${base}/auth/grants/${encodeURIComponent(grantId)}/revoke`, { method: 'POST' });
+        const res = await safeFetchJson(`${base}/auth/grants/${encodeURIComponent(grantId)}/revoke`, { method: 'POST',body:'{}' });
         btn.disabled = false;
         if (!res.ok) return formatApiError(res, 'Revoke failed.');
         authState.grants = authState.grants.filter((g) => g.grantId !== grantId);
         if (grantId !== deviceState.grantId) return renderConnectModal();
       }
-      Object.assign(deviceState, { step: 'idle', userCode: '', grantId: '', machines: false, consentAccepted: false });
+      Object.assign(deviceState, { step: 'idle', userCode: '', grantId: '', machines: false, life: false, consentAccepted: false });
       renderConnectModal();
     } else if (act === 'copy-cmd') {
       const ok = await copyText(getConnectCommand());
@@ -2314,7 +2382,6 @@ export function mountWorldShell({
     if (typeof document !== 'undefined') document.body?.classList?.remove('nc-wardrobe-open');
     $wardrobeBtn?.setAttribute('aria-expanded', 'false');
     if ($shellTop) $shellTop.hidden = false;
-    if ($minimap) $minimap.hidden = false;
     if ($wardrobeChrome) $wardrobeChrome.hidden = true;
     if ($wardrobePanel) $wardrobePanel.hidden = true;
     syncModeButtons();
@@ -2444,6 +2511,10 @@ export function mountWorldShell({
   renderWelcomeModal();
   if (deviceState.open) openConnectModal();
   const ready = refresh();
+  ready.then(() => {
+    const resume = takeSocialReturn();
+    if (resume !== null && authState.user?.id && root.isConnected) showIdentity({ agentId: resume });
+  });
 
   return {
     el: root,
@@ -2465,7 +2536,6 @@ export function mountWorldShell({
     markSceneReady,
     noteVisit: liveMap.visit,
     updateOnlineAgents,
-    earnPoliteStar,
     getAuthState: () => ({ ...authState }),
     getFeatureState: () => ({ ...featureState }),
     getClaimedParcels: () => (Array.isArray(headData?.claimedParcels) ? headData.claimedParcels : []),
@@ -2473,6 +2543,7 @@ export function mountWorldShell({
     getLang,
     refresh,
     destroy() {
+      accountDialog?.close();
       liveMap.destroy();
       document.removeEventListener('click', dismissMenus);
       unsubscribeLang();

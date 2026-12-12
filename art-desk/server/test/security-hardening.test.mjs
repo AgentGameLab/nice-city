@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from '../server.mjs';
 import { auditOssHygiene } from '../../tools/oss-hygiene-check.mjs';
-import { shouldExcludeRelPath } from '../../tools/export-oss-repo.mjs';
+import { exportOssRepo, shouldExcludeRelPath } from '../../tools/export-oss-repo.mjs';
 
 async function startServer(t, options) {
   const server = await createServer({ ...options, ugcSnapshotPath: '' });
@@ -107,6 +107,50 @@ test('local development still serves ordinary source files and scenes', async (t
   assert.equal((await request('/art-desk/src/objects/mama-prop.js')).status, 404);
   const features = await (await request('/api/v4/public/features')).json();
   assert.deepEqual(features.features, { privateStudio: 'open', teamRooms: 'open', createOpenWorld: 'open' });
+});
+
+test('OSS export and independent audit both isolate snapshots, WAL and interrupted atomic writes under custom state paths', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'art-desk-oss-state-'));
+  const sourceDir = path.join(root, 'source'), outDir = path.join(root, 'public');
+  const privateFiles = [
+    'ugc-v4-store.json', 'ugc-v4-store.json.wal', 'UGC-V4-STORE.JSON.42.1700000000000.a5z0.TMP',
+    'ugc-v4-store.json.wal.bak', 'ugc-v4-store.json.tmp',
+  ];
+  const publicFiles = ['ugc-v4-store.mjs', 'guide-ugc-v4-store.json', 'ugc-v4-store.jsonlines', 'public.json'];
+  const templates = ['README.oss.md', 'CONTRIBUTING.oss.md', 'LICENSE.oss'];
+  t.after(async () => {
+    for (const base of [sourceDir, outDir]) {
+      for (const file of [...privateFiles, ...publicFiles]) await fs.rm(path.join(base, 'local', file), { force: true });
+      await fs.rmdir(path.join(base, 'local'));
+      for (const file of templates) {
+        const name = base === sourceDir ? path.join('art-desk', file) : file.replace('.oss', '');
+        await fs.rm(path.join(base, name), { force: true });
+      }
+      await fs.rmdir(path.join(base, 'art-desk'));
+      await fs.rmdir(base);
+    }
+    await fs.rmdir(root);
+  });
+  await fs.mkdir(path.join(sourceDir, 'art-desk'), { recursive: true });
+  await fs.mkdir(path.join(sourceDir, 'local'));
+  for (const file of templates) await fs.writeFile(path.join(sourceDir, 'art-desk', file), 'example', 'utf8');
+  for (const file of [...privateFiles, ...publicFiles]) {
+    await fs.writeFile(path.join(sourceDir, 'local', file), 'example', 'utf8');
+  }
+  const report = await exportOssRepo({ sourceDir, outDir });
+  assert.equal(report.ok, true);
+  assert.deepEqual((await fs.readdir(path.join(outDir, 'local'))).sort(), [...publicFiles].sort());
+  for (const file of privateFiles) {
+    assert.equal(shouldExcludeRelPath('local\\' + file), true);
+    assert.equal(shouldExcludeRelPath(file), true);
+  }
+  assert.equal(shouldExcludeRelPath('art-desk/.state/other.json'), true);
+  assert.equal(shouldExcludeRelPath('PRIVATE-VAULT/other.json'), true);
+  assert.equal(shouldExcludeRelPath('src/state/other.json'), false);
+  const audit = await auditOssHygiene(sourceDir);
+  assert.equal(audit.ok, false);
+  assert.deepEqual(audit.findings.map(f=>f.path).sort(), privateFiles.map(file=>'local/'+file).sort());
+  assert.ok(audit.findings.every(f=>f.rule==='private-vault-data'));
 });
 
 test('OSS audit rejects internal paths and embedded references', async (t) => {
