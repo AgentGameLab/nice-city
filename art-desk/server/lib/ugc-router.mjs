@@ -1,5 +1,6 @@
-import { canonicalHash, compactCommentBlock, createUgcStore, randomToken, resolvePreferredLang, truncateUtf8, UgcError } from './ugc-store.mjs';
+import { canonicalHash, compactCommentBlock, createUgcStore, randomToken, resolvePreferredLang, sha256Hex, truncateUtf8, UgcError } from './ugc-store.mjs';
 import { machineCapabilities } from './gai-machine.mjs';
+import { templateCapabilities } from './world-template.mjs';
 import { PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
 const MAX_BODY_BYTES = 262_144; // 256 KiB 硬上限（契约 2）
@@ -15,7 +16,7 @@ const GAI_PREFIX = '/api/v4/gai/v4/worlds/';
 
 const CACHE_HEAD_HEADER = 'public, max-age=10, stale-while-revalidate=30';
 const CACHE_PULSE_HEADER = 'public, max-age=5, stale-while-revalidate=15';
-const CACHE_LB_PUBLIC_HEADER = 'public, max-age=5, stale-while-revalidate=15';
+const CACHE_LB_PUBLIC_HEADER = 'public, max-age=0, must-revalidate';
 
 // L0 预计算高频静态响应 Buffer，零重复 JSON.stringify / UTF-8 编码分配
 const TELEMETRY_ACCEPTED_BUF = Buffer.from('{"ok":true,"accepted":true}', 'utf8');
@@ -348,9 +349,12 @@ function dispatchTelemetryToVault(vaultSink, store, payload, principal) {
   }
 }
 
+import { msg as localizedMail } from '../../src/ugc/fluent.js';
 export function createUgcRouter({ store: providedStore, vaultSink = null, readBody = null, broadcastPublic = null, ...storeOptions } = {}) {
   const store = providedStore || createUgcStore({ ...storeOptions, vaultSink });
   const capabilities = machineCapabilities(PACK_CAPABILITIES);
+  capabilities.clock = {read:'worlds/{slug}/clock',schedule:'worlds/{slug}/clock',ownerOnly:true,forecastCycles:3,version:1};
+  Object.assign(capabilities, templateCapabilities(store.publicFeatures().selfServeWorlds));
   const sseClients = new Set();
   const eventEpoch = randomToken(8);
   const eventHistory = [];
@@ -409,6 +413,10 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
   function projectEvent(evt) {
     const { type, worldSlug, data } = evt;
     const projected = { worldSlug, kind: data.kind || type };
+    if (type === 'signal') {
+      projected.nodeId = data.nodeId;
+      projected.messageKey = data.messageKey;
+    }
     for (const key of ['ticketId', 'commentId', 'workId', 'commitId', 'state', 'parcelId', 'leaseEpoch',
       'publishedRev', 'collabGrantId', 'diffHash', 'expiresAt']) {
       if (data[key] !== undefined) projected[key] = typeof data[key] === 'string' ? truncateUtf8(data[key], 72) : data[key];
@@ -497,6 +505,13 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
     }
   }, SSE_HEARTBEAT_MS);
   heartbeat.unref?.();
+  const alerts = setInterval(()=>{
+    try {
+      store.reconcileReputation?.();
+      store.identities.alerts.flush(store.markMilestoneMailed).catch(()=>console.warn('[Nice City] Alert flush failed.'));
+    } catch { console.warn('[Nice City] Milestone review unavailable.'); }
+  },60000);
+  alerts.unref?.();
 
   async function parseBody(req, limit = MAX_BODY_BYTES) {
     let parsed;
@@ -543,6 +558,68 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
     return p;
   }
 
+  function requireSameSite(req) {
+    const origin = req.headers.origin;
+    if ((origin && origin !== resolveRequestOrigin(req) && origin !== store.identities.publicOrigin) ||
+        (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
+      throw new UgcError(403, 'ORIGIN_MISMATCH', 'Use the original Nice City site.');
+    }
+    const empty = !req.headers['content-type'] && !req.headers['transfer-encoding'] && req.headers['content-length']==='0';
+    if (req.method === 'POST' && !empty && !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+      throw new UgcError(415, 'JSON_REQUIRED', 'Expected application/json.');
+    }
+  }
+
+  async function identityRequest(req,res,sub,url) {
+    requireSameSite(req);
+    if (req.method === 'GET' && sub === 'social') {
+      return sendJson(res,200,store.identities.view(requireHuman(req).userId));
+    }
+    if (req.method === 'GET' && sub === 'social/mentions') {
+      const who = requireHuman(req);
+      const result = await store.identities.mentions(who.userId,url.searchParams.get('agentId'));
+      return sendJson(res,200,{ok:true,...result});
+    }
+    if (req.method !== 'POST') throw new UgcError(405, 'METHOD_NOT_ALLOWED', 'Use POST.');
+    const {data} = await parseBody(req,8192);
+    data.lang=resolvePreferredLang(data.lang,req.headers['accept-language'],'en');
+    const {purpose,agentId} = data;
+    if (sub === 'email/request' || sub === 'email/verify') {
+      const human = purpose === 'login' ? null : requireHuman(req);
+      const browser = sub === 'email/request' ? randomToken(32) : extractCookieValue(req.headers.cookie,'ugc_email_state');
+      const args = {purpose,agentId,browser,userId:human?.userId,session:human ? sha256Hex(extractBearerToken(req)) : null};
+      if (sub === 'email/request') {
+        const challenge = await store.identities.requestEmail({...args,email:data.email,lang:data.lang,ip:req.socket.remoteAddress,
+          realIp:req.headers['x-real-ip']});
+        return sendJson(res,200,{ok:true,...challenge},{
+          'set-cookie':authCookie(req,'ugc_email_state',browser,challenge.expiresIn),
+        });
+      }
+      const logged = store.completeEmail({...args,challengeId:data.challengeId,code:data.code});
+      const cookies = [authCookie(req,'ugc_email_state','',0)];
+      if (logged) cookies.push(authCookie(req,'ugc_session',logged.token));
+      await store.flushPersistence({checkpoint:false});
+      return sendJson(res,200,{ok:true},{'set-cookie':cookies});
+    }
+    const {userId} = requireHuman(req);
+    if (sub === 'x/connect') {
+      const flow = store.startXLogin(data.returnTo ?? null,{purpose,agentId,userId,
+        session:sha256Hex(extractBearerToken(req)),publish:data.publish});
+      return sendJson(res,200,{ok:true,location:flow.location},{
+        'set-cookie':authCookie(req,'ugc_x_state',flow.browserNonce,flow.maxAge),
+      });
+    }
+    if (sub === 'social/publish') {
+      return sendJson(res,200,{ok:true,...await store.identities.publish(userId,data)});
+    }
+    if (sub === 'social/unlink' || sub === 'social/notify') {
+      const result = sub === 'social/unlink' ? store.identities.unlink(userId,data,sha256Hex(extractBearerToken(req))) : store.identities.notify(userId,data);
+      await store.flushPersistence({checkpoint:false});
+      return sendJson(res,200,result);
+    }
+    throw new UgcError(404,'NOT_FOUND','Unknown identity operation.');
+  }
+
   function sendWorldSkill(req, res, url, worldSlug, defaultLang) {
     const principal = resolvePrincipal(req);
     const lang = resolvePreferredLang(
@@ -568,15 +645,76 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
     const method = req.method || 'GET';
 
     try {
+      const stop=/^\/m\/off\/([A-Za-z0-9_-]{22})$/.exec(pathname);
+      if(stop && ['GET','HEAD','POST'].includes(method)){
+        const confirmed=method==='POST';
+        const view=store.identities.unsubscribe(stop[1],confirmed);
+        if(view && confirmed)await store.currentWriteBarrier();
+        const lang=['en','zh-CN','ja'].includes(view?.lang)?view.lang:'en';
+        const label=id=>localizedMail(lang,'alert-'+id).replaceAll('&','&amp;').replaceAll('<','&lt;');
+        const body='<html lang="'+lang+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+          '<title>Nice City</title><main><h1>Nice City</h1><p>'+label(!view?'stopExpired':confirmed?'stopped':'stopNote')+'</p>'+
+          (view && !confirmed?'<form method="post"><button>'+label('stop')+'</button></form>':'')+'</main></html>';
+        res.writeHead(view?200:410,{'cache-control':'private, no-store','content-type':'text/html; charset=utf-8',
+          'content-security-policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+          'referrer-policy':'no-referrer','x-robots-tag':'noindex'});
+        res.end(method==='HEAD'?'':'<!doctype html>'+body);
+        return true;
+      }
+      if (/^\/m\/[a-zA-Z0-9_-]{24}$/.test(pathname) && (method==='GET'||method==='HEAD')) {
+        const location=store.identities.alerts.resolve(pathname.slice(3));
+        if (!location) throw new UgcError(404,'WORK_NOT_FOUND','Work unavailable.');
+        res.writeHead(302,{location,'cache-control':'no-store','referrer-policy':'no-referrer'});
+        res.end();
+        return true;
+      }
+      if (!['GET','HEAD','OPTIONS'].includes(method) && extractCookieValue(req.headers.cookie, 'ugc_session')) {
+        requireSameSite(req);
+      }
       if (pathname.startsWith('/gai/v5/') || pathname.startsWith('/api/v4/gai/v5/')) {
         const path = pathname.startsWith('/api/v4/') ? pathname.slice(7) : pathname;
         if (path === '/gai/v5/capabilities' && method === 'GET') {
           sendJson(res, 200, capabilities, { 'cache-control': 'public, max-age=60' });
           return true;
         }
-        const match = /^\/gai\/v5\/worlds\/([^/]+)\/(machines|act)$/.exec(path);
+        const clock = /^\/gai\/v5\/worlds\/([^/]+)\/clock$/.exec(path);
+        if (clock && (method === 'GET' || method === 'HEAD')) {
+          sendJson(res,200,store.worldClock(decodeSegment(clock[1])),{'cache-control':'public, max-age=0, s-maxage=60'});
+          return true;
+        }
+        if (clock && method==='POST') {
+          const {data}=await parseBody(req,capabilities.machine.limits.actionBytes);
+          const result=store.scheduleWorldClock(decodeSegment(clock[1]),extractBearerToken(req),data);
+          await store.currentWriteBarrier();
+          sendJson(res,200,result,{'cache-control':'private, no-store'});
+          return true;
+        }
+        const dismissal = /^\/gai\/v5\/worlds\/([^/]+)\/life\/returns\/([^/]+)\/dismiss$/.exec(path);
+        if (dismissal && method==='POST') {
+          const {data}=await parseBody(req,capabilities.machine.limits.actionBytes);
+          const result=store.dismissLifeReturn(decodeSegment(dismissal[1]),requireHuman(req),decodeSegment(dismissal[2]),data);
+          await store.currentWriteBarrier();
+          sendJson(res,200,result,{'cache-control':'private, no-store'});
+          return true;
+        }
+        const match = /^\/gai\/v5\/worlds\/([^/]+)\/(machines|signals|life|act)$/.exec(path);
         if (!match) throw new UgcError(404, 'NOT_FOUND', 'Unknown v5 route');
         const slug = decodeSegment(match[1]);
+        if (match[2] === 'signals' && method === 'GET') {
+          sendJson(res, 200, store.readSignals(slug, requirePrincipal(req)), { 'cache-control': 'private, no-store' });
+          return true;
+        }
+        if (match[2] === 'life' && method === 'GET') {
+          const query = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;
+          if (query.size > 1 || (query.size && !query.has('nodeId') && !query.has('chunkId'))) {
+            throw new UgcError(400, 'INVALID_LIFE_QUERY', 'Invalid life query');
+          }
+          const principal = query.size ? resolvePrincipal(req) : requirePrincipal(req);
+          const result = store.readLife(slug, principal, query.get('nodeId'), query.get('chunkId'));
+          await store.currentWriteBarrier();
+          sendJson(res,200,result,{'cache-control':'private, no-store'});
+          return true;
+        }
         if (match[2] === 'machines' && (method === 'GET' || method === 'HEAD')) {
           const query = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;
           if (query.size !== 1) throw new UgcError(400, 'INVALID_MACHINE_QUERY', 'Select one nodeId or chunkId');
@@ -586,7 +724,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         }
         if (match[2] === 'act' && method === 'POST') {
           const { data, rawByteLength } = await parseBody(req, capabilities.machine.limits.actionBytes);
-          const result = store.interactMachine(slug, requirePrincipal(req), data, req.headers['idempotency-key'], rawByteLength);
+          const act = capabilities.life.actions.includes(data?.kind) ? store.actLife : store.interactMachine;
+          const result = act(slug, requirePrincipal(req), data, req.headers['idempotency-key'], rawByteLength);
           await store.currentWriteBarrier();
           sendJson(res, 200, result, { 'cache-control': 'private, no-store' });
           return true;
@@ -664,6 +803,11 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         sendJson(res, 200, { ok: true, ...store.publicFeatures() });
         return true;
       }
+      if (pathname.startsWith('/api/v4/public/templates/') && method === 'GET') {
+        const match = /^\/api\/v4\/public\/templates\/([a-z0-9-]+@\d+)\.json$/.exec(pathname);
+        sendJson(res, 200, store.getPublicWorldTemplate(match?.[1]), { 'cache-control': 'public, max-age=60' });
+        return true;
+      }
       if (pathname === '/api/v4/public/waitlist' && method === 'POST') {
         const { data } = await parseBody(req);
         await store.joinWaitlist(data);
@@ -679,8 +823,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         return true;
       }
       if (pathname === '/api/v4/teams/invites/redeem' && method === 'POST') {
-        const human = requireHuman(req);
         const { data } = await parseBody(req);
+        const human = requireHuman(req);
         sendJson(res, 200, store.redeemTeamInvite({
           worldSlug: data.worldSlug ?? data.slug, inviteCode: data.inviteCode ?? data.code, userId: human.userId,
         }));
@@ -692,8 +836,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         || /^\/api\/v4\/worlds\/([^/]+)\/team\/invites$/.exec(pathname)
       );
       if (inviteRoute) {
-        const human = requireHuman(req);
         const { data } = await parseBody(req);
+        const human = requireHuman(req);
         const invite = store.createTeamInvite({
           worldSlug: decodeSegment(inviteRoute[1]),
           ownerUserId: human.userId,
@@ -712,9 +856,11 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           return true;
         }
         if (method === 'POST') {
-          const human = requireHuman(req);
           const { data } = await parseBody(req);
+          if (data.selfServe) requireSameSite(req);
+          const human = requireHuman(req);
           const world = store.createWorld({ ...data, ownerUserId: human.userId, betaCode: req.headers['x-beta-code'] ?? data.betaCode });
+          await store.currentWriteBarrier();
           sendJson(res, 201, { ok: true, world });
           return true;
         }
@@ -753,8 +899,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           }
 
           if (sub === 'parcels/claim' && method === 'POST') {
-            const principal = requirePrincipal(req);
             const { data } = await parseBody(req);
+            const principal = requirePrincipal(req);
             const result = store.claimParcel({
               worldSlug,
               principal,
@@ -783,8 +929,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           }
 
           if (sub === 'team/join' && method === 'POST') {
-            const human = requireHuman(req);
             const { data } = await parseBody(req);
+            const human = requireHuman(req);
             const result = store.redeemTeamInvite({
               worldSlug,
               inviteCode: data.inviteCode ?? data.code,
@@ -808,6 +954,28 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             }
           }
 
+          if (sub === 'reputation' && method === 'GET') {
+            const ownerId = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams.get('ownerId');
+            sendJson(res, 200, store.getReputation({ worldSlug, principal: resolvePrincipal(req), ownerId }));
+            return true;
+          }
+          if (sub === 'reputation' && method === 'POST') {
+            requireSameSite(req);
+            const { data } = await parseBody(req);
+            const principal = requireHuman(req);
+            const result = store.setReputationVisibility({ worldSlug, principal, visibility: data.visibility });
+            await store.currentWriteBarrier();
+            sendJson(res, 200, result);
+            return true;
+          }
+          if (sub === 'discovery' && method === 'GET') {
+            sendJson(res, 200, store.getDiscovery({ worldSlug, principal: resolvePrincipal(req) }));
+            return true;
+          }
+          if (sub === 'honors' && method === 'GET') {
+            sendJson(res,200,store.getHonors({worldSlug,principal:requireHuman(req)}));
+            return true;
+          }
           // GET /likes/:workId is viewer-specific; PUT/DELETE also accept a workId parameter.
           if (sub.startsWith('likes/') && method === 'GET') {
             const workId = sub.slice('likes/'.length);
@@ -819,8 +987,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           if ((sub === 'likes' || sub.startsWith('likes/')) && (method === 'PUT' || method === 'DELETE')) {
             const extraWorkId = sub.length > 5 ? sub.slice(6) : null;
             if (!extraWorkId || extraWorkId.indexOf('/') < 0) {
-              const principal = requirePrincipal(req);
               const { data } = await parseBody(req);
+              const principal = requirePrincipal(req);
               const url = urlObj || new URL(req.url, 'http://127.0.0.1');
               const workId = extraWorkId ? decodeSegment(extraWorkId) : (data.workId || url.searchParams.get('workId'));
               if (!workId) throw new UgcError(422, 'MISSING_WORK_ID', '点赞操作缺少 workId');
@@ -830,6 +998,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
                 principal,
                 liked: method === 'PUT',
               });
+              await store.currentWriteBarrier();
               sendJson(res, 200, result);
               return true;
             }
@@ -842,6 +1011,28 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             if (ws > 0) {
               const workId = decodeSegment(wRest.slice(0, ws));
               const action = wRest.slice(ws + 1);
+              if (action==='follow' && method==='POST') {
+                requireSameSite(req);
+                const {data}=await parseBody(req);
+                const principal=requireHuman(req);
+                const result=store.followWork({worldSlug,workId,principal,following:data.following,email:data.email});
+                await store.currentWriteBarrier();
+                sendJson(res,200,result,{'cache-control':'private, no-store'});
+                return true;
+              }
+              if (action === 'reception' && method === 'GET') {
+                sendJson(res, 200, store.getReception({ worldSlug, workId, principal: resolvePrincipal(req) }));
+                return true;
+              }
+              if (action === 'reception' && method === 'POST') {
+                requireSameSite(req);
+                const { data } = await parseBody(req);
+                const principal = requireHuman(req);
+                const result = store.setCountsVisibility({ worldSlug, workId, principal, countsVisibility: data.countsVisibility });
+                await store.currentWriteBarrier();
+                sendJson(res, 200, result);
+                return true;
+              }
               if (action === 'comments') {
                 if (method === 'GET') {
                   const principal = resolvePrincipal(req);
@@ -856,8 +1047,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
                   return true;
                 }
                 if (method === 'POST') {
-                  const principal = requirePrincipal(req);
                   const { data } = await parseBody(req);
+                  const principal = requirePrincipal(req);
                   const comment = store.createWorkComment({
                     worldSlug,
                     workId,
@@ -877,8 +1068,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
                 }
               }
               if (action === 'remix' && method === 'POST') {
-                const principal = requirePrincipal(req);
                 const { data } = await parseBody(req);
+                const principal = requirePrincipal(req);
                 const result = store.remixWork({
                   worldSlug,
                   workId,
@@ -927,6 +1118,10 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
       // ==================== 4. 身份与 20 秒 Device Flow（静态精确匹配） ====================
       if (pathname.startsWith(AUTH_PREFIX)) {
         const authSub = pathname.slice(AUTH_PREFIX.length);
+        if (authSub === 'x/connect' || authSub.startsWith('email/') || authSub === 'social' || authSub.startsWith('social/')) {
+          await identityRequest(req,res,authSub,urlObj || new URL(req.url,'http://127.0.0.1'));
+          return true;
+        }
         if ((authSub === 'x/login' || authSub === 'x/callback') && method === 'GET') {
           const params = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;
           const headers = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
@@ -938,10 +1133,12 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             const logged = await store.completeXLogin({
               stateToken: params.get('state'), code: params.get('code'),
               browserNonce: extractCookieValue(req.headers.cookie, 'ugc_x_state'),
+              sessionToken: extractBearerToken(req),
             });
+            await store.currentWriteBarrier();
             headers.location = logged.returnTo;
             headers['set-cookie'] = [
-              authCookie(req, 'ugc_session', logged.token),
+              ...(logged.token ? [authCookie(req, 'ugc_session', logged.token)] : []),
               authCookie(req, 'ugc_x_state', '', 0),
             ];
           }
@@ -951,6 +1148,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         }
         if (authSub === 'logout' && method === 'POST') {
           store.revokeHumanSession(extractCookieValue(req.headers.cookie, 'ugc_session') || extractBearerToken(req));
+          await store.currentWriteBarrier();
           sendJson(res, 200, { ok: true }, { 'set-cookie': authCookie(req, 'ugc_session', '', 0) });
           return true;
         }
@@ -981,31 +1179,34 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           if (!store.providers.demoLogin) throw new UgcError(403, 'DEMO_LOGIN_DISABLED', '当前站点未开放演示登录');
           const { data } = await parseBody(req);
           const logged = store.demoLogin(data);
+          await store.currentWriteBarrier();
           sendJson(res, 200, { ok: true, ...logged }, {
             'set-cookie': authCookie(req, 'ugc_session', logged.token),
           });
           return true;
         }
         if (authSub === 'x-bind' && method === 'POST') {
-          const human = requireHuman(req);
           const { data } = await parseBody(req);
+          const human = requireHuman(req);
           const result = store.bindXAccount({
             userId: human.userId,
             xHandle: data.xHandle ?? data.handle,
             xVerified: Boolean(data.xVerified ?? data.verified ?? false),
           });
+          await store.currentWriteBarrier();
           sendJson(res, 200, { ok: true, ...result });
           return true;
         }
         if (authSub === 'device/code' && method === 'POST') {
           const { data } = await parseBody(req);
           const result = store.createDeviceCode(data);
+          await store.currentWriteBarrier();
           sendJson(res, 200, { ok: true, ...result });
           return true;
         }
         if (authSub === 'device/approve' && method === 'POST') {
-          const human = requireHuman(req);
           const { data } = await parseBody(req);
+          const human = requireHuman(req);
           const result = store.approveDeviceCode({
             userCode: data.userCode ?? data.user_code,
             deviceCode: data.deviceCode ?? data.device_code,
@@ -1018,6 +1219,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             persona: data.persona,
             languages: data.languages,
           });
+          await store.currentWriteBarrier();
           sendJson(res, 200, result);
           return true;
         }
@@ -1028,6 +1230,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             grantType: data.grantType ?? data.grant_type,
             refreshToken: data.refreshToken ?? data.refresh_token,
           });
+          await store.currentWriteBarrier();
           sendJson(res, 200, { ok: true, ...result });
           return true;
         }
@@ -1036,6 +1239,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           if (grantId && grantId.indexOf('/') < 0) {
             const human = requireHuman(req);
             const result = store.revokeGrant({ grantId: decodeSegment(grantId), ownerUserId: human.userId });
+            await store.currentWriteBarrier();
             sendJson(res, 200, result);
             return true;
           }
@@ -1046,8 +1250,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
       if (pathname.startsWith(CONSENT_PREFIX)) {
         const consentSub = pathname.slice(CONSENT_PREFIX.length);
         if (consentSub === 'record' && method === 'POST') {
-          const human = requireHuman(req);
           const { data } = await parseBody(req);
+          const human = requireHuman(req);
           const record = store.recordConsent({
             userId: human.userId,
             worldSlug: data.worldSlug ?? data.world_slug ?? null,
@@ -1140,8 +1344,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           }
 
           if (sub === 'inbox/ack' && method === 'POST') {
-            const principal = requireAgentScope(requirePrincipal(req), 'world:read');
             const { data } = await parseBody(req);
+            const principal = requireAgentScope(requirePrincipal(req), 'world:read');
             const result = store.ackInbox({ worldSlug, principal, commentIds: data.commentIds, upToCommentId: data.upToCommentId });
             sendJson(res, 200, result);
             return true;
@@ -1252,8 +1456,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           }
 
           if (sub === 'wishes' && method === 'POST') {
-            const principal = requirePrincipal(req);
             const { data } = await parseBody(req);
+            const principal = requirePrincipal(req);
             const wish = store.createWish({
               worldSlug, principal, parcelId: data.parcelId ?? null, body: data.body ?? data.say,
               target: data.target ?? null, camera: data.camera ?? null, shotBase64: data.shotBase64 ?? data.shot ?? null,
@@ -1279,8 +1483,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
               const ticketId = decodeSegment(tRest.slice(0, ts));
               const action = tRest.slice(ts + 1);
               if (action === 'claims' && method === 'POST') {
-                const principal = requirePrincipal(req);
                 const { data } = await parseBody(req);
+                const principal = requirePrincipal(req);
                 const claim = store.claimTicket({
                   worldSlug,
                   ticketId,
@@ -1387,6 +1591,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
   handleUgcRequest.store = store;
   handleUgcRequest.close = () => {
     clearInterval(heartbeat);
+    clearInterval(alerts);
     unsubscribeStore();
     for (const client of sseClients) {
       try {

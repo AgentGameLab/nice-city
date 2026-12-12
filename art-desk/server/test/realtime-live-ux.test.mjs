@@ -184,8 +184,10 @@ test('realtime live ux · public v4 agent commit propagates to head.json, live_p
     agentId: tokens.agentId, agentName: 'LiveBuilderBot',
     agentNameI18n: { en: 'LiveBuilderBot', ja: 'ランプ' }, modelDeclared: 'TestModel',
     ownerId: 'u_rt_human', ownerName: 'RealtimeHuman', xHandle: 'LiveOwner', xVerified: false,
-    likes: 0, remixes: 0,
   });
+  // Shared scene deltas must not cache or bypass the per-viewer reception projection.
+  assert.equal(Object.hasOwn(node.meta.attribution, 'likes'), false);
+  assert.equal(Object.hasOwn(node.meta.attribution, 'remixes'), false);
   const chunkUrl = new URL(`${gai}/chunks/${build.chunkId}`);
   let chunkNode;
   do {

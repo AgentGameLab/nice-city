@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { atomicWrite } from '../server/lib/common.mjs';
+import { checkFluent } from './build-fluent.mjs';
 
 const desk = fileURLToPath(new URL('../', import.meta.url));
 const src = path.join(desk, 'src');
@@ -55,22 +56,28 @@ const publicObjects = {
   },
 };
 
+await checkFluent();
+const fluentLicense = await fs.readFile(path.join(desk, 'vendor/fluent/LICENSE'), 'utf8');
 const [script, cssSources, htmlSource] = await Promise.all([
   esbuild.build({
     entryPoints: [path.join(src, 'desk.js')],
     format: 'esm', bundle: true, minify: true, sourcemap: false, legalComments: 'none', write: false,
+    banner: { js: '/*! Mozilla Project Fluent · @fluent/bundle 0.19.1 · https://github.com/projectfluent/fluent.js\n' + fluentLicense + '*/' },
     external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*'],
     plugins: [publicObjects],
   }),
-  Promise.all(['desk.css', 'src/ugc/ugc-styles.css'].map((file) => fs.readFile(path.join(desk, file), 'utf8'))),
+  Promise.all(['desk.css', 'src/ugc/ugc-styles.css','src/ugc/life.css'].map((file) => fs.readFile(path.join(desk, file), 'utf8'))),
   fs.readFile(path.join(desk, 'index.html'), 'utf8'),
 ]);
+cssSources.push(await fs.readFile(path.join(src, 'ugc/forecast.css'), 'utf8'));
 const css = await esbuild.transform(cssSources.join('\n'), {
   loader: 'css', minify: true, sourcemap: false, legalComments: 'none',
 });
 let html = replaceRequired(htmlSource, /<head>/, '<head>\n<base href="/art-desk/">');
 html = replaceRequired(html, /<link rel="stylesheet" href="\.\/desk\.css[^"]*">/, '<link rel="stylesheet" href="./dist/app.bundle.css">');
+html = replaceRequired(html, /<link rel="stylesheet" href="\.\/src\/ugc\/forecast\.css">\r?\n/, '');
 html = replaceRequired(html, /<link rel="stylesheet" href="\.\/src\/ugc\/ugc-styles\.css[^"]*">\r?\n/, '');
+html = replaceRequired(html, /<link rel="stylesheet" href="\.\/src\/ugc\/life\.css[^"]*">\r?\n/, '');
 html = replaceRequired(html, /<script type="module" src="\.\/src\/desk\.js[^"]*"><\/script>/,
   '<script type="module" src="./dist/desk.bundle.js"></script>');
 

@@ -1,6 +1,7 @@
 // 招牌生成器：高 DPI 离屏 CanvasTexture 中文/双语排版与霓虹自发光灯牌（CONTRACT.md §10）。
 import { SIGN_PARAMS as PARAMS, signShape as shape, signExpand as expand } from './generators-core.js';
 import { WEATHER_UNIFORMS } from '../render/weather-uniforms.js';
+import { getLang, resolveText } from '../ugc/i18n.js';
 import { mergeStaticGroupByMaterial } from '../kit/modeling/merge-by-material.js';
 
 export { PARAMS, shape, expand };
@@ -62,7 +63,9 @@ function renderSignCanvas(data) {
 }
 
 export function build(params, { THREE } = {}) {
-  const data = expand(params);
+  let lang=getLang();
+  const localized=()=>expand(params.textI18n ? {...params,text:resolveText(params.textI18n,lang)||params.text} : params);
+  const data=localized();
   const root = new THREE.Group();
   root.name = `sign-${data.style}`;
 
@@ -87,8 +90,8 @@ export function build(params, { THREE } = {}) {
     map: tex,
     emissive: data.emissive ? (tex ? '#ffffff' : data.color) : '#000000',
     emissiveMap: data.emissive ? tex : null,
-    emissiveIntensity: data.emissive ? (data.style === 'neon' ? 2.4 : 0.45) : 0,
-    roughness: data.style === 'neon' ? 0.25 : 0.65,
+    emissiveIntensity: data.emissive ? (data.style === 'neon' ? 0.68 : 0.45) : 0,
+    roughness: data.style === 'neon' ? 0.77 : 0.65,
     metalness: 0.05,
   });
   faceMat.userData.noWeather = true;
@@ -128,13 +131,30 @@ export function build(params, { THREE } = {}) {
   }
 
   root.userData.selfEmissive = true;
-  if (data.lightSocket) root.userData.lightSocket = data.lightSocket;
+  if (data.lightSocket) {
+    // A broad luminous face spills light below the lettering. A point at
+    // 25 cm in front of the text would blow out the centre of the canvas.
+    root.userData.lightSocket = {
+      ...data.lightSocket, offset: [0, data.boardY - data.height * 0.45, 0.78],
+      intensity: data.lightSocket.intensity * 0.18,
+    };
+    root.userData.noHalo = true;
+  }
 
-  if (data.emissive) {
+  if (data.emissive || params.textI18n) {
     const isNeon = data.style === 'neon';
     root.userData.tick = () => {
+      if (params.textI18n && tex && lang!==getLang()) {
+        lang=getLang();
+        tex.image=renderSignCanvas(localized());
+        tex.needsUpdate=true;
+      }
+      if(!data.emissive)return;
       const night = WEATHER_UNIFORMS.uNightFactor.value;
-      faceMat.emissiveIntensity = isNeon ? (1.6 + night * 2.2) : (0.20 + night * 1.45);
+      // SceneRuntime clones materials before applying per-part overrides.
+      if (!board.material.userData.emitOverride) {
+        board.material.emissiveIntensity = isNeon ? (0.65 + night * 0.34) : (0.20 + night * 0.64);
+      }
     };
   }
   return root;

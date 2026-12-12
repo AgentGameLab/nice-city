@@ -380,6 +380,11 @@ async function loadBase(world, request) {
   const scene = await json(flagship ? '/art-desk/scenes/polite-coast.json' : '/art-desk/bases/lot.json', request, 'omit');
   scene.id = world.slug;
   scene.name = world.name;
+  const camera = world.template?.camera;
+  const vector = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  if (!flagship && vector(camera?.pos) && vector(camera.target) && camera.fov > 0 && camera.fov < 180 && Number.isFinite(camera.fov)) {
+    scene.camera = {pos:[...camera.pos], target:[...camera.target], fov:camera.fov};
+  }
   if (!flagship) scene.nodes = scene.nodes.filter((node) => node.kind === 'ground');
   else for (const node of scene.nodes) {
     if (node.meta?.workId) node.meta = { ...node.meta, subjectRev: 1, allowRemix: true };

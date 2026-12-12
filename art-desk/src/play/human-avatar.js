@@ -242,17 +242,22 @@ function limbs(arm, leg, m, s, { hoodie, tech, beach }) {
   const hem = beach ? .319 : tech ? .226 : .177;
   const pants = beach ? m.secondary : m.pants;
   const ankle = hoodie || beach ? .116 : .092;
+  const knee = group(leg,'knee',0,-.31,0);
+  const shin = group(knee,'shin',0,.31,0);
+  turn(shin,pants,0,-.69,0,1.12,[
+    [.069,hem],[ankle,hem+.015],[ankle+.009,hem+.05],[ankle,.38],[ankle*.72,.45],[0,.479],
+  ], 10);
   turn(leg,pants,0,-.69,0,1.12,[
-    [.069,hem],[ankle,hem+.015],[ankle+.009,hem+.05],[ankle,.421],
+    [0,.292],[ankle*.8,.325],[ankle,.38],[ankle,.421],
     [.118,.565],[.121,.676],[.09,.727],[0,.75],
   ], 10);
-  rib(leg,beach ? m.primary : m.dark,hem-.719,ankle,.048,1.1);
-  if (beach) rib(leg,m.skin,-.566,.068,.225);
+  rib(shin,beach ? m.primary : m.dark,hem-.719,ankle,.048,1.1);
+  if (beach) rib(shin,m.skin,-.566,.068,.225);
   if (!beach && !hoodie) {
     oval(leg,m.dark,s*.106,-.205,0,.032,.092,.096);
     cord(leg,tech ? m.light : m.primary,.008,[[s*.126,-.178,-.066],[s*.14,-.178,0],[s*.126,-.178,.066]]);
   }
-  const shoe = group(leg,'sneaker',0,-.69,0);
+  const shoe = group(shin,'sneaker',0,-.69,0);
   shoe.rotation.y = s*.078;
   const sole = tech ? .079 : hoodie || beach ? .044 : .061;
   const top = tech ? .221 : .154;
@@ -273,6 +278,7 @@ function limbs(arm, leg, m, s, { hoodie, tech, beach }) {
     cord(shoe,m.cream,.006,[[-.043,y,z-.01],[0,y+.003,z+.005],[.043,y,z-.01]], 4);
   }
   cord(shoe,tech ? m.light : m.accent,.011,[[s*.087,sole+.035,-.047],[s*.105,sole+.017,.047],[s*.091,sole+.029,.105]]);
+  return knee;
 }
 
 function releaseGeometry(g) {
@@ -291,6 +297,7 @@ export function buildHumanAvatar(config = {}) {
   const coat = group(upper,'outerwear');
   const arms = sides.map(s => group(upper,'arm',s*.266,1.04,0));
   const legs = sides.map(s => group(body,'leg',s*.124,.69,0));
+  const knees = [];
   const palette = { ...HUMAN_PALETTES[0] };
   let paletteIndex = 0;
   let style, headwear;
@@ -390,7 +397,7 @@ export function buildHumanAvatar(config = {}) {
       hips.material = cut.beach ? m.secondary : m.pants;
       for (const g of [coat,...arms,...legs]) releaseGeometry(g);
       jacket(coat,m,cut);
-      sides.forEach((s,i) => limbs(arms[i],legs[i],m,s,cut));
+      sides.forEach((s,i) => { knees[i] = limbs(arms[i],legs[i],m,s,cut); });
       shadows(body);
       style = id;
     }
@@ -399,20 +406,28 @@ export function buildHumanAvatar(config = {}) {
 
   function rest() {
     const seated = pose === 'seated';
-    body.position.y = seated ? -.42 : 0;
+    const sit = pose === 'sit', lie = pose === 'lie', lean = pose === 'lean';
+    body.rotation.x = lie ? -halfPi : lean ? -.22 : 0;
+    body.position.set(0, seated ? -.42 : sit ? -.565 : lie ? .19 : 0, lie ? .69 : 0);
     upper.position.y = 0;
     upper.rotation.y = 0;
     ring.rotation.z = 0;
     ring.material.opacity = .4;
     for (let i=0; i<2; i++) {
       legs[i].visible = !seated;
-      legs[i].rotation.x = 0;
-      arms[i].rotation.set(seated ? -.85 : 0,0,sides[i]*(seated ? -.12 : .148));
+      legs[i].rotation.x = sit ? -1.48 : lean && i ? -.18 : 0;
+      knees[i].rotation.x = sit ? 1.38 : lean && i ? .4 : 0;
+      arms[i].rotation.set(seated ? -.85 : sit ? -.73 : 0,0,sides[i]*(seated ? -.12 : .148));
     }
   }
 
   // Both play-mode's (dt, elapsed, options) and the wardrobe's (dt, options).
   function update(dt = 0, elapsed, options = {}) {
+    animate(dt, elapsed, options);
+    if (options.holding) arms[0].rotation.set(pose === 'sit' ? -1.69 : -1.33,0,-.16);
+    else if (options.reaching && !options.reducedMotion) arms[0].rotation.x = -.79;
+  }
+  function animate(dt, elapsed, options) {
     if (elapsed && typeof elapsed === 'object') options = elapsed;
     time = typeof elapsed === 'number' ? elapsed : options.time ?? time + dt;
     const reduced = options.reducedMotion ?? globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -424,7 +439,7 @@ export function buildHumanAvatar(config = {}) {
       ring.material.opacity += .06*Math.sin(time*2.8);
       return;
     }
-    if (pose === 'seated') return;
+    if (pose !== 'standing') return;
     const speed = options.moving === false ? 0 : Math.abs(options.speed ?? (options.moving ? 3 : 0));
     if (speed < .15) {
       upper.position.y = Math.sin(time*2.45)*.006;
@@ -453,6 +468,7 @@ export function buildHumanAvatar(config = {}) {
 
   const api = {
     setPalette, setHeadwear, setStyle, update,
+    socket(kind) { return kind === 'wear' ? head : arms[0]; },
     cyclePalette() {
       return setPalette(HUMAN_PALETTES[(paletteIndex+1)%HUMAN_PALETTES.length].id);
     },
@@ -475,7 +491,7 @@ export function buildHumanAvatar(config = {}) {
       return visualMode;
     },
     setPose(value) {
-      const next = value === 'seated' ? 'seated' : 'standing';
+      const next = ['seated','sit','lie','lean'].includes(value) ? value : 'standing';
       if (next !== pose) {
         pose = next;
         rest();

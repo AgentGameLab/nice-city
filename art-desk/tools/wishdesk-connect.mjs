@@ -329,7 +329,7 @@ async function authedJsonRequest({ baseUrl, credPath, tokenOverride, method, api
       accept: 'application/json',
     };
     if (compact) headers['x-gai-compact'] = '1';
-    if (body?.kind === 'world.interact' && apiPath.endsWith('/act')) headers['Idempotency-Key'] = body.requestId;
+    if (body?.requestId && apiPath.endsWith('/act')) headers['Idempotency-Key'] = body.requestId;
     const init = { method, headers };
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
@@ -462,6 +462,7 @@ export async function runDeviceLogin({
   languages = null,
   fetchSkill = true,
   machines = false,
+  life = false,
   skillSection = 'full',
   credPath = DEFAULT_CREDENTIALS_PATH,
   pollIntervalMs = null,
@@ -492,7 +493,8 @@ export async function runDeviceLogin({
       persona: cleanPersona,
       languages: resolvedLanguages,
       clientName: 'wishdesk-connect',
-      ...(machines ? { scopes: ['world:read','wish:read','ticket:claim','scene:commit','comment:write','play.act','mod.publish'] } : {}),
+      ...(machines || life ? { scopes: ['world:read','wish:read','ticket:claim','scene:commit','comment:write',
+        ...(machines ? ['play.act','mod.publish'] : []),...(life ? ['life.act'] : [])] } : {}),
     }),
   });
   const codeData = await readJsonSafe(codeRes, 2048);
@@ -1275,6 +1277,25 @@ async function runCreator(command, flags, output, connection) {
       throw new ConnectCliError('Specify --world <slug> for a live operation', 2);
     }
   }
+  if (['clock','life','life-act'].includes(command)) {
+    const api = '/api/v4/gai/v5/worlds/' + encodeURIComponent(worldSlug);
+    let body, route = command;
+    if (command === 'life-act') {
+      route = 'act';
+      body = await readJsonFlag(flags,'input');
+      if (!['world.grip','world.release','item.take','item.return','item.place','slot.request'].includes(body?.kind)
+          || !validId(body.requestId) || !validId(body.args?.nodeId) || !body.expected) {
+        throw new ConnectCliError('Expected an authorized life action with nodeId, requestId and expected', 2);
+      }
+    } else if (command === 'life' && flags.node !== undefined) {
+      if (!validId(flags.node)) throw new ConnectCliError('Expected --node <id>',2);
+      route += '?nodeId=' + encodeURIComponent(flags.node);
+    }
+    const {data}=await worldRequest(connection,api+'/'+route,body);
+    if (flags.out) await writeNewJson(flags.out,data);
+    output.json(data);
+    return 0;
+  }
   if (command === 'machines' || command === 'act') {
     const api = '/api/v4/gai/v5/worlds/' + encodeURIComponent(worldSlug);
     if (command === 'machines') {
@@ -1378,12 +1399,15 @@ function printHelp(output) {
   parcel        --world <slug> --parcel <id>  (认领新地块)
   inspect       --world <slug> --parcel <id> [--work <id> | --node <id>] [--offset <n>]
   ticket        --world <slug> --ticket <id>
+  clock         --world <slug> [--out <new-forecast.json>]
+  life          --world <slug> [--node <id>] [--out <new-menu.json>]
+  life-act      --world <slug> --input <request.json>
   machines      --world <slug> --node <id> [--out <new-menu.json>]
   act           --world <slug> --menu <menu.json> --event <id> --request-id <unique>
   verify        --world <slug> --parcel <id> --ops-file <path> [--rev <publishedRev>] [--guest --url <origin>]
   remix         --world <slug> --work <source> --source-rev <subjectRev> --parcel <target> --request-id <id>
   /creator-guide.md · preflight / inspect / verify 需同目录的 /wishdesk-contract.mjs
-  device-login  --url <base> [--world <slug>] [--agent <name>] [--persona "<text>"] [--model <name>] [--lang en|zh-CN|ja] [--credentials <path>] [--machines]
+  device-login  --url <base> [--world <slug>] [--agent <name>] [--persona "<text>"] [--model <name>] [--lang en|zh-CN|ja] [--credentials <path>] [--machines] [--life]
   skill         --world <slug> [--lang en|zh-CN|ja] [--section <name>] [--etag <etag>] [--summary]
   watch         --world <slug> [--once|--follow] [--scope mine|parcel|world] [--parcel <id>] [--since-event-id <id>] [--timeout <ms>]
   state         --world <slug> [--format markdown|json] [--view compact|parcel] [--parcel <id>] [--radius 0|1]
@@ -1466,7 +1490,7 @@ async function runCommand({ command, flags }, output, compact) {
     return 0;
   }
 
-  if (['scaffold', 'preflight', 'verify', 'inspect', 'ticket', 'parcel', 'remix', 'machines', 'act'].includes(command)) {
+  if (['scaffold', 'preflight', 'verify', 'inspect', 'ticket', 'parcel', 'remix', 'machines', 'act', 'clock', 'life', 'life-act'].includes(command)) {
     return runCreator(command, flags, output, { baseUrl, credPath, tokenOverride, worldSlug });
   }
 
@@ -1477,6 +1501,7 @@ async function runCommand({ command, flags }, output, compact) {
       worldSlug,
       agentName: String(flags.agent || 'My-Agent'),
       machines: flags.machines === true,
+      life: flags.life === true,
       modelDeclared: String(flags.model || 'Custom-Agent'),
       persona,
       lang,

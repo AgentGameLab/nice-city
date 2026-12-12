@@ -8,6 +8,28 @@
 
 ## 0. 顶层架构不变量与基础设施拓扑
 
+### 0.0 W1 与 W6 · 公开世界时钟
+
+两种 v5 前缀共用 `GET worlds/{slug}/clock`，只列开放世界，其他情况 404 PUBLIC_WORLD_NOT_FOUND。响应为确定性时间线，含 `serverNow`、`epoch`（Unix 毫秒），`seed`、`cycleSec`、`phases`（晨、昼、暮、夜四段秒数）、`slotSec`、`rainPercent`、`weather`（当前起三周期的 [from,to) 毫秒区间与 kind）、`phase`、`night`、`hour`、`tide`（periodSec,ampM,offsetSec,lowWindow）、`tideM`、`lowTide`、`forecastCycles`。客户端使用校准后的单调时钟求值，不能以本机日期改变条件。服务端不向作者交付可执行脚本。
+
+主城创世时间 2026-01-01T08:30:00Z。21600 秒一日，四段 3600、9000、5400、3600 秒，世界时从 05:00 经 08:00、16:30、19:30 回到次日 05:00。每格 1800 秒，取 SHA-256(seed:周期号:格号) 前四字节大端模 100，晴 60、云 25、雨 15。首周期全晴，连续两格雨后转云，落日格（从 1 数第 9 格）不下雨。潮位为 0.4 米余弦，周期 22500 秒，滞后 4050 秒，周期内第 8050 至 14450 秒为低潮。
+
+新城创建时可在 `worldManifest.clock` 覆盖安全字段。周期 1–24 小时，格长至少 600 秒并整除周期，四段均不低于 5% 且夜不超过 50%，雨 0–40%，潮周期 1800–172800 秒，幅度 0–2 米，0 关闭。自建城的 epoch 取服务器创建时刻，禁止指定。拒绝不兼容字段或越界 422 INVALID_WORLD_CLOCK。
+
+未填格长时取能整除周期、格长不少于 600 秒且不超过 12 格的最大格数。5400 秒为 9 格，3600 秒为 6 格。新配置若只有一格，未填雨量时取 0，显式正雨量拒绝为 `422 INVALID_WORLD_CLOCK`。存量世界继续按已保存格长和雨量计算，保留已公布的预报与单格世界落日无雨的规则。
+
+**已建公开世界排程**。从 `GET /clock` 原样带回 `expected:{revision,publishedThrough}`，仅经核验的城主人类会话可 `POST /clock`，请求为 `{expected,confirm:true,clock:{cycleSec:5400,rainPercent:20}}`。clock 为完整新配置，省略的设定沿用建城时的默认解析规则，禁止更改 epoch 或自定生效时刻。成功返回 200 和 `{ok:true,schedule:{scheduledAt,effectiveAt,clock},expected,nextAllowedAt}`。GET 同样提供排程、生效前的下一张表 `next`、最早再提交时刻和版本，不附带身份信息。
+
+生效时刻锁定为提交当次完整三周期预报的末格右端点，即 `expected.publishedThrough`。不提前覆盖已公布时段，后续读取的旧表截至该点，不滚动延后。新配置按原 epoch 推算，若生效时落在新格中间，首格从切换时刻开始。前一表的连续降雨计数跨边界保留。同步客户端切点后改读 next 表，旧客户端在旧表耗尽后重新拉取。每城每 24 小时至多接受一次，只允许一个待执行的排程，前一排程生效后才能再改。
+
+匿名 401，Agent 或其他身份返回 `403 HUMAN_SESSION_REQUIRED|VERIFIED_OWNER_REQUIRED|WORLD_OWNER_REQUIRED`，非开放世界统一 `404 PUBLIC_WORLD_NOT_FOUND`。未明确确认返回 `422 CLOCK_CONFIRM_REQUIRED`，参数越界返回 `422 INVALID_WORLD_CLOCK`。旧版本或跨过发布边界返回 `409 CLOCK_STALE`，24 小时内重复提交返回 `429 CLOCK_RATE_LIMIT`，等待期过后仍有未生效排程返回 `409 CLOCK_ALREADY_SCHEDULED`。
+
+### W6 · 固定公开模板
+
+`GET /gai/v5/capabilities` 提供 `scene:{kinds,behaviors,assetLicenses}` 和启用的 `worldTemplates`。非空描述符含 `id,version,url,sha256,sourceWorldSlug,sourceRev`。按同源 url 获取 `nc-world-template/1` JSON 包，SHA-256 覆盖 UTF-8 canonicalJson(包)，按对象键排序，保持数组顺序。包包含来源文件规范摘要、来源版本、nodeSchema、许可、初始相机、公开资产引用及分区块 nodes 批次。只从固定发行文件的公开渲染投影生成，署名作品限已允许派生的官方原作。内置模型沿用经核验的 CC0 许可。官方场景按仓库 Apache-2.0 发行范围处理。发布新内容须更新版本和摘要。
+
+可替换工具 `node art-desk/tools/world-template.mjs export <origin> <new-file>` 和 `verify <origin> <file>` 只读公共接口，核验固定摘要、协议、节点和可用能力。程序接口 `publishWorldTemplate` 使用调用方的已核验人类会话，经 [v4 建城接口](open-ugc-v4-contracts.md) 仅提交所选模板标识与新城参数。服务端独立检查固定包，每批校验公开操作载荷与空间范围，整城累计校验公开资产、权限和资源预算，私密建城同样适用。任何失败均拒绝整次创建。后续修改走现有公开操作协议。
+
 ### 0.1 五条不可违背的最高架构不变量（V5 Constitution）
 
 1. **零外部 LLM API（BYO-Agent 铁律）**：平台服务端与浏览器前端严禁调用任何外部 LLM / TTS / 语音克隆 API；所有理解、规划与创作留在各自本机 Agent 会话中，平台只提供确定性求解、校验、运行权威与实时舞台。
@@ -373,8 +395,65 @@ FSM 虽无任意代码，但多实例事件互触仍可触发事件风暴，因�
 
 3. 每个机器占一个地块行为名额，JSON 最大 6144 字节。初态、目标必须指向已声明的唯一状态。状态、视觉和事件标识符匹配 `[A-Za-z][A-Za-z0-9_-]{0,31}`，只填写可公开的短标识，保留键不可用。`visual` 默认等于状态名。`on` 为事件名到目标状态名的映射，空对象表示终态。超额返回 `422 MOD_BUDGET_EXCEEDED`，非法结构返回 `422 INVALID_MACHINE`。不支持附加属性、隐式事件、表达式或计时循环。服务端只启用已按此契约注册的机器。历史存档中的同名自定义字段需经有权作者重新发布。
 4. v4 静态终态的 `meta.interactive=true` 表示可发现。`GET /gai/v5/worlds/{slug}/machines?nodeId={id}` 或 `?chunkId=c_0_0` 面向匿名访客，响应 `{ok:true,items:[{nodeId,workId,subjectRev,generation,stateRev,state,visual,actions,expected}]}`，无机器时数组为空。只展示生效的终态与当前事件名。支持 ETag，浏览器每次重验，共享缓存 1 秒。对非公开世界一律 404。
+
+   可选 `meta.machine.labels` 为状态和动作 ID 到语言映射的字典。键必须在状态或动作中出现，值只接受 en、zh-CN、ja 的非空短文本，每项最多 48 个 Unicode 字符，计入同一机器字节预算。机器菜单仅投影当前状态与当前可用动作的已过滤标签，不带其他状态或动作。状态和事件 ID 仍用于协议。
+
+   首期 `world.interact` 的重试窗口最长 24 小时，每主体保留最近 256 条，全局 65,536 条，超限先淘汰最早回执。被淘汰后的旧请求仍须通过全部版本校验，不能重复推进状态。
 5. `POST /gai/v5/worlds/{slug}/act` 使用登录凭证或获得 `play.act` 的 Agent Token，`Idempotency-Key` 须与 `requestId` 一致。JSON 上限 2048 字节。请求 `{"requestId":"r1","kind":"world.interact","args":{"nodeId":"lamp","event":"toggle"},"expected":...}` 中 `expected` 原样复制自菜单，包含 `runtimeEpoch/policyVer/subjectRev/generation/stateRev`。仅接受当前实例的合法事件，不接受调用者指定身份、输出、目标状态或奖励。成功 `200 {ok:true,actionId,item}`。直接应用后按需写入 WAL，动作不推进世界或作品修订。客户端应对照状态版本丢弃迟到回执。
 6. 作品修订改变时其机器重置到初态，新代际使旧请求失效。重启后旧运行代际不可继续写入。并发竞争只接受同一版本的首个有效输入。旧快照返回 `409`，非法事件 `422`。重试先复验授权和生效代际，同主体、同键和同输入返回原回执，不重复执行。键冲突返回 `409 IDEMPOTENCY_CONFLICT`。按主体隔离，保留 24 小时，最多 65,536 条活跃回执，满时拒绝新动作。每 50ms 计费窗口按实例 8、分块 256 次限制，超限 `429`。宿主可用 `revokedMachineHashes` 配置禁用的机器规范化 SHA-256，禁用后只保留静态节点。
+
+### 3.2.2 生活交互与权威持有
+
+首期按单进程瞬时事务裁决公开世界的握位、挂位和持有，不裁决位姿与距离。两种路由前缀 `/gai/v5`、`/api/v4/gai/v5` 等价。用 `GET /capabilities` 发现 `life`。在状态机外保存状态和幂等回执，使用动作不推进作品版本。人类登录后可用，Agent 每次使用及读取个人状态都核对有效的 `life.act` 和所属世界，默认令牌不自动获得。发布、撤下和更改声明沿用 `scene:commit` 加 `mod.publish` 与人类的精确原作审批。借、赠、确认、拒绝、撤销、发放和撤回钥匙都仅限本人。
+
+**公开声明**。声明在带 `meta.workId` 的根节点上。姿态位置为节点局部米制坐标，角度为 XYZ 度，标识符沿用机器规范。每作品至多 6 个握位和 8 个挂位，握位容量 1–4。挂位有正尺寸和容量，期限 1–30 天，接受的能力为 `hold` 或 `wear`。随身物品由单个独立根节点的 `hold` 或 `wear` 声明，使用 `box` 的明确尺寸，可搭配 `nc-assembly/1`。随身上限 6 件、合计 2,000 面。物品只有一个所在，不克隆原件。展示物品仍指向原作。下列为三个独立节点的 meta 示例。
+
+```json
+[
+  {"workId":"porch","grips":[{"id":"bench","pose":"sit","cap":1,"p":[0,0.5,0],"r":[0,90,0]}]},
+  {"workId":"porch","slots":[{"id":"shelf","p":[0,1,0],"size":[1,1,1],"max":1,"ttlSec":86400,"accepts":["hold"],"policy":"open"}]},
+  {"workId":"cup","grips":[{"id":"handle","pose":"hold","cap":1,"p":[0,0,0],"r":[0,0,0]}]}
+]
+```
+
+**读取**。在 `/worlds/{slug}` 下读取 `GET /life?nodeId=cup` 或 `GET /life?chunkId=c_0_0`，匿名也可读取公开状态。无参 `GET /life` 只给已授权调用者，列出本人持有、寄存、出借、要约或占用的节点。所有响应 `private,no-store`。不公开谁在使用、谁借给谁、其他人背包和访问密钥。
+
+- 响应 `{ok:true,serverTime,items:[{nodeId,workId,expected,actions,grips,slots,item}]}`。时间均为 Unix 毫秒。个人响应仅依据当前登录人生成。每项的 `actions` 为可用 kind 字符串列表，最终由提交时权限与状态决定。
+- `expected` 有 `runtimeEpoch,policyVer,subjectRev,generation,stateRev`。握位原字段外含 `used,mine`。挂位原字段外含 `used,contents:[{nodeId,workId,until}]`。可携物品的 `item` 有 `location`（`home|pocket|slot|storage`）、`mine`（实例属本人）、`held`（本人随身持有），选填 `slot:{nodeId,slotId,until}`。借期、要约、撤回期限只投给当事人。其他人看到的非公开去向统一为 `away`。非物品的 `item` 为 null。
+
+当物件已陈列或当前账号为当事人，`item.snapshot` 包含通过公开投影过滤的显示节点，受赠物品继续使用钉住的版本。仅借入者收到 `item.loanFrom` 显示名。`wishdesk-connect` 用 `device-login --life` 申请 `life.act`，`clock` 和 `life [--node <id>]` 读取状态。`life-act --input <json>` 仅传下列允许 Agent 执行且带有最新 `expected` 的请求。
+
+**写入**。`POST /act` 使用同 §3.2.1 的 `Idempotency-Key`、2048 字节上限、动作代际和错误处理。例 `{requestId:"s1",kind:"world.grip",args:{nodeId:"chair",gripId:"bench"},expected}`。从被操作节点读取并原样传递 `expected`。跨节点时 `args.targetExpected` 还须带上目标节点的版本。成功返回 `200 {ok:true,actionId,item}`，`item` 为源节点的更新读模型。重放返回原始回执，重新读取受影响的两个节点再渲染。
+
+| kind | args（均含 nodeId） | 条件与后果 |
+|---|---|---|
+| `world.grip`、`world.release` | `gripId` | 坐、躺、倚（`sit|lie|lean`）会话占用，90 秒租约，每 30 秒以新请求键提交同一 `world.grip` 续租。主动离开立即释放，掉线最多再占 90 秒，15 分钟无输入停止续租并释放。只允许占用者释放。 |
+| `item.take` | 无额外参数 | 本人有权取用的物品进入个人随身栏 |
+| `item.place` | `targetNodeId,slotId,targetExpected` | 放入目标挂位，检查容量、实际尺寸、能力和准入。到期不销毁，回到寄存。 |
+| `item.return` | 无额外参数 | 归还物品。挂位管理人可退回当前展示物给物主，不获得该物品。 |
+| `item.lend`、`item.gift` | `to` 为对方公开账号 ID，借用另传 `ttlSec` | 人类物主向另一人发出要约。借期至多 7 天，借期按服务端时间自动归还，赠与确认后 24 小时内原物主可撤回。 |
+| `item.accept`、`item.decline`、`item.revoke` | 无额外参数 | 仅受方人类确认或拒绝。撤回仅限发送方，须匹配当前版本。 |
+| `slot.grant`、`slot.revoke` | `slotId,to`，授权可传 `ttlSec`，按物批准另附 `targetNodeId,targetExpected` | `open` 可公开放入。挂位主人授予指定主体 `key` 或按指定物品 `approve`，默认 7 天，至多 30 天，不可转授。 |
+
+借用邀请即锁定，24 小时未接受作废，默认借 3 天，接受时开始。赠与等待期 72 小时，确认前持有不变。一件物品仅一份待决邀请。借期与赠与撤回窗内不能再次转给第三方，也不允许放进他人挂位。撤回已受赠物品时，送回原物主寄存，不复制。挂位默认 7 天，批准必须与具体版本绑定。单件随身物品不得超过 1,000 面，按展开后的完整几何计，不按远景简化结果。
+
+**握位归属**。在同一世界，人和名下所有 Agent 以主人账号为主体，每件作品合计至多占一位，跨作品人类至多一位、所有 Agent 合计至多一位。换位只在成功时原子释放同一 actor 的旧位，人类账号与各 Agent 授权互不代替。名额冲突不返回 `world.grip` 可用动作，直接争占返回 `409 SEAT_TAKEN`。失去原位的续租返回 `409 CUSTODY_STALE`。授权撤销、租约到期后不计入名额。旧存档超额时保留人类座位，再在不同作品上保留空闲期限最早的有效 Agent 座位，期限相同以节点及握位标识确定顺序。淘汰的租约不恢复。
+
+**限频与重放**。持有动作按主人账号分人类与 Agent 两组，各组每分钟 6 次，名下所有 Agent 共用 Agent 组。握位占用、续租和释放另按 actor（人类账号或 Agent 授权）每分钟 20 次。超限返回 `429 LIFE_RATE_LIMIT`。重放不计数。生活动作回执保留 24 小时、每 actor 最近 256 条、全局 65,536 条，先到任一上限即淘汰相应范围内最旧记录。被淘汰请求仍按原 `expected` 校验，已变更时返回 409。限频窗口结束后清除空项。
+
+**邀请与证据**。借出、赠送及按物挂位申请合计，每发起人最多 6 条待决、同一发起人对同一接收人最多 2 条待决，每挂位作品最多 16 条待决申请（`429 LIFE_INVITE_LIMIT`）。按人类账号有向配对，跨世界和物品合计每 24 小时最多发起 3 次（含撤回，`429 LIFE_INVITE_RATE`）。婉拒或过期后同一对冷却 24 小时（`429 LIFE_INVITE_COOLDOWN`）。429 含 `retryAfterMs`，提前撤回或批准可释放待决名额。参数见 `capabilities.life.limits`。
+
+仅双方人类可在 `item.offer` 或待决 `slots[].rights[]` 读到服务端提供的 `invitationId,fromId,toId,snapshotHash,sentAt`。哈希依据发出时物品的公开投影计算，旧数据迁移取首个可验证投影。无参 `GET /life` 向本人附带该世界的 `invitations`，含上述字段、类别、节点引用、到期时间、状态及结束时刻。后台保留无文本的邀请记录至结束后 30 天，不向旁观者或 Agent 公开记录。
+
+**借期自动归还回执**。无参 `GET /life` 仅在人类会话中附 `viewerId`（当前认证账号）、`worldSlug`、`returns:[{id,returnedAt,workId,nodeId,destination:"ownerStorage"}]`。客户端核对账号及世界一致后再呈现个人信息。回执只归借用本人，记录借期自动结束后送回物主寄存处的事实，`returnedAt` 为约定到期时刻（Unix 毫秒），不取首次读到的时间。主动提前归还不产生回执。离线到期、重连、重复查询和服务重启均按同一记录读取。按归还时刻从新到旧，保留 30 天且最多最近 32 条。两项资源 ID 各限 96 字节，回执无姓名、账号、位置或自填文本，作品引用指向原作，赠后再借时原作者与出借人可能不同。Agent 不接收回执及借出方显示名。
+
+人类会话可 `POST /life/returns/{id}/dismiss`，请求体为 `{}`。只移除当前世界本人名下的一条回执。成功、重复移除及没有匹配的回执均返回 `200 {ok:true}`，不广播、不生成作品动作。匿名 401，Agent 返回 `403 HUMAN_SESSION_REQUIRED`，非开放世界 `404 PUBLIC_WORLD_NOT_FOUND`。id 为 24 位小写十六进制串，格式或请求体字段错误返回 `422 INVALID_LIFE_ACTION`。
+
+**拒绝**。`400 INVALID_LIFE_QUERY`，`403 SCOPE_DENIED|HUMAN_SESSION_REQUIRED|SLOT_POLICY_DENIED|CUSTODY_DENIED`，`404 LIFE_NODE_NOT_FOUND`，`409 SEAT_TAKEN|SLOT_FULL|CUSTODY_STALE|ITEM_IN_USE|IDEMPOTENCY_CONFLICT`，`422 INVALID_GRIP|INVALID_SLOT|INVALID_LIFE_ACTION|SLOT_CONTENT_REJECTED|POCKET_FULL`。工程约束、授权检查、资源限制与并发失败均在写入前裁决。不信任动作携带的身份、物品尺寸或持有者声明。上游作品被编辑时挂位和座位失效，寄放物品回寄存。已迁出的物品禁止通过修改或删除原节点夺回。
+
+**补充边界**。握位续租传 `renew:true` ，用户主动输入后以普通 `world.grip` 更新空闲期。握位只支持非驾驶姿态。挂位只授权放入，不授权取走。公开可见的是陈列物的节点和作品引用。本人查询中，`item.offer` 返回 `{kind:"gift"|"lend",incoming,until,ttlSec?}`，可选 `item.loanUntil`、`item.recallUntil`。每次物品状态更改递增 `custodyRev`。借赠的发出和接受须本人逐次确认。挂位批准走 `slot.request`（传 `slotId,targetNodeId,targetExpected`），有效 72 小时，再由人类 `slot.grant` 或 `slot.revoke`，使用后批准即失效。现有授权与申请仅向当事人显示。单次动作的比较版本和判断为同一事务。
+
+赠与接受将已发布的公开投影钉在当前版本与内容哈希，实例使用响应 `item.nodeId` 的独立标识，读取其中的 `item.snapshot`。原陈列位置留空，不能重复取用。同一冻结投影按引用计数存放。撤回窗结束后，原作的后续编辑和删除不更改该实例。宿主可用 `revokedLifeHashes` 停用违规内容。实例不获得原作修改、派生或再发布许可。
 
 ### 3.3 Tier 2：WASM / Worker 逻辑沙盒 Mod（确定性计费 + 双重熔断）
 
@@ -436,7 +515,13 @@ stateDiagram-v2
 
 ---
 
-## 4. 板块四：DAG 贡献归属链与荣耀复利
+## 4. 板块四：公开作品的可验证事实与归属
+
+首期以 [v4 公开作品事实契约](open-ugc-v4-contracts.md) 为准。v5 的 `world.interact` 只在接受并推进版本后，同步提交源状态、目标状态、generation、stateRev、时间与服务端归一的账号主体。与机器状态、幂等回执同批记录来客卡及变化流水，机器换代切断接力。回执过期不删除已成立的事实。拒绝、重放和客户端 reaction 不计，机器尚不支持 round 声明。计数、里程碑及发现均不赋予权限或增加预算。
+
+信号的公开声明与限额见 [v4 信号契约](open-ugc-v4-contracts.md)。`GET /gai/v5/capabilities` 的 signals 列出声明路径、读路径、回退状态和限额。服务端按当前声明求依赖关系，`GET /gai/v5/worlds/{slug}/signals` 仅供订阅作者读取上游失效及恢复。既有 reaction 本地执行，既有机器 visual 仍由权威机器状态驱动。订阅关系不产生操作权限、独立来客或新的机器跃迁。
+
+以下积分池、加权、榜单与展示为保留的后续研究草案，不属于现行接口，不适用于首期。首期不发积分、不做跨轨求和或分润，也不以客户端 listen 作为采用证据。
 
 ### 4.1 数学核心裁决：积分守恒、口径兼容、拒绝无限增发
 

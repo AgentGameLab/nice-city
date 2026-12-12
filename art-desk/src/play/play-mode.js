@@ -97,6 +97,31 @@ export function createPlayMode({
   let drivenOriginalRotY = 0;
   let fallbackCar = null;
   const humanAvatar = buildHumanAvatar({ mode: 'holo', pose: 'standing' });
+  let restSeat = null, returnPoint = null, lifeHolding = false, reaching = false;
+  function setRestSeat(next) {
+    if (next && mode !== 'walk') return;
+    if (!next && !restSeat) return;
+    if (next && !restSeat) {
+      returnPoint = {x:state.x,y:state.y,z:state.z};
+      keys.clear();
+    }
+    if (next) {
+      const {x,y,z} = next.position;
+      Object.assign(state, {x,y,z,speed:0,vy:0,grounded:true});
+    } else if (returnPoint) {
+      Object.assign(state,returnPoint);
+      returnPoint = null;
+    }
+    restSeat = next;
+    // Avoid carrying a tilted pose over into driving or the wardrobe.
+    humanAvatar.rotation.set(0,state.yaw,0);
+  }
+  function leaveSeat() {
+    const prev = restSeat;
+    if (!prev) return;
+    setRestSeat(null);
+    prev.leave();
+  }
   const initGy = groundY(state.x, state.z);
   if (Number.isFinite(initGy)) state.y = initGy;
   humanAvatar.position.set(state.x, state.y, state.z);
@@ -140,6 +165,9 @@ export function createPlayMode({
   let lastHudCpText = '';
   let lastBubbleText = '';
   let lastAttrId = null;
+  let snapWalk = false;
+  let arrivalFocus = null;
+  const boardReach = 5.5;
   let lastNightFactor = -1;
 
   // 顶部与底部悬浮 UI（全部挂载在 overlayEl 中，遵守 Warm Atelier 风格）
@@ -220,6 +248,7 @@ export function createPlayMode({
   function formatBubbleLine(entry) {
     const speaker = resolveText(entry.speakerI18n || entry.speaker) || 'Agent';
     const body = resolveText(entry.textI18n || entry.text);
+    if (publicUi && runtime.nodes.get(entry.nodeId)?.json?.meta?.interactive) return escapeText(body);
     const sep = getLang() === 'en' ? ': ' : '：';
     return `${escapeText(speaker)}${sep}${escapeText(body)}`;
   }
@@ -423,7 +452,7 @@ export function createPlayMode({
       for (const b of behaviors) {
         if (!b || typeof b !== 'object') continue;
         if (b.type === 'reaction') {
-          responses.add(id, b, json.meta.workId, _v3.clone(), rec.content);
+          responses.add(id, b, json.meta.workId, _v3.clone(), rec.content, json.meta.signalStatus);
         }
         if (b.type === 'hover_spin' && rec.content) {
           behaviorIndex.hoverSpin.push({
@@ -582,6 +611,7 @@ export function createPlayMode({
       if (preferredId && id !== preferredId) continue;
       if (rec.json?.kind !== 'vehicle') continue;
       if (rec.json?.params?.drivable === false) continue;
+      if (!rec.group?.visible || rec.json.overrides?.visible === false) continue;
       rec.group.getWorldPosition(_v3);
       const d = Math.hypot(_v3.x - refX, _v3.z - refZ);
       if (d < bestDist) {
@@ -667,12 +697,13 @@ export function createPlayMode({
       return;
     }
     api.setVisualMode('solid');
-    api.setPose('standing');
+    api.setPose(restSeat?.pose || 'standing');
     humanAvatar.scale.setScalar(1);
     humanAvatar.position.set(state.x, state.y, state.z);
-    humanAvatar.rotation.y = state.yaw;
+    if (restSeat) humanAvatar.quaternion.copy(restSeat.orientation);
+    else humanAvatar.rotation.y = state.yaw;
     humanAvatar.visible = true;
-    api.update(dt, elapsed, { speed: state.speed, reducedMotion: rm });
+    api.update(dt, elapsed, { speed: state.speed, reducedMotion: rm, holding: lifeHolding, reaching });
   }
 
   function setParcelGridVisible(next) {
@@ -694,10 +725,47 @@ export function createPlayMode({
       && Math.min(Math.abs(box.min.z - z), Math.abs(box.max.z - z)) < radius + 0.1;
   }
 
-  function visit(id) {
+  // Start at the closest authored activity in the arrival view, or step back
+  // along the creator's camera axis until both feet have clear ground.
+  function beginWalk() {
+    if (mode !== 'build') return;
+    flushDirtyNodes();
+    const { x, z } = orbit.target;
+    let arrival = null, distance = 24;
+    for (const [id, { json, group }] of runtime.nodes) {
+      if (!group?.visible || !json?.meta?.interactive || !Array.isArray(json.meta.approach)) continue;
+      const [ax, az] = json.meta.approach;
+      const d = Math.hypot(ax - x, az - z);
+      if (d < distance) { arrival = id; distance = d; }
+    }
+    if (arrival && visit(arrival, { board: false })) return;
+    const dx = camera.position.x - x, dz = camera.position.z - z;
+    const back = Math.min(.45, 6.3 / (Math.hypot(dx, dz) || 1));
+    for (const factor of [back, 0, back / 2, back * 1.5, -back]) {
+      const tx = x + dx * factor, tz = z + dz * factor;
+      const y = groundY(tx, tz) ?? 0;
+      if (queryNearbyColliders(tx, tz).some(c => !c.isJumpPad && blocks(c, tx, y, tz, .55, 1.85))) continue;
+      orbit.target.set(tx, y + 1.5, tz);
+      break;
+    }
+    setMode('walk');
+  }
+
+  function focusOnFoot(id, hitPoint) {
+    const rec = runtime.nodes.get(id);
+    if (mode !== 'walk' || !rec?.group?.visible || !rec.json.meta?.workId) return;
+    rec.group.getWorldPosition(_v3);
+    const vehicle = rec.json.kind === 'vehicle' && rec.json.params?.drivable !== false;
+    const from = vehicle || !hitPoint ? _v3 : hitPoint;
+    const distance = Math.hypot(from.x - state.x, from.z - state.z);
+    if ((vehicle && distance > boardReach) || (hitPoint && distance > 10)) return;
+    arrivalFocus = { id, x: state.x, z: state.z };
+  }
+
+  function visit(id, { board = true } = {}) {
     const rec = runtime.nodes.get(id);
     if (!rec?.group || mode !== 'build') return false;
-    if (rec.json.kind === 'vehicle' && rec.json.params?.drivable !== false) {
+    if (board && rec.json.kind === 'vehicle' && rec.json.params?.drivable !== false) {
       return setMode('drive', id) === 'drive' && drivenNodeId === id;
     }
     // Approach from the camera side, outside solid geometry even for buildings.
@@ -714,6 +782,7 @@ export function createPlayMode({
         orbit.target.set(x, y + 1.5, z);
         setMode('walk');
         state.yaw = yaw;
+        focusOnFoot(id);
         return true;
       }
     }
@@ -729,6 +798,7 @@ export function createPlayMode({
       orbit.target.set(x, y + 1, z);
       setMode('walk');
       state.yaw = yaw + Math.PI;
+      focusOnFoot(id);
       return true;
     }
     return false;
@@ -737,6 +807,19 @@ export function createPlayMode({
   function setMode(nextMode, preferredId = null) {
     const targetMode = ['build', 'drive', 'walk'].includes(nextMode) ? nextMode : 'build';
     if (targetMode === mode) return mode;
+    if (publicUi && targetMode === 'drive') {
+      const { x, z } = mode === 'walk' ? state : orbit.target;
+      const car = findNearestDrivableVehicle(x, z, preferredId);
+      if (!car || (mode === 'walk' && Math.hypot(car.pos.x - x, car.pos.z - z) > boardReach)) return mode;
+      preferredId = car.id;
+    }
+    if (publicUi && targetMode !== 'build') {
+      if (gridVisible) setParcelGridVisible(false);
+      arrivalFocus = null;
+      lastAttrId = undefined;
+      snapWalk = targetMode === 'walk';
+    }
+    leaveSeat();
 
     const prevMode = mode;
     if (prevMode === 'build') {
@@ -764,6 +847,7 @@ export function createPlayMode({
       mode = 'build';
       syncHumanAvatarTransform(0, runtime.elapsed || 0);
       flushDirtyNodes();
+      lastBubbleText = null;
       onModeChange(mode, prevMode);
       return mode;
     }
@@ -803,7 +887,7 @@ export function createPlayMode({
       } else {
         state.x = refX;
         state.z = refZ;
-        state.y = groundY(refX, refZ);
+        state.y = groundY(refX, refZ) ?? 0;
         state.yaw = Math.atan2(orbit.target.x - camera.position.x, orbit.target.z - camera.position.z);
       }
       state.speed = 0;
@@ -819,8 +903,8 @@ export function createPlayMode({
       state.y = groundY(state.x, state.z);
       state.speed = 0;
     } else if (prevMode === 'walk' && targetMode === 'drive') {
-      const nearest = findNearestDrivableVehicle(state.x, state.z);
-      if (nearest && Math.hypot(nearest.pos.x - state.x, nearest.pos.z - state.z) < 28) {
+      const nearest = findNearestDrivableVehicle(state.x, state.z, preferredId);
+      if (nearest && (publicUi || Math.hypot(nearest.pos.x - state.x, nearest.pos.z - state.z) < 28)) {
         drivenNodeId = nearest.id;
         markNodeDirty(drivenNodeId, 'update');
         drivenOriginalPos = nearest.rec.group.position.clone();
@@ -854,7 +938,7 @@ export function createPlayMode({
   }
 
   function togglePlayBuild() {
-    if (mode === 'build') return setMode(lastPlaySubMode);
+    if (mode === 'build') return setMode(publicUi ? 'walk' : lastPlaySubMode);
     return setMode('build');
   }
 
@@ -907,6 +991,7 @@ export function createPlayMode({
         closestBubble = b.renderedText;
       }
     }
+    if (publicUi && (restSeat || lifeHolding)) closestBubble = '';
     if (closestBubble !== lastBubbleText) {
       lastBubbleText = closestBubble;
       if (closestBubble) {
@@ -918,24 +1003,34 @@ export function createPlayMode({
     }
 
     let closestAttr = null;
-    let closestAttrDistSq = 324;
-    for (let i = 0; i < behaviorIndex.attributions.length; i++) {
-      const a = behaviorIndex.attributions[i];
-      const dx = a.x - state.x, dz = a.z - state.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < closestAttrDistSq) {
-        closestAttrDistSq = d2;
+    const nearbyReach = 10;
+    let closestScore = 18;
+    if (arrivalFocus && (Math.hypot(state.x - arrivalFocus.x, state.z - arrivalFocus.z) > 2
+      || !runtime.nodes.get(arrivalFocus.id)?.group?.visible)) arrivalFocus = null;
+    for (const a of behaviorIndex.attributions) {
+      if (publicUi && mode !== 'walk') break;
+      const { kind, params, meta } = a.json;
+      const d = Math.hypot(a.x - state.x, a.z - state.z);
+      const vehicle = kind === 'vehicle' && params?.drivable !== false;
+      let score = d;
+      if (publicUi) {
+        if (!meta?.workId || ['terrain', 'ground', 'path', 'scatter', 'fx'].includes(kind)) continue;
+        if (d > (vehicle ? boardReach : nearbyReach)) continue;
+        // Keep a usable activity ahead of incidental scenery in the same parcel.
+        if (vehicle) score -= nearbyReach + boardReach;
+        else if (meta.interactive || meta.approach) score -= nearbyReach;
+      }
+      if (score < closestScore) {
+        closestScore = score;
         closestAttr = a;
       }
     }
-    const nextAttrId = closestAttr ? closestAttr.json.id : null;
+    const nextAttrId = publicUi && mode === 'drive' ? drivenNodeId : arrivalFocus?.id ?? closestAttr?.nodeId ?? null;
     if (nextAttrId !== lastAttrId) {
       lastAttrId = nextAttrId;
       if (publicUi) {
         $attrCard.hidden = true;
-        if (closestAttr && typeof onNearbyWork === 'function') {
-          onNearbyWork(closestAttr.json.meta?.workId || closestAttr.json.id);
-        }
+        onNearbyWork?.(nextAttrId);
       } else if (closestAttr) {
         showAttributionCard(closestAttr.json, closestAttr.pos);
       } else {
@@ -968,6 +1063,8 @@ export function createPlayMode({
     const fwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
     const turn = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
     const brake = keys.has('Space');
+    if (restSeat && (fwd || brake)) leaveSeat();
+    const eye = restSeat?.pose === 'lie' ? .45 : restSeat?.pose === 'sit' ? .96 : 1.5;
     const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
 
     const entity = getActiveEntityGroup();
@@ -1034,6 +1131,8 @@ export function createPlayMode({
           w.spinGroup.rotation.x += (state.speed * dt) / Math.max(0.2, w.radius || 0.36);
         }
       }
+    } else if (restSeat) {
+      state.yaw += turn * 2.5 * dt;
     } else {
       // Walk 模式
       const moveSpd = sprint ? 11.5 : 6.4;
@@ -1070,9 +1169,12 @@ export function createPlayMode({
       }
     }
 
-    // 垂直地形贴合与滞空重力
-    const gY = groundY(state.x, state.z);
-    if (!state.grounded || state.y > gY + 0.08) {
+    // Grip height, including elevated decks, comes from the object's local frame.
+    const gY = groundY(state.x, state.z) ?? 0;
+    if (restSeat) {
+      state.y = restSeat.position.y;
+      state.vy = 0;
+    } else if (!state.grounded || state.y > gY + 0.08) {
       state.vy -= GRAVITY * dt;
       state.y += state.vy * dt;
       if (state.y <= gY) {
@@ -1097,20 +1199,20 @@ export function createPlayMode({
       // Shorten the boom before it can cross a wall. Test segments across cell boundaries.
       for (let d = 0.45; d < backDist; d += 0.3) {
         const x = state.x - sx * d, z = state.z - sz * d;
-        if (queryNearbyColliders(x, z).some(c => !c.isJumpPad && blocks(c, x, state.y + 1.6, z, 0.15, 0.55))) {
+        if (queryNearbyColliders(x, z).some(c => c.id !== restSeat?.nodeId && !c.isJumpPad && blocks(c, x, state.y + eye + .1, z, 0.15, 0.55))) {
           backDist = Math.max(0.28, d - 0.35);
           break;
         }
       }
     }
-    const upDist = mode === 'drive' ? 3.8 : 1.67 + backDist * 0.13;
+    const upDist = mode === 'drive' ? 3.8 : eye + .17 + backDist * 0.13;
     // Offset the walking shoulder without crossing either edge of a doorway.
     let shoulder = mode === 'walk' ? Math.min(0.69, Math.max(0, backDist - 1.2) * 0.26) : 0;
     if (shoulder) {
       const sx = Math.sin(state.yaw), sz = Math.cos(state.yaw);
       for (let d = 0.4; d <= backDist + 0.12; d += 0.25) {
         const x = state.x - sx * d + sz * shoulder, z = state.z - sz * d - sx * shoulder;
-        if (queryNearbyColliders(x, z).some(c => !c.isJumpPad && blocks(c, x, state.y + 1.6, z, 0.16, 0.65))) {
+        if (queryNearbyColliders(x, z).some(c => c.id !== restSeat?.nodeId && !c.isJumpPad && blocks(c, x, state.y + eye + .1, z, 0.16, 0.65))) {
           shoulder = 0;
           break;
         }
@@ -1123,10 +1225,11 @@ export function createPlayMode({
     );
     _lookGoal.set(
       state.x + Math.cos(state.yaw) * shoulder * 0.64 + Math.sin(state.yaw) * (mode === 'drive' ? 5.5 : 2.5),
-      state.y + (mode === 'drive' ? 1.4 : 1.5),
+      state.y + (mode === 'drive' ? 1.4 : eye),
       state.z - Math.sin(state.yaw) * shoulder * 0.64 + Math.cos(state.yaw) * (mode === 'drive' ? 5.5 : 2.5),
     );
-    const camSmooth = reducedMotion() ? 1 : Math.min(1, dt * 6.5);
+    const camSmooth = snapWalk || reducedMotion() ? 1 : Math.min(1, dt * 6.5);
+    snapWalk = false;
     if (mode === 'walk' && backDist < 1.2) camera.position.copy(_camGoal);
     else camera.position.lerp(_camGoal, camSmooth);
     if (mode === 'walk') {
@@ -1135,10 +1238,10 @@ export function createPlayMode({
       const distance = Math.hypot(dx, dz);
       for (let d = 0.28; d < distance; d += 0.18) {
         const ratio = d / distance, x = state.x + dx * ratio, z = state.z + dz * ratio;
-        const y = state.y + 1.5 + (camera.position.y - state.y - 1.5) * ratio;
-        if (queryNearbyColliders(x, z).some(c => !c.isJumpPad && blocks(c, x, y - 0.1, z, 0.19, 0.44))) {
+        const y = state.y + eye + (camera.position.y - state.y - eye) * ratio;
+        if (queryNearbyColliders(x, z).some(c => c.id !== restSeat?.nodeId && !c.isJumpPad && blocks(c, x, y - 0.1, z, 0.19, 0.44))) {
           const safe = Math.max(0.13, d - 0.24) / distance;
-          camera.position.set(state.x + dx * safe, state.y + 1.61, state.z + dz * safe);
+          camera.position.set(state.x + dx * safe, state.y + eye + .11, state.z + dz * safe);
           break;
         }
       }
@@ -1187,7 +1290,7 @@ export function createPlayMode({
 
     if (e.code === 'KeyF') {
       e.preventDefault();
-      setMode(mode === 'drive' ? 'walk' : 'drive');
+      if (!e.repeat) setMode(mode === 'drive' ? 'walk' : 'drive');
       return true;
     }
     if (e.code === 'KeyC') {
@@ -1200,9 +1303,9 @@ export function createPlayMode({
       onToast('Avatar', pal.name, 'info', 1600);
       return true;
     }
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && (!publicUi || mode === 'drive')) {
       e.preventDefault();
-      setMode('build');
+      setMode(publicUi ? 'walk' : 'build');
       return true;
     }
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
@@ -1247,7 +1350,9 @@ export function createPlayMode({
   }
 
   return {
+    beginWalk,
     visit,
+    focusOnFoot,
     getMode: () => mode,
     isPlaying: () => mode !== 'build',
     setMode,
@@ -1265,6 +1370,9 @@ export function createPlayMode({
     setHumanAvatarHeadwear,
     getHumanAvatarConfig: () => humanAvatar.userData.avatarApi.getConfig(),
     getHumanAvatar: () => humanAvatar,
+    setRestSeat,
+    setLifeHands(holding, pending = false) { lifeHolding = holding; reaching = pending; },
+    playLifeSound(note) { sounds.playNote(note, state, state); },
     getHumanPalettes: () => HUMAN_PALETTES,
     buildAgentAvatar,
     getReactions: responses.stats,

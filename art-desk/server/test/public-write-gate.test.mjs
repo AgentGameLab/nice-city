@@ -2,6 +2,10 @@ import './isolate-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createUgcStore } from '../lib/ugc-store.mjs';
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { validateSceneGeometry } from '../../tools/wishdesk-contract.mjs';
 
 const worldSlug = 'build-budget';
 function setup() {
@@ -19,6 +23,73 @@ const box = (id, x = 6, workId = 'display') => ({ op: 'add', node: {
   id, kind: 'box', transform: { p: [x, 15, 6] }, meta: { workId },
 } });
 const patch = (id, patch) => ({ op: 'patch', id, patch });
+
+test('signal budgets span parcels, commits and replacements; failed transactions publish no notices', () => {
+  const { store, commit, owner } = setup();
+  const signal = (id, x, fields, work = 'display') => {
+    const item = box(id, x, work);
+    item.node.meta.behaviors = [{ type:'reaction', ...fields }];
+    return item;
+  };
+  const outputs = Array.from({length:5}, (_,i) => signal('emit'+i, 6+i*16, {emit:'note'+i}));
+  const inputs = Array.from({length:9}, (_,i) => signal('listen'+i, 6+i*16, {listen:'display/note0',fallback:'idle'},'music'));
+  const notices = [];
+  store.onEvent(e => { if (e.type === 'signal') notices.push(e.data); });
+  for (const [items, code] of [[outputs, 'SIGNAL_EMIT_LIMIT_EXCEEDED'],[inputs,'SIGNAL_LISTEN_LIMIT_EXCEEDED']]) {
+    assert.ok(validateSceneGeometry({ nodes:items.map(o => o.node) }).errors.some(e => e.code === code));
+    commit(items.slice(0,-1));
+    assert.throws(() => commit([items.at(-1)]), { code });
+  }
+  assert.deepEqual(notices, []);
+  commit([signal('duplicate', 70, { emit:'note0' })]);
+  commit([{op:'remove', id:'emit0'}]);
+  assert.deepEqual(notices, []);
+  commit([outputs.at(-1), {op:'remove',id:'duplicate'}]);
+  assert.equal(notices.length, 8);
+  assert.equal(store.readSignals(worldSlug,owner).items.length, 8);
+  assert.throws(() => commit([patch('listen0',{meta:{behaviors:[{type:'reaction',listen:'display/note4'}]}})]),
+    {code:'LISTEN_FALLBACK_REQUIRED'});
+  assert.throws(() => commit([signal('bad', 6, {listen:'display/note4', fallback:'execute'})]), {code:'INVALID_REACTION'});
+  assert.throws(() => commit([signal('bad', 6, {emit:'alert'}, null)]), {code:'INVALID_SIGNAL_BINDING'});
+  assert.deepEqual(store.readSignals(worldSlug,owner).items.map(i => i.status), Array(8).fill('fallback'));
+});
+
+test('machine visual signal removal survives WAL replay and a compensating edit restores the listener', async () => {
+  const snapshotPath = path.join(mkdtempSync(path.join(os.tmpdir(), 'signal-')), 'world.json');
+  const open = () => {
+    const store = createUgcStore({ allowDemoLogin:true, privateBetaLock:false, snapshotPath });
+    const owner = store.resolvePrincipalFromToken(store.demoLogin({userId:'builder'}).token);
+    const commit = (requestId, ops) => store.commitOps({worldSlug, principal:owner,requestId,ops});
+    const notices = () => store.readSignals(worldSlug,owner).items;
+    return { store,owner,commit,notices };
+  };
+  const a = open();
+  a.store.createWorld({slug:worldSlug,mode:'open',ownerUserId:a.owner.userId});
+  const listener = box('lamp', 6, 'receiver');
+  listener.node.meta.behaviors = [{type:'reaction',listen:'tide/high',fallback:'idle'}];
+  const machine = box('gauge', 70, 'tide');
+  machine.node.meta.machine = {initial:'low',states:[
+    {id:'low',on:{rise:'full'}}, {id:'full',visual:'high',on:{fall:'low'}},
+  ]};
+  a.commit('install',[listener,machine]);
+  assert.deepEqual(a.notices(),[]);
+  await a.store.flushPersistence();
+  const del = [{op:'remove',id:'gauge'}];
+  const erase = a.commit('erase',del);
+  assert.deepEqual(a.commit('erase',del),erase);
+  assert.equal(a.notices().length,1);
+  await a.store.flushPersistence({checkpoint:false});
+  const b = open();
+  assert.deepEqual(b.notices(),a.notices());
+  const preview = b.store.previewRevert({worldSlug,principal:b.owner,commitId:erase.commitId});
+  b.store.applyRevert({worldSlug,principal:b.owner,previewHash:preview.previewHash});
+  assert.equal(b.notices()[0].messageKey,'fact-signalRestored');
+  assert.deepEqual(b.store.readSignals('polite-coast',b.owner).items,[]);
+  await b.store.flushPersistence();
+  const c = open();
+  assert.deepEqual(c.notices(),b.notices());
+  await c.store.flushPersistence();
+});
 
 test('public writes check final cell and chunk budgets across commits, including replacements', () => {
   const { commit } = setup();

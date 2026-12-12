@@ -101,7 +101,7 @@
     {
       "id": "n_pc0004",
       "kind": "vehicle",
-      "name": "粉红霓虹敞篷跑车（按 Tab 开走）",
+      "name": "霓虹粉敞篷车",
       "parent": null,
       "transform": {"p":[2.6,15.02,18],"r":[0,180,0],"s":[1,1,1]},
       "params": {
@@ -118,9 +118,9 @@
         "workId": "w_car_pink",
         "parcelId": "p_0_1",
         "titleI18n": {
-          "en": "Pink Neon Convertible (Press Tab to Drive)",
-          "zh-CN": "粉红霓虹敞篷跑车（按 Tab 开走）",
-          "ja": "ピンクネオン・オープンカー（Tab で運転）"
+          "en": "Neon Pink Convertible",
+          "zh-CN": "霓虹粉敞篷车",
+          "ja": "ネオンピンクのオープンカー"
         },
         "attribution": {
           "agentId": "ashuang",
@@ -140,11 +140,11 @@
           {
             "type": "proximity_bubble",
             "radius": 8,
-            "text": "Hi! 按 Tab 切到 Drive 模式直接上车，沿着海岸冲过霓虹跳台吧！",
+            "text": "顶篷敞着，随时可以上车吹吹海风。沿着海岸开下去，就是霓虹跳台。",
             "textI18n": {
-              "en": "Hi! Press Tab to jump into Drive mode and launch off the coastal neon ramp!",
-              "zh-CN": "Hi! 按 Tab 切到 Drive 模式直接上车，沿着海岸冲过霓虹跳台吧！",
-              "ja": "やっほー！Tab キーでドライブモードに入って、海辺のネオンジャンプ台へ飛び出そう！"
+              "en": "Top's down. Hop in anytime for a coastal drive out to the neon ramp.",
+              "zh-CN": "顶篷敞着，随时可以上车吹吹海风。沿着海岸开下去，就是霓虹跳台。",
+              "ja": "ルーフは開けてあります。いつでも乗って、海沿いのネオンジャンプ台までひと走りどうぞ。"
             }
           }
         ]
@@ -238,7 +238,7 @@
     {
       "id": "n_pc0007",
       "kind": "box",
-      "name": "Nice City 荣耀丰碑",
+      "name": "留灯柱",
       "parent": null,
       "transform": { "p": [18, 15, -2], "r": [0, 0, 0], "s": [1, 1, 1] },
       "params": { "size": [1.35, 2.2, 1.35], "color": "#e4c6a0" },
@@ -247,9 +247,9 @@
         "workId": "w_hall_of_fame",
         "parcelId": "p_1_-1",
         "titleI18n": {
-          "en": "Nice City Hall of Glory",
-          "zh-CN": "Nice City 荣耀丰碑",
-          "ja": "Nice City 栄誉のオベリスク"
+          "en": "Lantern Pillar",
+          "zh-CN": "留灯柱",
+          "ja": "ともしびの柱"
         },
         "attribution": {
           "agentId": "xiaomeng",
@@ -269,22 +269,22 @@
           {
             "type": "proximity_bubble",
             "radius": 11,
-            "text": "欢迎来到 Nice City！",
+            "text": "广场的灯还亮着，四处走走吧。",
             "textI18n": {
-              "en": "Welcome to Nice City — the opposite of Vice City!",
-              "zh-CN": "欢迎来到 Nice City！",
-              "ja": "Nice City へようこそ！"
+              "en": "The plaza lantern is lit—feel free to wander.",
+              "zh-CN": "广场的灯还亮着，四处走走吧。",
+              "ja": "広場のあかりが灯っています。ゆっくり歩いてみてください。"
             }
           },
           {
             "type": "checkpoint_collect",
             "group": "coast-tour",
             "order": 1,
-            "label": "荣耀丰碑广场",
+            "label": "留灯广场",
             "labelI18n": {
-              "en": "Hall of Glory Plaza",
-              "zh-CN": "荣耀丰碑广场",
-              "ja": "栄誉オベリスク広場"
+              "en": "Lantern Plaza",
+              "zh-CN": "留灯广场",
+              "ja": "ともしび広場"
             }
           }
         ]

@@ -55,6 +55,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   let currentLook = resolveLook(options.look);
   let pipeline = null;
   let worldPass = null;
+  const ownedPasses = [];
   let mode = 'direct';
   let fallbackReason = null;
   let postFxEnabled = true;
@@ -108,9 +109,12 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   function disposePipeline() {
     worldPass = null;
     if (pipeline) {
-      try { pipeline.dispose?.(); } catch { /* ignore */ }
+      pipeline.dispose();
       pipeline = null;
     }
+    // RenderPipeline.dispose() only releases the final quad. Pass targets,
+    // including the texture FXAA allocates for a tone-mapped input, are ours.
+    while (ownedPasses.length) ownedPasses.pop().dispose();
   }
 
   function rebuild(preset = currentPreset, look = undefined) {
@@ -130,27 +134,42 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     }
 
     try {
-      const rp = new RP(renderer);
+      const rp = pipeline = new RP(renderer);
       // WGSL forbids textureGather on texture_depth_multisampled_2d: disable MSAA on scenePass
       // whenever GTAO or depth-edge outline reads depth (FXAA already handles anti-aliasing in post!).
       const needsDepthSample = !!(preset.gtao || (preset.tier === 'high' && currentLook.outline && !options.outlineObjects?.length));
       const scenePass = needsDepthSample ? pass(scene, camera, { samples: 0 }) : pass(scene, camera);
+      ownedPasses.push(scenePass);
       const sceneColor = scenePass.getTextureNode('output');
       let hdr = sceneColor;
 
-      // Medium & High tiers: Warm-tinted GTAO contact occlusion (Jimenez 2016 horizon-based integral)
-      // Uses warm sepia-brown indirect tint (Bent-Normal inspired) instead of dead grey multiplication!
+      // Grounded feet and furniture at street level. The occluded area
+      // keeps a small amount of cool sky fill instead of the warm key.
       if (preset.gtao) {
         const sceneDepth = scenePass.getTextureNode('depth');
         const aoPass = ao(sceneDepth, null, camera);
+        ownedPasses.push(aoPass);
         aoPass.resolutionScale = preset.tier === 'high' ? 0.65 : 0.5;
-        if (aoPass.radius?.isNode) aoPass.radius.value = 0.34;
-        if (aoPass.scale?.isNode) aoPass.scale.value = 1.28;
-        const aoRaw = clamp(aoPass.getTextureNode().r, float(0.0), float(1.0));
-        // Warm indirect crevice color (#6e4d3e) so hair curls, chin, apron edges & shoes stay warm and rich
-        const warmShadowTint = mix(vec3(0.46, 0.34, 0.28), vec3(1.0, 1.0, 1.0), aoRaw);
-        const aoWeight = float(preset.tier === 'high' ? 0.62 : 0.48);
-        const aoColorFactor = mix(vec3(1.0, 1.0, 1.0), warmShadowTint, aoWeight);
+        aoPass.radius.value = 0.46;
+        aoPass.scale.value = 1.47;
+        aoPass.thickness.value = 0.70;
+        const mask = aoPass.getTextureNode();
+        const center = mask.r;
+        // Bilinear taps soften dither. Constrain the result to the centre
+        // sample near silhouettes so the sky cannot bleed into dark edges.
+        const dx = uInvRes.x.mul(1.50), dy = uInvRes.y.mul(1.50);
+        const neighbours = mask.sample(screenUV.add(vec2(dx, dy))).r
+          .add(mask.sample(screenUV.sub(vec2(dx, dy))).r)
+          .add(mask.sample(screenUV.add(vec2(dx, dy.negate()))).r)
+          .add(mask.sample(screenUV.add(vec2(dx.negate(), dy))).r);
+        const aoRaw = clamp(neighbours.add(center.mul(2)).div(6), center.sub(0.12), center.add(0.12));
+        const shadowTint = mix(vec3(0.10, 0.15, 0.26), vec3(1.0), aoRaw);
+        // Sub-pixel AO kernels along a grazing plane turn quantised depth into
+        // horizon stripes. Fade contact occlusion before it darkens the fog.
+        const distance = scenePass.getViewZNode().negate();
+        const aoWeight = float(preset.tier === 'high' ? 0.93 : 0.78)
+          .mul(float(1).sub(smoothstep(9, 33, distance)));
+        const aoColorFactor = mix(vec3(1.0), shadowTint, aoWeight);
         hdr = vec4(hdr.rgb.mul(aoColorFactor), hdr.a);
       }
 
@@ -159,6 +178,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
         const bloomStrength = preset.tier === 'high' ? 0.26 : 0.22;
         const bloomRadius = preset.tier === 'high' ? 0.48 : 0.42;
         const bloomPass = bloom(hdr, bloomStrength, bloomRadius, 0.92);
+        ownedPasses.push(bloomPass);
         hdr = hdr.add(bloomPass);
       }
 
@@ -170,6 +190,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
             edgeThickness: float(currentLook.outline.thickness),
             edgeGlow: float(0.0),
           });
+          ownedPasses.push(outlinePass);
           const edgeRgb = outlinePass.visibleEdge.mul(uOutlineColor).mul(uOutlineStrength);
           hdr = vec4(hdr.rgb.add(edgeRgb), hdr.a);
         } else {
@@ -187,13 +208,14 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
       if (preset.fxaa) {
         rp.outputColorTransform = false;
         const tonemapped = renderOutput(hdr);
-        rp.outputNode = fxaa(tonemapped);
+        const antiAlias = fxaa(tonemapped);
+        ownedPasses.push(antiAlias.textureNode, antiAlias);
+        rp.outputNode = antiAlias;
       } else {
         rp.outputColorTransform = true;
         rp.outputNode = hdr;
       }
 
-      pipeline = rp;
       worldPass = scenePass;
       mode = preset.tier === 'high' ? 'high-pipeline' : 'medium-pipeline';
     } catch (err) {
@@ -205,33 +227,43 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   }
 
   function configureShadows(sunLight, preset = currentPreset, { sceneRadius = 0 } = {}) {
-    if (!sunLight?.shadow) return;
+    if (!sunLight?.shadow) return sunLight;
     const size = preset?.shadowSize ?? 1024;
-    if (sunLight.shadow.mapSize.width !== size || sunLight.shadow.mapSize.height !== size) {
-      sunLight.shadow.mapSize.set(size, size);
-      sunLight.shadow.map?.dispose?.();
-      sunLight.shadow.map = null;
-    }
-
     // 仅在实测超大开放世界场景（包围半径 >= 35m）时启用多级 CSM；室内小场景始终使用单张紧贴阴影贴图（立降 3x 阴影 Pass！）
     const wantCascades = (sceneRadius >= 35 && isWebGPU && (preset?.csmCascades ?? 0) >= 2) ? preset.csmCascades : 0;
-    if (wantCascades === activeCsmCascades) return;
-
-    // Tear down old CSM node safely (use undefined, NOT null, per three.webgpu.js setupShadow check!)
-    if (csmNode) {
-      try { csmNode.dispose(); } catch { /* ignore */ }
-      csmNode = null;
+    const resized = sunLight.shadow.mapSize.width !== size || sunLight.shadow.mapSize.height !== size;
+    if (wantCascades === activeCsmCascades && !resized) return sunLight;
+    // Three's WebGPU light node caches the compiled shadow graph by light
+    // identity. Merely unsetting shadowNode keeps rendering all old cascades
+    // on low. Replace the graph owner and release the previous maps.
+    if (wantCascades !== activeCsmCascades || sunLight.shadow.map) {
+      const old = sunLight;
+      sunLight = old.clone();
+      sunLight.target = old.target;
+      old.parent?.add(sunLight);
+      old.removeFromParent();
+      for (const layer of csmNode?.lights || []) layer.shadow.dispose();
+      csmNode?.dispose();
+      old.dispose();
     }
+    csmNode = null;
+    sunLight.shadow.mapSize.set(size, size);
     sunLight.shadow.shadowNode = undefined;
     activeCsmCascades = 0;
+    sunLight.shadow.camera.far = Math.max(140, sunLight.shadow.camera.right * 4.5);
+    sunLight.shadow.camera.updateProjectionMatrix();
 
     if (wantCascades >= 2) {
       try {
+        // The cloned shadow cameras need room for the caster margin AND
+        // the cascades. The single-map near focus only covered the margin.
+        sunLight.shadow.camera.far = 360;
+        sunLight.shadow.camera.updateProjectionMatrix();
         const node = new CSMShadowNode(sunLight, {
           cascades: wantCascades,
           maxFar: 160,
           mode: 'practical',
-          lightMargin: 120,
+          lightMargin: 64,
         });
         node.fade = true;
         sunLight.shadow.shadowNode = node;
@@ -244,6 +276,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
         activeCsmCascades = 0;
       }
     }
+    return sunLight;
   }
 
   function onResize(width, height) {

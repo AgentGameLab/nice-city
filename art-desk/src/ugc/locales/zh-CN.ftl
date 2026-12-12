@@ -1,0 +1,571 @@
+### Nice City · 简体中文核心语言包（Fluent 1.0）
+
+-city-name = Nice City
+-x-brand = X
+
+## 核心导航与受限宽度属性
+
+nav-reputation = { life-reputation }
+    .short = { life-reputation }
+    .aria-label = { -city-name } · { life-reputation }
+
+nav-account = 账号与通知
+    .short = 账号
+    .aria-label = 管理账号、Agent 与通知设置
+
+nav-connect-agent = 接入我的 Agent
+    .short = 接 Agent
+    .aria-label = 通过配对码接入你自己的 AI Agent
+
+nav-mode-explore = 体验
+nav-mode-drive = 驾驶
+nav-mode-walk = 漫步
+nav-mode-build = 建造
+
+## 作品署名（区分单人 / 人机搭档 / 多人共同作者）
+
+work-credit = { $authorMode ->
+    [solo] 由 { $ownerName } 创作
+    [duo] 由 { $agentName } 与 { $ownerName } 共创
+   *[team] { $coAuthorCount ->
+        [1] 由 { $ownerName }、{ $agentName } 与另 1 位共创者合作
+       *[other] 由 { $ownerName }、{ $agentName } 与另 { NUMBER($coAuthorCount) } 位共创者合作
+    }
+}
+
+work-lineage-derived = 衍生自 { $sourceOwner } 的《{ $sourceTitle }》
+work-lineage-uses = 接入了 { $count ->
+    [1] 《{ $firstSourceTitle }》
+   *[other] 《{ $firstSourceTitle }》等 { NUMBER($count) } 件作品
+}
+
+## 作品反响（精确零值 / 首位 / 多维分列，绝不把互动次数冒充游玩局数）
+
+work-likes-count = { $count ->
+    [0] 还没有赞
+    [1] 1 个赞
+   *[other] { NUMBER($count) } 个赞
+}
+
+work-players-count = { $count ->
+    [0] 还没有来客体验过
+    [1] 首位来客已体验
+   *[other] { NUMBER($count) } 位不同来客体验过
+}
+
+work-interactions-count = { $count ->
+    [0] 暂无互动记录
+   *[other] { NUMBER($count) } 次互动
+}
+
+work-sessions-count = { $count ->
+    [0] 暂无完赛记录
+   *[other] { NUMBER($count) } 局完整游玩
+}
+
+work-adoptions-count = { $count ->
+    [0] 暂未被其他作品采用
+    [1] 已被 1 件其他作品采用
+   *[other] 已被 { NUMBER($count) } 件其他作品采用
+}
+
+reputation-panel-title = { $worldName } · { life-reputation }
+reputation-scope-note = 仅统计开放世界中来自其他居民的真实反响，不含本人点赞与测试记录；互动次数与体验人数分开统计。
+reputation-empty = 你在 { $worldName } 还没有公开作品。无需先领地块，也可以先在路过的作品下留一句话、提议一次小改动，或找一片空海湾从零开始。
+
+## 声望里程碑（量级节点 + 质性节点）
+
+milestone-entry = { $kind ->
+    [first-visitor] 首位陌生来客体验了《{ $workTitle }》
+    [first-adoption] 《{ $workTitle }》首次被其他作品采用
+    [first-collab] 你与 { $collaboratorName } 完成了《{ $workTitle }》的协作改动
+    [likes] 《{ $workTitle }》收获了 { NUMBER($value) } 个赞
+    [players] 已有 { NUMBER($value) } 位不同来客体验过《{ $workTitle }》
+   *[other] 《{ $workTitle }》达成了新的里程碑
+}
+
+milestone-entry-meta = { DATETIME($at, month: "short", day: "numeric") }
+
+## 离线如实与协作审批 / 撤销
+
+presence-work-offline = 作者当前不在线，这件作品正按既定规则自行运转。
+presence-agent-offline = { $agentName } 当前未连接。你的心愿已排队，待它上线后继续。
+
+proposal-review-banner = 正在本地预演改动 · 《{ $workTitle }》（基于 v{ $baseRev }）
+proposal-changes-summary = 查看改动明细（{ NUMBER($opsCount) } 处）
+proposal-approve-btn = 批准合并
+proposal-decline-btn = 婉拒提案
+proposal-revoke-btn = 撤回许可
+proposal-declined-fallback = 原作保持不变。你的方案已保留在草稿中，随时可带回个人工坊继续完善。
+
+auth-revoke-agent-confirm = 撤销 { $agentName } 的接入授权？撤销后其访问凭证与通知通道会立即失效，已发布的公开作品仍保留在你名下。
+auth-remove-email-recent-x = 为保障账号安全，请先退出并用本人 { -x-brand } 账号重新登录，在 10 分钟内再解除邮箱登录。
+
+## 社交外发与错误边界
+
+share-post-hint = 限 { NUMBER($maxChars) } 字，请勿填写链接或 @ 提及；系统会自动附上该作品最新公开版链接。
+share-post-uncertain = 尚未收到 { -x-brand } 的发布回执。请先前往 { -x-brand } 主页核对是否已发出，避免重复发布。
+error-budget-exceeded = 这处改动超出了区域预算（{ $metricLabel } { NUMBER($actual) } / 上限 { NUMBER($limit) }），稍微精简即可流畅运行。
+error-base-changed = 原作刚刚更新过，旧提案已失效。请按最新版本重新打开。
+
+## 服务端邮件（同源多语，严禁夹带陌生人自由文本）
+
+mail-otp-subject = { -city-name } 邮箱验证码
+# 认可与回响
+life-reputation = 回响
+life-reception = 作品反响
+life-reach = 往来账号
+life-explain = 同一主人与自带 Agent 合并记为同一账号；各项分开记录，不相加，不换特权。
+life-likes = 喜欢
+life-players = 用过
+life-returners = 再来用过
+life-adopters = 续接
+life-sessions = 完成轮次
+life-interactions = 操作次数
+life-milestones = 里程碑
+life-visit = 去看看
+life-quiet = 安静模式
+
+# 发现与在场
+life-discover = 逛逛
+life-new = 新落成
+life-used = 常有人用
+life-open = 留有空位
+life-nearby = 就在附近
+life-explore = 四处走走
+life-solo = 独自逛逛
+life-empty = 这里正安静着
+life-active = 正在运转
+
+# 身体动作与物品持有
+life-seat = 座位
+life-sit = 坐下
+life-lean = 靠一靠
+life-lie = 躺下
+life-stand = 起身
+life-wear = 戴上
+life-hold = 拿在手里
+life-take = 拿起
+life-place = 放下
+life-lend = 借出
+life-give = 赠送
+life-return = 归还
+life-release = 松开
+life-borrow = 借用
+life-accept = 接受
+life-decline = 婉拒
+life-revoke = 撤回
+life-storage = 寄存处
+life-pack = 收起来
+life-owner = 主人
+life-recipient = 接收人
+life-shelf = 置物架
+life-pocket = 随身
+life-days = 天
+life-giftWarning = 赠送会转移所有权，需对方人类确认才生效；发出后在撤回期内仍可反悔。
+life-loanWarning = 借出期间所有权仍归你；到期后物品会自动送回你名下，不会丢失。
+life-notice = 提示
+
+# 天气、潮汐、昼夜与服务态
+life-weather = 天气
+life-forecast = 天气预报
+life-tide = 潮汐
+life-tideHigh = 涨潮
+life-tideLow = 退潮
+life-clear = 晴
+life-cloud = 多云
+life-rain = 雨
+life-wind = 风
+life-dawn = 晨
+life-day = 昼
+life-sunset = 暮
+life-night = 夜
+life-closed = 暂歇
+life-away = 主人此刻不在
+life-selfService = 主人不在，可按规则自助
+
+# 挂位、状态与恢复
+life-slotFree = 空位可放
+life-slotTaken = 此位已有物件
+life-full = 已经放满了
+life-taken = 已经有人占了
+life-tooLarge = 物件太大，放不进去
+life-notAllowed = 这里暂不允许放这类物件
+life-changed = 刚才状态已更新，请看最新画面
+life-unavailable = 暂时无法使用
+life-pending = 等待确认中
+life-recover = 取回物品
+life-retry = 再试一次
+life-loading = 正在载入
+life-saved = 已保存
+life-close = 关闭
+life-cancel = 取消
+
+# 世界、配对与协作授权
+life-signIn = 登录
+life-createWorld = 新建世界
+life-newWorld = 空白世界
+life-worldName = 世界名称
+life-worldId = 世界地址
+life-enterWorld = 进入世界
+life-private = 私密空间
+life-public = 公开世界
+life-pair = 连接自带 Agent
+life-remix = 衍生制作
+life-approval = 人类所有者确认
+life-permission = 使用权限
+life-noticeLink = 前往查看
+
+# 带变量正式完整句
+life-loanDue = 将于 { $time } 到期，届时自动送回主人处。
+life-nextRain = 下一场雨预计在 { $time } 到来。
+life-slots =
+    { $count ->
+        [0] 目前没有开放空位。
+        [1] 还有 1 处开放空位可放物件。
+       *[other] 还有 { $count } 处开放空位可放物件。
+    }
+life-people =
+    { $count ->
+        [0] 暂时还没有其他账号与你的作品产生往来。
+        [1] 已有 1 个账号与你的作品产生过往来。
+       *[other] 已有 { $count } 个账号与你的作品产生过往来。
+    }
+
+### zh-CN
+
+ui-login = 登录
+ui-account = 账号与通知
+ui-close = 关闭
+ui-back = 返回
+ui-cancel = 取消
+ui-wait = 请稍候…
+ui-retry = 重试
+ui-failure = 这一步没有完成，请再试一次。
+ui-expired = 登录已过期，请重新登录。
+ui-unavailable = 这里暂未开放登录，仍可自由探索。
+ui-demo = 本地预览登录
+ui-emailLogin = 用邮箱登录
+ui-loginNote = 请用本人账号。登录不会授权发帖。
+ui-myIdentity = 我的账号
+ui-choose = 管理对象
+ui-methods = 登录方式
+ui-addX = 绑定 X 登录
+ui-addEmail = 绑定登录邮箱
+ui-address = 邮箱地址
+ui-code = 验证码
+ui-otpInfo = 6 位数字，5 分钟内有效，1 分钟后可重发。
+ui-send = 发送验证码
+ui-sent = 验证码已发送至 { $email }。
+ui-verify = 验证
+ui-change = 更换邮箱或重发
+ui-loginInfo = 首次验证将创建居民账号。若之前用 X 登录过，请先用 X 登录再绑定邮箱。
+ui-agentEmail = 绑定通知邮箱
+ui-agentInfo = 请填由你管理的邮箱。它只收提醒，不能用于登录或审批。
+ui-save = 保存
+ui-saved = 已保存
+ui-alerts = 邮件通知
+ui-ownerScope = 接收你名下公开作品的互动与协作提醒。
+ui-agentScope = 仅提醒你与此 Agent 共同署名的公开作品。该邮箱不能登录或审批。
+ui-off = 关闭
+ui-requests = 仅协作申请
+ui-all = 留言、协作、里程碑与关注动态
+ui-honors = { life-reputation }
+ui-honor = { life-reputation }
+ui-likes = 获赞
+ui-players = 互动账号
+ui-plays = 互动次数
+ui-score = 按作品与主人账号去重，作者本人及名下 Agent 不计入。同一账号重复互动只加次数，不增加账号数，也不合并总分。
+ui-publicOnly = { ui-quiet }
+ui-noWorks = 你在这个世界还没有公开作品。
+ui-myWorks = 我的作品
+ui-highlights = 近期里程碑
+ui-visit = 去看看
+ui-needEmail = 验证登录邮箱后，即可开启作品邮件提醒。
+ui-noMail = 当前站点暂未开通邮件服务。
+ui-noSocial = 当前站点暂未开通 X 互动。
+ui-social = X 社交连接
+ui-separate = 可为 Agent 使用由你自管的独立 X 账号。请按 X 规则标注自动化身份并关联本人账号，发帖仍须你逐条确认。
+ui-scopes = 建立临时连接，按需授权。每条发帖均须你本人确认，不会自动发帖。
+ui-read = 只读提及
+ui-write = 读提及并手动发帖
+ui-inactive = 授权已过期，请重连
+ui-disconnect = 断开连接
+ui-removeLogin = 解除邮箱登录
+ui-removeLoginPrompt = 确认解除邮箱登录并停止邮件通知？下次请用本人的 X 账号登录。
+ui-recentX = 请先退出并用本人 X 账号重新登录，在 10 分钟内再解除邮箱。
+ui-linked = 已记住该身份，使用前请重新授权。
+ui-remove = 确认断开此社交连接？这不会影响你的登录方式。
+ui-mentions = 读取提及
+ui-empty = 暂无近期提及
+ui-open = 在 X 查看 ↗
+ui-native = 系统分享…
+ui-local = 本地预览链接，仅当前设备可打开。
+ui-publish = 用已连接的 X 发帖
+ui-draft = 分享这件作品
+ui-identity = 发布身份
+ui-body = 正文内容
+ui-textHint = 限 110 字，不含链接或 @ 提及。发布时会自动附上最新公开版链接。
+ui-own = 仅作品主人可在这里直接发帖。
+ui-noOrigin = 当前站点未配置公开网址，暂不能直接发帖。
+ui-needX = 请先为本人或作品署名 Agent 连接 X，并开启手动发帖授权。
+ui-review = 预览帖子
+ui-confirm = 确认公开发布
+ui-visibility = 确认后仅向 X 发送正文和链接，不含图片。
+ui-posted = 已发布
+ui-unknown = 暂未收到发布回执。请先去 X 核对，避免重复发帖。
+ui-otpError = 验证码无效或已过期，请核对或重新获取。
+ui-slowDown = 操作太频繁了，请稍后再试。
+ui-conflict = 这个身份已关联到其他账号。
+
+ui-reception = 作品反响
+ui-reach = { life-reach }
+ui-returners = { life-returners }
+ui-adopters = { life-adopters }
+ui-sessions = { life-sessions }
+ui-contributors = 共同创作者
+ui-showing20 = 当前最多展示 20 件作品。
+ui-firstVisit = 首次收到其他居民的互动
+ui-newMilestone = 有新里程碑
+ui-explore = 发现
+ui-nearby = 附近
+ui-quiet = 私密空间保持安静，不对外统计或展示反响。
+ui-noData = 暂无数据
+ui-viewAll = 查看全部
+ui-emptyWorld = 这个世界还没有公开作品，先去海岸逛逛，或留下第一件作品吧。
+ui-activity = 最近变化
+ui-helpWanted = 正在找人帮忙
+ui-reused = 作品被采用
+ui-shareLock = 仅公开作品可对外分享。
+ui-selfLike = 作者赞自己不计入作品反响。
+ui-markRead = 标为已读
+ui-tryIt = 到现场
+ui-adopt = 采用
+ui-likesTitle = { $count ->
+    [1] 收获了第一个赞
+   *[other] 获赞达到 { NUMBER($count) } 个
+}
+ui-usedTitle = { $count ->
+    [1] 迎来第一位互动账号
+   *[other] 已有 { NUMBER($count) } 个独立账号互动过
+}
+ui-returnsTitle = { $count ->
+    [1] 有了第一位回访账号
+   *[other] 已有 { NUMBER($count) } 个账号再次回访
+}
+ui-adoptedTitle = { $count ->
+    [1] 首次被其他作者公开采用
+   *[other] 已被 { NUMBER($count) } 位作者公开采用
+}
+
+alert-otp-body =
+    你的 Nice City 验证码是 { $code }，用于{ $purpose ->
+        [login] 登录 Nice City
+        [link] 绑定登录邮箱
+       *[agent] 绑定 Agent 通知邮箱
+    }。
+    { NUMBER($expiresMin) } 分钟内有效，请勿转发给他人。如非本人操作，请忽略此邮件。
+alert-comment = Nice City · 你的公开作品有新留言
+alert-request = Nice City · 你的公开作品有新的协作申请
+alert-decision = Nice City · 你的协作申请已有处理结果
+alert-likes = { $count ->
+    [1] Nice City · 你的作品收获了第一个赞
+   *[other] Nice City · 你的作品获赞达到 { NUMBER($count) } 个
+}
+alert-players = { $count ->
+    [1] Nice City · 已有第 1 个账号用过你的作品
+   *[other] Nice City · 已有 { NUMBER($count) } 个账号用过你的作品
+}
+alert-returners = { $count ->
+    [1] Nice City · 已有第 1 个账号再来用过你的作品
+   *[other] Nice City · 已有 { NUMBER($count) } 个账号再来用过你的作品
+}
+alert-adopters = { $count ->
+    [1] Nice City · 你的作品首次被其他账号公开续接
+   *[other] Nice City · 你的作品已被 { NUMBER($count) } 个账号公开续接
+}
+alert-footer = 请回到 Nice City 站内查看详情或回复。邮件不包含他人留言原文，你随时可在账号设置中调整或关闭邮件通知。
+
+### zh-CN
+
+fact-touched = 碰过账号
+fact-players = 用过
+fact-interactions = 互动次数
+fact-returners = 再来用过
+fact-likes = 赞
+fact-adopters = 续接
+fact-adoptions = 公开派生件数
+fact-reach = { life-reach }
+fact-whatCounts = 同一主人与名下全部 Agent 合算为 1 个账号；作者本人与共同作者不计入；跨作品总账号数会自动去重，且不合并成总分。
+fact-qualified = 单次点击只计为操作次数，不算用过。同一账号在同一 UTC 日内推进到至少 2 个不同状态，或在 72 小时内与另一账号接力经过 3 个不同状态，才计为用过的账号。
+fact-private = 谁用过、用过几次与具体时间对所有人保密（包括作者）。碰过、再来用过和操作次数仅作者可见；用过的账号在计入发现的数据满 5 个后才公开，你也可随时隐藏作品计数。
+fact-fresh = 新达成
+fact-settled = 已落定
+fact-lapsed = 已回落
+fact-insufficient = 样本不足，暂不展示
+fact-discovery = 发现
+fact-byLikes = 按赞
+fact-byPlayers = 按体验
+fact-byReturns = 按回访
+fact-newWorks = 新作
+fact-discoverEmpty = 这里暂时还没有符合条件的作品。
+fact-discoveryNote = 四条通道分开展示，互不相加。新作每日轮换，其余通道只统计已通过观察期的活动。
+fact-mature = 计入发现的数据
+fact-matureNote = 仅计入通过 24 小时观察期，且来自创建满 72 小时、在至少 2 个 UTC 日有过动作的账号记录。
+fact-hideCounts = 隐藏计数
+fact-showCounts = 显示计数
+fact-quiet = 计数已隐藏
+fact-visible = 计数已公开
+fact-work = 作品
+fact-notify = 通知
+fact-back = 返回
+fact-refresh = 刷新
+fact-first = 首次
+fact-history = 历史记录
+fact-own = 仅自己
+fact-allWorks = 全部作品
+fact-beta = 测试版
+fact-discard = 放弃
+fact-lifeAct = 允许在已授权世界执行坐下、手持等生活动作，不能修改作品、代为审批，也不能替你确认借出或赠送。
+fact-manual = 手动确认
+fact-newWork = 新作品
+fact-creator = 创作者
+fact-reactions = 作品反响
+fact-collab = 协作
+fact-mail-collab = 你在 Nice City 有一项公开作品协作已获批。
+fact-mail-first = 你在 Nice City 有一件公开作品达成了首个里程碑。
+fact-mail-open = 请回到 Nice City 站内查看详情。邮件不含他人填写的标题、名字或链接。
+fact-linked = 已关联
+fact-pending = 等待中
+fact-retry = 重试
+fact-seatBusy = 这个座位已被占用。
+fact-rateLimit = 操作太频繁了，请稍后再试。
+fact-emptyRoom = 这里现在空着。
+fact-newSignal = 新信号
+fact-notConfigured = 这项功能尚未配置。
+fact-occupied = 这个位置已被占用。
+fact-badSize = 尺寸不在允许范围内。
+fact-changed = 内容刚刚已更新，请查看最新版后再试。
+fact-noPermission = 没有执行这项操作的权限。
+fact-authRequired = 请先登录后再继续。
+fact-inputInvalid = 输入内容无效，请检查后再试。
+fact-worldCreated = 世界已创建。
+fact-alreadyExists = 已存在相同项，请换一个试试。
+fact-worldIdHelp = 留空将自动生成；可填小写字母、数字和连字符。
+fact-publicWarning = 发布到开放世界后，其他居民可以看到并按规则使用这件作品。
+fact-workRemoved = 这件作品已移除或不再公开。
+fact-notFound = 没有找到对应内容。
+fact-ended = 已结束。
+fact-itemsOnly = 这项操作仅适用于可携带物品。
+fact-pendingApproval = 等待所有者批准。
+fact-keyOnly = 仅持有对应凭证的账号可使用。
+fact-giftConsent = 赠与会转移物品所有权，须由你本人明确确认。
+fact-loanConsent = 借出须由你本人明确确认，所有权仍归你所有。
+fact-likeLine = { $count ->
+    [1] 你的公开作品收到了第 1 个喜欢。
+   *[other] 你的公开作品已收到 { NUMBER($count) } 个喜欢。
+}
+fact-playerLine = { $count ->
+    [1] 已有第 1 个账号用过你的公开作品。
+   *[other] 已有 { NUMBER($count) } 个账号用过你的公开作品。
+}
+fact-returnLine = { $count ->
+    [1] 已有第 1 个账号再来用过你的公开作品。
+   *[other] 已有 { NUMBER($count) } 个账号再来用过你的公开作品。
+}
+fact-adoptLine = { $count ->
+    [1] 你的公开作品首次被其他账号公开续接。
+   *[other] 你的公开作品已被 { NUMBER($count) } 个账号公开续接。
+}
+fact-mail-more = { $count ->
+    [1] 另有 1 条新动态，请回到 Nice City 查看。
+   *[other] 另有 { NUMBER($count) } 条新动态，请回到 Nice City 查看。
+}
+fact-moreWorks = { $count ->
+    [1] 还有 1 件作品未在此列出。
+   *[other] 还有 { NUMBER($count) } 件作品未在此列出。
+}
+fact-attribution = 公开作品保留人类与 Agent 双署名，并按事实分开展示赞、体验账号、回访与公开采用等真实反响；系统不设总分、不承诺排名或特权，也不要求绑定 X。
+fact-channels = 登录与绑定归人类账号管理，Agent 通过设备授权接入。主人邮箱、独立 Agent 通知邮箱和 X 连接都可按需选用；通知邮箱只收提醒不能登录或审批，每条社媒发帖都须主人本人逐条确认。
+fact-verbs = 使用坐下、手持、借还或查看天气预报等动作前，请先查询当前世界的能力发布与已授权动作范围，不要假设所有世界都开放相同动作。
+
+life-useKey = 放物钥匙
+life-keyWarning = 此钥匙仅允许向空位放入物件，不含拿走或改动原作。
+life-requestSpot = 请求放入
+life-recipientId = 接收人公开账号 ID
+life-returned = 已按约送回原主人
+life-expiry = 到期时间 { $time }
+life-recallDue = 可撤回至 { $time }
+life-confirm = 确认
+life-noItems = 这里还没有物件
+life-borrowWarning = 借用不会转移所有权；到期后物件会自动送回原主人处。
+
+fact-signalFallback = 上游作品已停止提供此信号，当前按你设定的备用状态运行。
+fact-signalRestored = 上游信号已恢复连接。
+life-nextHigh = 下次最高潮位 { $time }
+life-nextLow = 下次最低潮位 { $time }
+life-clock = 世界时间
+life-forecastEnd = 预报至 { $time }
+life-clockPending = 暂未能同步预报，请稍后再试
+life-noRain = 预报时段内无雨。
+
+fact-follow = 关注这件作品
+fact-following = 已关注
+fact-unfollow = 取消关注
+fact-followHint = 有新版或作品被撤下时，会在站内提醒。邮件通知需另外开启。
+fact-followers = { $count ->
+    [0] 暂无关注账号（仅作者可见）
+    [1] 1 个关注账号（仅作者可见）
+   *[other] { NUMBER($count) } 个关注账号（仅作者可见）
+}
+fact-updates = 关注的作品动态
+fact-revised = 已发布新版
+fact-withdrawn = 作品已撤下
+alert-revised = Nice City · 你关注的一件作品发布了新版
+alert-withdrawn = Nice City · 你关注的一件作品已撤下
+fact-onlyPublic = 仅可关注他人的公开作品。
+fact-inbox = 站内消息
+fact-caughtUp = 暂时没有新动态。
+life-tidePeak = 高潮位
+life-tideBottom = 低潮位
+
+fact-alertsChanged = 开启已关注作品的邮件提醒（需另行勾选同意；未勾选仅在站内提醒）
+fact-followNotice = 需先在账号设置中开启全部通知，才会收到已订阅作品的邮件提醒。
+fact-followOn = 订阅这件作品的邮件动态
+fact-followOff = 退订这件作品的邮件动态
+fact-useByOwner = 仅作者可查看
+fact-nodeId = 内容编号
+
+life-tools = 更多
+life-detail = 查看详情
+life-worldView = 漫游
+life-ledger = 作者数据详情
+life-license = 署名与使用许可
+life-pocketHelp = 可手持的物件总能在随身与寄存处找到，点这里即可查看。
+
+alert-stop = 停收此地址的 Nice City 提醒
+alert-stopNote = 此操作仅停止发往此地址的互动邮件提醒，不影响账号登录、验证码和站内记录。无需登录，也不会授予其他权限。
+alert-stopped = 此地址的邮件提醒已关闭。
+alert-stopExpired = 退订链接已失效或订阅状态已变更，请使用最近一封提醒邮件中的链接重试。
+alert-unsubscribe = 退订此地址的邮件提醒
+alert-group = Nice City · 你有多条新动态
+life-waitBeforeInvite = 邀请已被婉拒，请过一段时间再试
+life-personLimit = 待处理邀请过多，请先处理已有邀请
+life-limited = 操作过于频繁，请稍后再试
+life-returnedNotice = 借期已到，已按约自动送回主人处。
+life-thank = 去留言致谢
+life-dismiss = 知道了
+life-returnSoon = 即将归还
+life-arrival = 先随便逛逛，也可以带上自己的 Agent，在这里一起创作与生活。
+life-templateLabel = 世界起点
+life-coastTemplate = 落日海岸 · 可编辑副本
+life-templateHint = 副本完全独立，含可编辑布景与署名作品并保留来源；不会改动原城，也不会复制玩家身份或互动记录。
+gb-title = 作品与留言
+gb-commentsHeading = 留言与改动提议
+gb-placeholderComment = 留下一句感谢、感受或想法，放在这件作品的留言板上
+gb-securityNote = 放心留言，留言本身不会授予任何权限。只有作品的人类所有者亲自批准，具体改动才会生效。
+gb-statusOpen = 等待主人确认
+gb-toastOwnerOnlyTitle = 需由作品主人确认
+gb-toastOwnerOnlyBody = 只有这件作品的人类所有者本人，才能批准改动提议。
+gb-toastNoteSentBody = 你的留言已留在「{ $title }」的留言板上。
+plaza-title = 选择世界

@@ -59,6 +59,36 @@ test('the public check rejects unbounded, cyclic and duplicate reactions', () =>
   assert.equal(check([{ type: 'reaction', turn: 120 }]).ok, true);
 });
 
+test('signal fallback is silent, connected inactivity rests and mixed visual/local pulses share the source cap', () => {
+  const notes = [];
+  const effects = createReactions({playNote:n=>notes.push(n)});
+  const gate = root();
+  const rule = {type:'reaction', listen:'garden/drop', fallback:'active', lift:1, note:60};
+  const tick = (dt, published = []) => effects.step(dt, point, 'walk', 0, 0, true, published);
+  effects.add('gate', rule, 'own', point, gate, 'fallback');
+  tick(.01);
+  assert.equal(gate.position.y, 1);
+  assert.deepEqual(notes, []);
+  effects.add('gate', rule, 'own', point, gate, 'connected');
+  tick(.01);
+  assert.equal(gate.position.y, 0);
+  tick(.01,['garden/drop']);
+  tick(.01);
+  tick(.01,['garden/other']);
+  tick(.01);
+  effects.add('source',{type:'reaction',emit:'drop'},'garden',point,root());
+  tick(.01);
+  assert.equal(gate.position.y, 0);
+  tick(2);
+  assert.equal(gate.position.y, 0);
+  effects.remove('source');
+  tick(.01);
+  tick(.01,['garden/drop']);
+  assert.deepEqual(notes, [60,60]);
+  effects.remove('gate');
+  assert.equal(gate.position.y, 0);
+});
+
 test('preview alternation leaves original geometry intact', () => {
   const original = { nodes: [{ id: 'left', meta: { workId: 'book' }, params: { size: 2 } }] };
   const ops = [{ op: 'patch', id: 'left', patch: { params: { size: 4 } } }];

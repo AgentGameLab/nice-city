@@ -12,11 +12,15 @@ export function isInternalOssPath(relative) {
   return INTERNAL_PATH.test(relative) || INTERNAL_KEYWORD.test(relative);
 }
 
+// UGC_STATE_DIR may be outside .state. The snapshot, its WAL, backups and
+// atomicWrite's PID.timestamp.nonce.tmp siblings all carry private records.
+export const PRIVATE_RUNTIME_PATH = /(?:^|\/)(?:private-vault|\.state|ugc-v4-store\.json(?:\.[^/]*)?)(?:\/|$)/i;
+
 const FORBIDDEN_PATH_PATTERNS = [
   { name: 'polyfork-asset', re: /(?:^|\/)polyfork(?:\/|$)/i },
   { name: 'teardown-vault', re: /teardown-vault/i },
   { name: 'internal-mama-ip', re: /(?:^|\/)(?:mama-[^/]+|sdf-char\.js)(?:\/|$)/i },
-  { name: 'private-vault-data', re: /(?:^|\/)(?:private-vault|\.state|ugc-v4-store\.json)(?:\/|$)/i },
+  { name: 'private-vault-data', re: PRIVATE_RUNTIME_PATH },
   { name: 'secret-config', re: /(?:^|\/)(?:\.env(?:\.[^/]+)?|auth\.json|id_rsa|.*\.pem)$/i },
 ];
 

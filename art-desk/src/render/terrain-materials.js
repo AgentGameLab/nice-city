@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, float, vec2, vec3, texture,
   positionWorld, positionLocal, normalWorld, attribute, cameraPosition, cameraViewMatrix,
-  smoothstep, mix, clamp, dot, pow, max, min, sin, exp, abs, fract, normalize, reflect,
+  smoothstep, mix, clamp, dot, pow, max, min, sin, exp, abs, fract, floor, fwidth, normalize, reflect,
 } from 'three/tsl';
 import { getProceduralTextureSet } from './textures.js';
 import { WEATHER_UNIFORMS } from './weather-uniforms.js';
@@ -55,21 +55,24 @@ function buildPadSurfaceNode(wp, padSurfaceId, nMacro, nMicro, u) {
   const lawnCol = u.uGrass.mul(vec3(1.06, 1.10, 0.96)).mul(lawnBand).mul(float(0.92).add(nMicro.mul(0.16)));
 
   // 1: flagstone paving (warm limestone blocks with clean mortar lines)
-  const gx = fract(wp.x.mul(0.85));
-  const gz = fract(wp.z.mul(0.85));
-  const mortarX = smoothstep(0.0, 0.06, gx).mul(smoothstep(0.0, 0.06, float(1.0).sub(gx)));
-  const mortarZ = smoothstep(0.0, 0.06, gz).mul(smoothstep(0.0, 0.06, float(1.0).sub(gz)));
-  const tileMask = mortarX.mul(mortarZ);
+  // Filter joints by their projected width before cross-fading subpixel
+  // patterns. Using raw fract edges produces dotted lines when moving.
+  const joints = (pos, shift, gap) => {
+    const aa = max(fwidth(pos).mul(0.58), vec2(0.003));
+    const edge = float(0.5).sub(abs(fract(pos.add(shift)).sub(0.5)));
+    const face = smoothstep(gap.sub(aa), gap.add(aa), edge);
+    const coverage = mix(face, vec2(1), smoothstep(vec2(0.065), vec2(0.25), aa));
+    return coverage.x.mul(coverage.y);
+  };
+  const tileMask = joints(wp.xz.mul(0.85), vec2(0), vec2(0.019));
   const stoneBase = vec3(0.48, 0.37, 0.29).mul(float(0.80).add(nMicro.mul(0.34)));
   const stoneCol = mix(vec3(0.23, 0.18, 0.17), stoneBase, tileMask);
 
   // 2: warm cedar wood boardwalk planks
-  const plank = fract(wp.x.mul(3.6));
-  const seam = smoothstep(0.0, 0.08, plank).mul(smoothstep(0.0, 0.08, float(1.0).sub(plank)));
+  const plank = wp.xz.mul(vec2(3.6, 0.28));
+  const seam = joints(plank, vec2(0, sin(floor(plank.x).mul(2.38))), vec2(0.024, 0.003));
   const woodGrain = float(0.88).add(nMacro.mul(0.18)).add(sin(wp.z.mul(3.5).add(nMicro.mul(4.0))).mul(0.04));
-  const stagger = fract(wp.z.mul(0.28).add(sin(wp.x.mul(3.6).floor().mul(2.38))));
-  const end = smoothstep(0.0, 0.009, stagger);
-  const woodCol = mix(vec3(0.115, 0.07, 0.05), vec3(0.425, 0.24, 0.155).mul(woodGrain), seam.mul(end));
+  const woodCol = mix(vec3(0.15, 0.09, 0.07), vec3(0.425, 0.24, 0.155).mul(woodGrain), seam);
 
   // 3: crisp pea gravel
   const gravelCol = vec3(0.58, 0.56, 0.52).mul(float(0.76).add(nMicro.mul(0.46)));
@@ -102,6 +105,8 @@ export function createTerrainMaterial(u, detailTier = 'high') {
     nMap.repeat.set(uvScale, uvScale);
     nMap.needsUpdate = true;
     mat.normalMap = nMap;
+    // Only the tiled clone belongs to this material. The source remains shared.
+    mat.addEventListener('dispose', () => nMap.dispose());
     mat.normalScale = new THREE.Vector2(detail === 'high' ? 0.65 : 0.45, detail === 'high' ? 0.65 : 0.45);
   }
 
@@ -177,7 +182,10 @@ export function createTerrainMaterial(u, detailTier = 'high') {
 
     // Feathered pad.surface paving (replaces bald sand circle!)
     const padCol = buildPadSurfaceNode(wp, padSurfaceId, nMacro, nMicro, u);
-    const padEdge = smoothstep(0.06, 0.85, padWeight);
+    // Paving belongs on the level deck. Expose the natural bank on steep
+    // faces and let the tide wet and cover the lower courses.
+    const deck = smoothstep(0.42, 0.94, wn.y).mul(smoothstep(-0.28, 0.30, heightAboveSea));
+    const padEdge = smoothstep(0.06, 0.85, padWeight).mul(deck);
     col = mix(col, padCol, padEdge);
 
     // Razor-crisp per-pixel organic snowline + global weather snow cover (uSnowAmount)
@@ -235,6 +243,7 @@ export function createWaterUniforms(p, seaY) {
     uSkyReflect: uniform(new THREE.Color('#9ec4e6')),
     uSunDir: uniform(new THREE.Vector3(0.42, 0.82, 0.38).normalize()),
     uSunColor: uniform(new THREE.Color('#fff1d4')),
+    uSunEnergy: uniform(1),
     uSeaY: uniform(seaY),
     uTime: uniform(0),
   };
@@ -246,11 +255,14 @@ export function syncWaterUniforms(u, p, seaY, envAtmo = null) {
   u.uShallowColor.value.copy(base).offsetHSL(-0.025, 0.12, 0.14);
   u.uDeepColor.value.copy(base).multiplyScalar(0.32);
   u.uSeaY.value = seaY;
-  if (envAtmo) {
-    u.uSkyReflect.value.copy(envAtmo.horizon).lerp(envAtmo.zenith, 0.35);
-    u.uSunDir.value.copy(envAtmo.sunDir);
-    u.uSunColor.value.copy(envAtmo.sunColor);
-  }
+  if (envAtmo) syncWaterLighting(u, envAtmo);
+}
+
+export function syncWaterLighting(u, atmo) {
+  u.uSkyReflect.value.copy(atmo.horizon).lerp(atmo.zenith, 0.30);
+  u.uSunDir.value.copy(atmo.sunDir);
+  u.uSunColor.value.copy(atmo.sunColor);
+  u.uSunEnergy.value = Math.min(1.3, atmo.sunIntensity * 0.52) * (1 - atmo.overcast * 0.85);
 }
 
 export function createWaterMaterial(u, detailTier = 'high') {
@@ -260,7 +272,7 @@ export function createWaterMaterial(u, detailTier = 'high') {
   const mat = new THREE.MeshStandardNodeMaterial({
     roughness: detail === 'low' ? 0.24 : 0.21,
     metalness: 0.035,
-    envMapIntensity: 0.42,
+    envMapIntensity: 0.26,
     transparent: true,
     opacity: 0.90,
   });
@@ -273,42 +285,43 @@ export function createWaterMaterial(u, detailTier = 'high') {
   const uv2 = positionWorld.xz.mul(vec2(0.084, 0.036)).sub(vec2(t.mul(0.009), t.mul(0.014)));
   const n1 = texture(noiseTex, uv1);
   const n2 = texture(noiseTex, uv2);
-  const swell = sin(positionWorld.z.mul(3.1).add(positionWorld.x.mul(0.55)).sub(t.mul(1.8)).add(n2.x.mul(3.7)));
-  const wNorm = normalize(vec3(
+  const swell = sin(positionWorld.z.mul(2.45).add(positionWorld.x.mul(0.82)).sub(t.mul(1.6))
+    .add(n2.x.mul(6.7)).add(n1.w.mul(4.2)));
+  const wNorm = detail === 'low' ? normalize(vec3(
+    n1.x.sub(0.5).mul(wind).mul(0.28), float(1), n1.y.sub(0.5).mul(wind).mul(0.34),
+  )) : normalize(vec3(
     n2.y.sub(0.5).mul(0.38).add(n1.w.sub(0.5).mul(0.28)).mul(wind),
     float(1),
     n1.y.sub(0.5).mul(0.32).add(swell.mul(0.058)).mul(wind),
   ));
-  if (detail !== 'low') mat.normalNode = wNorm.transformDirection(cameraViewMatrix);
+  mat.normalNode = wNorm.transformDirection(cameraViewMatrix);
+  const depth = max(u.uSeaY.sub(attribute('aBedY', 'float')), float(0));
+  const viewDir = normalize(cameraPosition.sub(positionWorld));
+  const ndv = clamp(dot(wNorm, viewDir), 0.0, 1.0);
+  const fresnel = pow(float(1).sub(ndv), float(4.0)).mul(0.51).add(0.022);
+  const reflDir = reflect(u.uSunDir.negate(), wNorm);
+  const specPow = detail === 'high' ? 220 : (detail === 'low' ? 68 : 144);
+  const glint = pow(max(dot(viewDir, reflDir), 0), float(specPow)).mul(u.uSunEnergy);
+  // Reflected sky and glints are outgoing radiance. Putting them into
+  // albedo would light and tint them a second time, especially at dusk.
+  const scatter = u.uWaterColor.mul(vec3(0.18, 0.48, 0.33)).mul(u.uSunEnergy)
+    .mul(float(0.75).add(n1.y.mul(0.50)));
+  mat.emissiveNode = u.uSkyReflect.mul(fresnel).add(u.uSunColor.mul(glint)).add(scatter);
 
   mat.colorNode = Fn(() => {
-    const wp = positionWorld;
-    const depth = max(attribute('aDepth', 'float'), float(0.0));
-    const viewDir = normalize(cameraPosition.sub(wp));
-
     // Beer-Lambert depth absorption: shallow turquoise -> mid water -> rich deep navy-teal
     const depthFactor = float(1.0).sub(exp(depth.negate().mul(0.26)));
     let waterCol = mix(u.uShallowColor, u.uWaterColor, smoothstep(0.0, 0.45, depthFactor));
     waterCol = mix(waterCol, u.uDeepColor, smoothstep(0.35, 1.0, depthFactor));
 
+    waterCol = waterCol.mul(float(1).sub(fresnel));
     if (detail === 'low') {
-      // Low tier / WebGL2: clean stylized translucent water with fast Fresnel + soft sun shimmer
-      const ndv = clamp(viewDir.y, 0.0, 1.0);
-      const fresnel = pow(float(1.0).sub(ndv), float(3.5));
-      const wave = sin(wp.x.mul(0.32).add(u.uTime.mul(1.1))).mul(0.5).add(0.5);
       const shoreFoam = float(1.0).sub(smoothstep(0.05, 0.75, depth)).mul(0.45);
-      const reflDir = reflect(u.uSunDir.negate(), vec3(0.0, 1.0, 0.0));
-      const glint = pow(max(dot(viewDir, reflDir), 0.0), float(48.0)).mul(0.9).mul(float(0.6).add(wave.mul(0.4)));
-      return mix(waterCol, u.uSkyReflect, fresnel.mul(0.33))
-        .add(u.uSunColor.mul(glint))
-        .add(vec3(shoreFoam, shoreFoam, shoreFoam));
+      return waterCol.add(vec3(shoreFoam));
     }
 
     // Medium & High tiers: animated dual-layer wave normals + Fresnel + shore foam + sparkling sun glint
     const ripple = n1.x.mul(0.55).add(n2.y.mul(0.45));
-
-    const ndv = clamp(dot(wNorm, viewDir), 0.0, 1.0);
-    const fresnel = pow(float(1.0).sub(ndv), float(4.0));
 
     // Shoreline animated white foam where water meets land (depth < ~1.1m)
     const foamWave = sin(depth.mul(6.5).sub(t.mul(2.4)).add(ripple.mul(4.0))).mul(0.5).add(0.5);
@@ -316,19 +329,11 @@ export function createWaterMaterial(u, detailTier = 'high') {
     const shoreFoam = shoreBand.mul(smoothstep(0.32, 0.78, foamWave.mul(0.65).add(ripple.mul(0.45)))).mul(detail === 'high' ? 0.78 : 0.55);
     const crestFoam = detail === 'high' ? smoothstep(0.76, 0.90, ripple).mul(0.16) : float(0.0);
 
-    // Sparkling GGX-style sun specular glint across ripples
-    const reflDir = reflect(u.uSunDir.negate(), wNorm);
-    const specPow = detail === 'high' ? 240.0 : 152.0;
-    const sunSpec = pow(max(dot(viewDir, reflDir), 0.0), float(specPow)).mul(detail === 'high' ? 2.4 : 1.5);
-
     const tinted = waterCol.mul(float(0.92).add(ripple.mul(0.16)));
-    return mix(tinted, u.uSkyReflect, fresnel.mul(0.25))
-      .add(u.uSunColor.mul(sunSpec))
-      .add(vec3(0.94, 0.97, 1.0).mul(shoreFoam.add(crestFoam)));
+    return tinted.add(vec3(0.94, 0.97, 1.0).mul(shoreFoam.add(crestFoam)));
   })();
 
   mat.opacityNode = Fn(() => {
-    const depth = max(attribute('aDepth', 'float'), float(0.0));
     // Soft feathered transparent shoreline edge -> solid rich depth further out
     return clamp(smoothstep(0.0, 0.55, depth).mul(0.55).add(0.38), 0.35, 0.94);
   })();

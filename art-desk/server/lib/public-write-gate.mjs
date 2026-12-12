@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { checkSignalCounts } from '../../tools/wishdesk-contract.mjs';
 import { readFileSync } from 'node:fs';
 import {
   compileTrustedCatalog, validateParcelSceneManifest, CHUNK_BUDGET_LIMITS, PARCEL_BUDGET_LIMITS,
@@ -15,7 +16,7 @@ const sources = {
   'kenney-nature': 'https://kenney.nl/assets/nature-kit',
 };
 let compiledCatalog;
-function catalog(items) {
+export function bundledCatalog(items) {
   if (compiledCatalog) return compiledCatalog;
   const hashes = new Map();
   const registry = new Map();
@@ -44,11 +45,14 @@ const vector = v => Array.isArray(v) && v.length === 3 && v.every(x => Number.is
 const labels = { nodes: 'NODE', triangles: 'TRIANGLE', drawCalls: 'DRAW_CALL', dynamicLights: 'LIGHT', behaviors: 'BEHAVIOR' };
 
 // Store-local, rebuilt lazily after restart. Stage deltas without mutating the live index.
-export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError, validCell, boundedId, machines }) {
+export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError, validCell, boundedId, machines, life }) {
   const worlds = new Map();
   const reject = (code, details, status = 422) => { throw new UgcError(status, code, code, details); };
   return function preflight(world, ops, actor, { grant, revert, remix, principal } = {}) {
     if (world.mode !== 'open') {
+      if (ops.some(op => [op.node?.meta,(op.patch || op.value)?.meta].some(m=>m?.grips != null || m?.slots != null))) {
+        reject('POLICY_DENIED', {}, 403);
+      }
       if (ops.some(op => op.node?.meta?.machine != null || (op.patch || op.value)?.meta?.machine != null)) {
         reject('POLICY_DENIED', {}, 403);
       }
@@ -66,7 +70,7 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
         reject('WORK_EDIT_REQUIRES_APPROVAL', { nodeId: id }, 403);
       }
     };
-    const compiledCatalog = catalog(publicAssets());
+    const compiledCatalog = bundledCatalog(publicAssets());
     const checkClaim = parcelId => {
       if (!parcelId) return;
       const claim = state.parcelCells.get(`${slug}:${parcelId}`);
@@ -83,6 +87,9 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
       for (let id = node.parent; id != null;) {
         const parent = get(id);
         if (!parent || parent.meta?.workId !== node.meta?.workId || ++depth > 16) invalid();
+        if (strict && Array.isArray(parent.meta?.grips) && parent.meta.grips.some(g=>['wear','hold'].includes(g?.pose))) {
+          reject('INVALID_GRIP',{nodeId:parent.id});
+        }
         if (strict && !parent.meta?.workId && !changes.has(id)) checkStandaloneOwner(id);
         const t = parent.transform || {};
         const pos = t.p ?? t.position ?? parent.position ?? [0, 0, 0];
@@ -206,7 +213,26 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
       if (registration !== undefined) machineUpdates.set(id, registration);
       changes.set(id, next);
     }
+    // Final state per affected work. This includes old nodes in other parcels
+    // and permits an atomic replacement at the limit, regardless of op order.
+    const affectedSignals = new Set();
+    const signalNodes = [];
+    for (const node of changes.values()) {
+      if (Array.isArray(node?.meta?.behaviors) && node.meta.behaviors.some(b =>
+        b?.type === 'reaction' && (b.emit != null || b.listen != null))) {
+        affectedSignals.add(node.meta.workId);
+        signalNodes.push(node);
+      }
+    }
+    for (const workId of affectedSignals) {
+      for (const id of state.works.get(`${slug}:${workId}`)?.nodeIds || []) {
+        if (!changes.has(id)) signalNodes.push(get(id));
+      }
+    }
+    const [signalError] = checkSignalCounts(signalNodes);
+    if (signalError) reject(signalError.code, signalError);
     const entries = new Map(), totals = new Map();
+    const registerLife = life.preflight(world, changes, principal, owner);
     for (const [id, node] of changes) {
       for (const child of cache.children.get(id) || []) if (!changes.has(child)) changes.set(child, get(child));
       const old = cache.nodes.get(id);
@@ -234,6 +260,7 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
       }
     }
     return () => {
+      registerLife();
       for (const [id, hash] of machineUpdates) {
         const key = `${slug}:${id}`;
         if (hash) state.machineBlueprints.set(key, hash);

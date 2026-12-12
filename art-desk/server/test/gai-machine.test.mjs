@@ -88,7 +88,8 @@ test('GAI v5 · v4 author, anonymous discovery, shared switch and simultaneous d
   assert.equal(cap.headers.get('cache-control'), 'public, max-age=60');
   const features = await cap.json();
   assert.deepEqual(features, await api('/api/v4/gai/v5/capabilities'));
-  assert.deepEqual(features.actionKinds, ['world.interact']);
+  assert.deepEqual(features.actionKinds, ['world.interact', ...features.life.actions]);
+  assert.ok(features.life.actions.includes('world.grip'));
   assert.deepEqual(features.modTiers, [1]);
   assert.equal(features.resourcePacks.format, 'nc-assembly/1');
   const old = await agent(owner, ['scene:commit', 'mod.publish', 'play.act'], null);
@@ -179,6 +180,34 @@ function local(options = {}) {
   const act = input => store.interactMachine(slug, owner, input, input.requestId, Buffer.byteLength(JSON.stringify(input)));
   return { store, publish, menu, act };
 }
+
+test('Evict oldest receipts per actor without ever double-advancing a machine',()=>{
+  let now=120000;
+  const {publish,menu,act}=local({now:()=>now});
+  publish([add()]);
+  const first=action(menu(),'first');
+  act(first);
+  let last,result;
+  for(let n=0;n<256;n++){
+    now+=55;last=action(menu(),'tick-'+n);result=act(last);
+  }
+  assert.throws(()=>act(first),{code:'MACHINE_STATE_STALE'});
+  assert.deepEqual(act(last),result);
+  assert.equal(menu().stateRev,258);
+});
+
+test('Machine labels are localized display text scoped to the current state and available actions',()=>{
+  const {publish,menu,act}=local();
+  const labels={off:{en:'Rest',ja:'待機'},on:{en:'Open'},toggle:{en:'Switch'},silence:{en:'Mute'}};
+  assert.throws(()=>publish([add('lamp',{...machine,labels:{code:{en:'aaa'}}})]),{code:'EXECUTABLE_FIELD_FORBIDDEN'});
+  for(const patch of [{missing:{en:'aaa'}},{toggle:{en:'<a>'}},{off:{it:'on'}},{off:{en:'z'.repeat(49)}}]){
+    assert.throws(()=>publish([add('lamp',{...machine,labels:patch})]),{code:'INVALID_MACHINE'});
+  }
+  publish([add('lamp',{...machine,labels})]);
+  assert.deepEqual(menu().labels,{off:labels.off,toggle:labels.toggle});
+  const result=act(action(menu(),'turn'));
+  assert.deepEqual(result.item.labels,{on:labels.on,silence:labels.silence});
+});
 
 test('GAI v5 · declarative syntax, cross-commit parcel pressure, deterministic tick throttle', () => {
   let now = 120000;

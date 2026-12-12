@@ -7,6 +7,7 @@ import { QualityManager } from './render/quality.js';
 import { createRenderPipeline } from './render/pipeline.js';
 import { captureContactSheet as buildContactSheet, computePixelTelemetry, findHeroBox, projectBoxCoverage } from './render/contact-sheet.js';
 import { createLightPool } from './render/light-pool.js';
+import { createContactShadows } from './render/contact-shadows.js';
 import { createBuildShow } from './render/build-show.js';
 import { WEATHER_UNIFORMS } from './render/weather-uniforms.js';
 import { api, setLegacyEnabled, newNodeId, getClientSessionId, setUnauthorizedHandler } from './api.js?v=20261211h';
@@ -19,6 +20,7 @@ import { createCollabStage } from './collab/collab-stage.js';
 import { createCollabUI } from './ui/auth-gate.js?v=20261211h';
 import { createPlayMode } from './play/play-mode.js';
 import { mountMachines } from './ugc/machines.js';
+import { mountLife } from './ugc/life.js';
 import { buildHumanAvatar, buildAgentAvatar, HUMAN_PALETTES, disposeAvatar } from './play/avatar-builder.js';
 import { mountWorldShell } from './ugc/world-shell.js';
 import { mountPlotHud, recordHumanCorrection, recordPlaySample } from './ugc/plot-hud.js';
@@ -30,6 +32,8 @@ import { safeFetchJson } from './ugc/request.js';
 import { t } from './ugc/i18n.js';
 import { mountProposalReview, projectProposal, rehearseMachines } from './ugc/proposal.js';
 import { resolveWorkLink } from './ugc/work-link.js';
+import { followClock } from './ugc/world-clock.js';
+import { mountForecast } from './ugc/forecast.js';
 
 const URL_PARAMS = new URLSearchParams(location.search);
 const requested = URL_PARAMS.get('world') || URL_PARAMS.get('scene') || 'polite-coast';
@@ -44,7 +48,9 @@ const $ = (id) => document.getElementById(id);
 let collabStage = null;
 let collabUI = null;
 let playMode = null;
+let initialWalk = false;
 let machines = null;
+let life = null;
 const previewSignals = new Set();
 let worldShell = null;
 let plotHud = null;
@@ -94,6 +100,7 @@ const runtime = new SceneRuntime(world, {
   onMaterialReady: id => { if (id === selected && !$('tune').hidden) renderInspector(); },
 });
 runtime.setQuality(quality.preset);
+const contacts = !legacy && createContactShadows(scene, runtime, groundY);
 
 let lastSceneRadius = 0;
 function markShadowsDirty() {
@@ -103,7 +110,7 @@ function markShadowsDirty() {
   }
 }
 pipeline = createRenderPipeline(renderer, scene, camera, quality.preset);
-pipeline.configureShadows(env.sun, quality.preset, { sceneRadius: lastSceneRadius });
+env.sun = pipeline.configureShadows(env.sun, quality.preset, { sceneRadius: lastSceneRadius });
 markShadowsDirty();
 lightPool = createLightPool(scene);
 function syncQualityUI() {
@@ -125,7 +132,7 @@ function applyQualityTier(preset) {
   renderer.setPixelRatio(quality.getEffectiveDpr());
   env.applyQuality(preset);
   runtime.setQuality(preset);
-  pipeline.configureShadows(env.sun, preset, { sceneRadius: lastSceneRadius });
+  env.sun = pipeline.configureShadows(env.sun, preset, { sceneRadius: lastSceneRadius });
   pipeline.rebuild(preset, current?.env?.look);
   markShadowsDirty();
   resize();
@@ -197,6 +204,14 @@ $('build-show-btn')?.addEventListener('click', () => buildShow.start());
 
 const clock = new THREE.Timer();
 let lastFrameStamp = performance.now();
+let cityTime = null, forecast = null;
+function applyCityHour(sample, table) {
+  if (!current) return;
+  forecast?.update(sample, table);
+  env.cityTime = sample;
+  const base = current.env ?? {};
+  env.apply(sample ? {...base,time:sample.hour,weather:sample.weatherKind} : base);
+}
 let budgetTick = 0;
 renderer.setAnimationLoop(() => {
   if (capturingSheet) return;
@@ -206,12 +221,14 @@ renderer.setAnimationLoop(() => {
   quality.recordFrame(rawFrameMs, now);
   clock.update(now);
   const dt = Math.min(clock.getDelta(), 0.1);
+  cityTime?.tick();
+  const night = env.cityTime ? Number(env.cityTime.night) : WEATHER_UNIFORMS.uNightFactor.value;
   if (playMode?.isPlaying()) {
-    playMode.update(dt, runtime.elapsed, WEATHER_UNIFORMS.uNightFactor.value);
+    playMode.update(dt, runtime.elapsed, night);
   } else {
     orbit.update();
     keepAboveTerrain();
-    playMode?.update(dt, runtime.elapsed, WEATHER_UNIFORMS.uNightFactor.value);
+    playMode?.update(dt, runtime.elapsed, night);
   }
   // 远近裁面跟着镜头距离走：凑近摆小物件不被裁，拉远看整片开放世界也不被切
   const camDist = camera.position.distanceTo(orbit.target);
@@ -221,6 +238,9 @@ renderer.setAnimationLoop(() => {
   env.tick(dt, camera.position, orbit.target); // 天穹跟镜头、GPU 降水、雾随距离放宽
   if (marker.visible) marker.scale.setScalar(Math.max(1, camera.position.distanceTo(marker.position) / 25)); // 远看也看得见落点
   runtime.tick(dt, camera);
+  life?.tick();
+  if (contacts) contacts.update(camera, playMode?.getMode() === 'walk' ? playMode.getHumanAvatar() : null);
+  lightPool.trackMobile();
   buildShow.update(dt);
   collabStage?.tick(dt);
   livePulse?.tick(dt);
@@ -369,11 +389,17 @@ let publicSyncInFlight = null;
 let viewerEpoch = 0;
 const proposalId = !legacy && URL_PARAMS.get('proposal');
 
-function focusLiveTarget({ nodeIds = [], center = null, parcelId = '' } = {}) {
-  if (playMode?.isPlaying()) playMode.setMode('build');
+function focusLiveTarget({ nodeIds = [], center = null, parcelId = '', stroll = playMode?.isPlaying() } = {}) {
   for (let i = nodeIds.length - 1; i >= 0; i--) {
     const rec = runtime.nodes.get(nodeIds[i]);
     if (rec?.group) {
+      if (playMode?.isPlaying()) playMode.setMode('build');
+      if (stroll && playMode?.visit(nodeIds[i], { board: false })) {
+        cameraTouched = true;
+        plotHud?.setNearbyWork?.(nodeIds[i]);
+        worldShell?.noteVisit?.(nodeIds[i]);
+        return true;
+      }
       frameHero(rec.group);
       cameraTouched = true;
       plotHud?.updateFocus?.(nodeIds[i]);
@@ -397,6 +423,7 @@ function focusLiveTarget({ nodeIds = [], center = null, parcelId = '' } = {}) {
     }
   }
   if (tx === null || tz === null) return false;
+  if (playMode?.isPlaying()) playMode.setMode('build');
   const focusY = Number.isFinite(ty) ? ty + 1.5 : (groundY(tx, tz) ?? 0) + 1.5;
   orbit.target.set(tx, focusY, tz);
   camera.position.set(tx + 14, focusY + 11, tz + 14);
@@ -571,10 +598,11 @@ async function adopt({ rev: r, scene: s, skipAutoFrame = false, delta = null }) 
       const sp = new THREE.Sphere();
       sb.getBoundingSphere(sp);
       lastSceneRadius = sp.radius;
-      pipeline.configureShadows(env.sun, quality.preset, { sceneRadius: lastSceneRadius });
+      env.sun = pipeline.configureShadows(env.sun, quality.preset, { sceneRadius: lastSceneRadius });
     }
   }
   current = s;
+  if (!useDelta) cityTime?.tick(true);
   rev = r;
   if (Number.isFinite(r)) adoptedRev = r;
   $('rev').textContent = `rev ${rev}`;
@@ -648,6 +676,14 @@ canvas.addEventListener('pointerup', (e) => {
   // 骨骼动画网格的包围球停在绑定姿势，不重算就点不中（例：小东京屋顶招财猫）
   world.traverse((o) => { if (o.isSkinnedMesh) { o.computeBoundingSphere(); o.computeBoundingBox(); } });
   const hits = ray.intersectObject(world, true).filter((h) => h.object.visible);
+  if (!legacy && playMode?.isPlaying()) {
+    if (hits.length) {
+      const id = SceneRuntime.nodeIdOf(hits[0].object);
+      playMode.focusOnFoot(id, hits[0].point);
+      worldShell?.noteVisit?.(id);
+    }
+    return;
+  }
   if (!hits.length) { select(null); hit = null; marker.visible = false; return; }
   const h = hits[0];
   const id = SceneRuntime.nodeIdOf(h.object);
@@ -712,7 +748,7 @@ function select(id, part = null) {
   studio?.syncSelection();
   updateWishHint();
   collabStage?.notifySelectionChange();
-  playMode?.showAttributionCard(rec?.json || null, rec?.group?.position || null);
+  if (legacy) playMode?.showAttributionCard(rec?.json || null, rec?.group?.position || null);
   plotHud?.updateFocus(selected && hit?.nodeId === selected ? hit.point : selected || null);
   if (selected) plotHud?.setActiveWork(selected);
 }
@@ -1727,7 +1763,7 @@ playMode = createPlayMode({
   onToast: (title, msg, kind, ttl) => showToast(title, msg, kind, ttl),
   onHudUpdate: (telemetry) => worldShell?.updatePlayHud?.(telemetry),
   getSignals: () => proposalId ? previewSignals : machines?.signals,
-  onNearbyWork: (workId) => plotHud?.setActiveWork?.(workId),
+  onNearbyWork: (nodeId) => plotHud?.setNearbyWork?.(nodeId),
   onCustomizeAvatar: !legacy ? () => worldShell?.openWardrobe?.('human') : null,
   onModeChange: (nextMode) => {
     for (const btn of document.querySelectorAll('#play-mode-switch [data-play-mode]')) {
@@ -1746,12 +1782,12 @@ playMode = createPlayMode({
       const studioEl = $('studio');
       if (studioEl) studioEl.hidden = true;
       closePublicUtilityPopovers();
-      if (!legacy) {
+      if (!legacy && !initialWalk) {
         worldShell?.closeDrawer?.({ restoreFocus: false });
         plotHud?.closeGuestbook?.();
       }
     } else {
-      gizmo.getHelper().visible = true;
+      gizmo.getHelper().visible = legacy || Boolean(selected);
     }
   },
 });
@@ -1826,6 +1862,7 @@ function rebuildWardrobePreviewModels(wState) {
 
 function setWardrobePreviewOpen(open, wState) {
   if (open) {
+    if (!wardrobePreview.open) wardrobePreview.resumeWalk = playMode?.isPlaying();
     if (playMode?.isPlaying()) playMode.setMode('build');
     const playHuman = playMode?.getHumanAvatar?.();
     if (!wardrobePreview.open) {
@@ -1894,10 +1931,13 @@ function setWardrobePreviewOpen(open, wState) {
     orbit.target.copy(wardrobePreview.savedTarget);
     camera.lookAt(orbit.target);
     orbit.update();
+    if (wardrobePreview.resumeWalk) playMode?.setMode('walk');
+    wardrobePreview.resumeWalk = false;
   }
 }
 
 function mountPlayground() {
+  if (!legacy && !cityTime) cityTime = followClock({slug:SCENE_ID, apply:applyCityHour});
   worldShell = mountWorldShell({
     bootFeatures,
     mountEl: $('stage'),
@@ -1906,6 +1946,7 @@ function mountPlayground() {
     onOpenStudio: (world) => navigateWorld(world.slug),
     onModeSelect: (nextMode) => {
       playMode?.setMode(nextMode);
+      canvas.focus({ preventScroll: true });
     },
     onMoreAction: (act) => {
       if (act === 'walk') playMode?.setMode('walk');
@@ -1939,12 +1980,14 @@ function mountPlayground() {
     getFocus: () => plotHud?.getFocus(),
     onAuthChange: () => {
       viewerEpoch++;
+      life?.reset();
       publicSyncInFlight = null;
       plotHud?.clearSessionLikes?.();
       if (activeWorld && activeWorld.visibility !== 'open') location.reload();
     },
     onLayerOpen: () => {
       closePublicUtilityPopovers();
+      life?.close();
       plotHud?.closeGuestbook?.();
     },
     onWardrobeToggle: (open, wState) => setWardrobePreviewOpen(open, wState),
@@ -1982,11 +2025,16 @@ function mountPlayground() {
     getGround: groundY,
     onConnect: () => worldShell.openConnectModal(),
     onVisit: (id) => {
-      if (!focusLiveTarget({ nodeIds: [id] })) return;
+      if (playMode.getMode() === 'walk' && runtime.nodes.get(id)?.json.kind === 'vehicle') {
+        playMode.setMode('drive', id);
+        canvas.focus({ preventScroll: true });
+        return;
+      }
+      if (!focusLiveTarget({ nodeIds: [id], stroll: false })) return;
       playMode.visit(id);
     },
     onRequireAuth: () => worldShell?.openWelcomeModal?.({ focusAuth: true, authReason: 'action' }),
-    onSocialAction: () => worldShell?.earnPoliteStar?.(),
+    getViewerId: () => worldShell.getAuthState().user?.id ?? null,
     onOpenDrawer: () => {
       closePublicUtilityPopovers();
       worldShell?.closeDrawer?.({ restoreFocus: false });
@@ -2098,19 +2146,28 @@ async function startWorld(world) {
     if (proposalId) await previewProposal(world, sceneData);
     const shared = !proposalId && worldShell.canShare() && resolveWorkLink(URL_PARAMS, runtime.nodes, adoptedRev);
     if (shared) {
-      if (shared.status === 'missing' || !focusLiveTarget(shared)) {
+      if (shared.status === 'missing' || !focusLiveTarget({ ...shared, stroll: true })) {
         showToast(world.name, t('visit.missing'), 'info', 7000, {
           label: t('visit.world'), onClick: () => navigateWorld(world.slug),
         });
       } else if (shared.status === 'updated') {
         showToast(world.name, t('visit.updated'), 'info', 6000);
       }
+    } else if (!proposalId && world.visibility === 'open' && !URL_PARAMS.has('device_code')) {
+      initialWalk = true;
+      try { playMode.beginWalk(); } finally { initialWalk = false; }
+      cameraTouched = true;
     }
+    if (playMode.getMode() === 'walk') playMode.update(0, runtime.elapsed || 0);
     plotHud.refreshLandmark();
     plotHud.refreshOwnedParcels();
     renderFrame();
     worldShell.markSceneReady();
+    forecast?.dispose();
+    forecast = !proposalId && world.visibility === 'open' ? mountForecast($('stage')) : null;
+    cityTime?.tick(true);
     machines?.dispose();
+    life?.dispose();
     if (!proposalId && world.visibility === 'open') {
       livePulse.start();
       if (streaming) followPublicWindow(epoch);
@@ -2118,6 +2175,14 @@ async function startWorld(world) {
         nodes: runtime.nodes, slug: world.slug, player: () => playMode.getState(),
         revision: () => adoptedRev, focus: () => plotHud.getFocus(), toast: showToast,
         authenticated: () => worldShell.getAuthState().authenticated,
+        login: () => worldShell.openWelcomeModal({ focusAuth: true, authReason: 'action' }),
+      });
+      life = mountLife({
+        runtime, scene, slug: world.slug, play: playMode, orbit,
+        cycleSec: () => cityTime?.table()?.cycleSec,
+        thank: ({workId,nodeId}) => plotHud.openWork(workId, { originalNode: nodeId }),
+        revision: () => adoptedRev, focus: () => plotHud.getFocus(), toast: showToast,
+        auth: () => worldShell.getAuthState(),
         login: () => worldShell.openWelcomeModal({ focusAuth: true, authReason: 'action' }),
       });
     }
@@ -2230,6 +2295,7 @@ function getStats() {
     render: { calls: drawCalls, drawCalls, triangles, geometries, textures },
     lights: lastLightBudget,
     precip: env.precipSystem.getStats(),
+    cityClock: cityTime?.current() ?? null,
     pipeline: pipeline.getInfo(),
   };
 }

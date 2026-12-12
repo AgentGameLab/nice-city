@@ -17,13 +17,13 @@ const C = (hex) => new THREE.Color(hex);
 const lerpC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
 
 // 24h atmospheric palette (calibrated for AgX tone mapping)
-const HORIZON_DAY = C('#b8d4ec');
+const HORIZON_DAY = C('#c3e2f8');
 const HORIZON_SET = C('#ff9362');
-const HORIZON_NIGHT = C('#12223d');
-const HORIZON_GREY = C('#939da8');
+const HORIZON_NIGHT = C('#344975');
+const HORIZON_GREY = C('#92a9c0');
 const ZENITH_DAY = C('#2762b8');
 const ZENITH_SET = C('#363075');
-const ZENITH_NIGHT = C('#060d1f');
+const ZENITH_NIGHT = C('#101c40');
 const SUN_NOON = C('#fff5e6');
 const SUN_LOW = C('#ffaa5c');
 const MOON_COL = C('#9eb8ff');
@@ -95,9 +95,11 @@ export function computeAtmosphere(env = {}) {
   let ambient = env.ambient ?? 0.55;
   let night = 0;
   let dusk = 0;
+  let twilight = 0;
   let sunVis = 1;
   let sunDir = new THREE.Vector3(...(env.sun?.dir || [0.42, 0.82, 0.38])).normalize();
   let moonDir = new THREE.Vector3(-sunDir.x, 0.55, -sunDir.z).normalize();
+  let skyKey = 0, keyDir, keyColor;
 
   if (timed) {
     const a = ((env.time - 6) / 12) * Math.PI;
@@ -112,23 +114,40 @@ export function computeAtmosphere(env = {}) {
     }
     const day = sstep(-0.22, 0.30, elev);
     dusk = sstep(0.42, 0.0, Math.abs(elev)) * sstep(-0.28, 0.02, elev);
-    night = 1 - sstep(-0.28, 0.04, elev);
+    // Skylight precedes the direct sun. Preserve cool shadows and the last
+    // warm strip above the horizon through both ends of civil twilight.
+    twilight = sstep(-0.47, -0.08, elev) * (1 - sstep(-0.08, 0.08, elev));
+    night = 1 - sstep(-0.44, 0.04, elev);
     sunVis = sstep(-0.08, 0.08, elev);
 
     horizon = lerpC(lerpC(HORIZON_NIGHT, HORIZON_DAY, day), HORIZON_SET, dusk);
     zenith = lerpC(lerpC(ZENITH_NIGHT, ZENITH_DAY, day), ZENITH_SET, dusk * 0.88);
+    horizon = lerpC(horizon, C('#ffaf99'), twilight);
+    zenith = lerpC(zenith, C('#605797'), twilight);
+    moonDir = new THREE.Vector3(-rawSun.x, 0.62, -rawSun.z).normalize();
 
     if (elev > -0.10) {
       sunDir = rawSun.y < 0.08 ? rawSun.clone().setY(0.08).normalize() : rawSun;
       sunColor = lerpC(SUN_LOW, SUN_NOON, sstep(0.05, 0.52, elev));
-      sunIntensity = Math.max(2.7 * sstep(-0.10, 0.24, elev), 1.45 * dusk) + 0.55 * night;
+      sunIntensity = Math.max(2.7 * sstep(-0.10, 0.24, elev), 1.45 * dusk) * sstep(-0.10, 0, elev);
     } else {
-      moonDir = new THREE.Vector3(-rawSun.x, 0.62, -rawSun.z).normalize();
       sunDir = moonDir.clone();
       sunColor = MOON_COL.clone();
-      sunIntensity = 0.85;
+      // Fade the single shadow-casting light through zero as it swaps sides.
+      sunIntensity = 0.72 * (1 - sstep(-0.38, -0.10, elev));
     }
-    ambient = 0.48 + 0.28 * day + 0.22 * dusk;
+    ambient = 0.87 + 0.15 * day + 0.20 * dusk + 0.50 * twilight;
+
+    // The sun and moon vanish at handoff, but the eastern/western sky is
+    // still bright. Reuse the shadow light for that broad lobe. It crosses
+    // the zenith continuously, independently of the visible solar disc.
+    const handoff = sstep(-0.42, -0.14, elev) * (1 - sstep(-0.02, 0.24, elev));
+    skyKey = handoff * (1 - 0.80 * overcast);
+    const lobe = rawSun.clone().setY(1.16).normalize();
+    const fromMoon = sstep(-0.42, -0.13, elev);
+    keyDir = moonDir.clone().lerp(lobe, fromMoon).normalize()
+      .lerp(sunDir, sstep(-0.09, 0.20, elev)).normalize();
+    keyColor = lerpC(sunColor, lerpC(C('#d2daff'), C('#ffddb8'), fromMoon), handoff);
   } else {
     // Manual sky mode: still synthesize a rich, non-flat atmospheric sky gradient
     const hsl = {};
@@ -141,24 +160,25 @@ export function computeAtmosphere(env = {}) {
   }
 
   if (overcast > 0) {
-    const grey = lerpC(HORIZON_GREY, C('#192233'), night);
+    const grey = lerpC(HORIZON_GREY, C('#32405b'), night);
     const targetSky = weather === 'snow' ? lerpC(grey, C('#cad4df'), 1 - night) : grey;
     horizon = lerpC(horizon, targetSky, overcast * 0.9);
-    zenith = lerpC(zenith, targetSky.clone().multiplyScalar(0.82), overcast * 0.88);
-    sunIntensity *= 1 - overcast * 0.72;
-    ambient *= 1 + overcast * 0.22;
+    zenith = lerpC(zenith, targetSky.clone().multiplyScalar(0.52), overcast * 0.88);
+    sunIntensity *= 1 - overcast * 0.90;
+    ambient *= 1 + overcast * 0.50;
     sunVis *= 1 - overcast * 0.88;
   }
 
   let fogNear = env.fog?.near ?? 30;
   let fogFar = env.fog?.far ?? 120;
-  if (weather === 'rain') { fogNear *= 0.28; fogFar *= 0.38; }
+  if (weather === 'rain') { fogNear *= 0.34; fogFar *= 0.65; }
   else if (weather === 'snow') { fogNear *= 0.32; fogFar *= 0.44; }
   else if (weather === 'fog') { fogNear = Math.min(fogNear, 15); fogFar = Math.min(fogFar, 180); }
 
   const fogColor = (timed || overcast > 0) ? horizon.clone() : C(env.fog?.color || `#${horizon.getHexString()}`);
-  const hemiSky = lerpC(lerpC(horizon, C('#c9d8ec'), 0.4), C('#48629c'), night * 0.82);
-  const hemiGround = night > 0 ? lerpC(ground, C('#1d273b'), night * 0.7) : ground.clone();
+  const hemiSky = lerpC(lerpC(horizon, C('#c9d8ec'), timed ? 0.64 : 0.4), C('#778dcb'), night * 0.86);
+  const bounce = timed ? lerpC(ground, C('#e2c1ae'), 0.20 + twilight * 0.18) : ground;
+  const hemiGround = lerpC(bounce, C('#475576'), night * 0.86);
 
   return {
     timed,
@@ -171,9 +191,13 @@ export function computeAtmosphere(env = {}) {
     horizon,
     zenith,
     ground: hemiGround,
+    groundKey: ground.getHexString(),
     hemiSky,
     sunColor,
     sunIntensity,
+    skyKey,
+    keyDir: keyDir || sunDir,
+    keyColor: keyColor || sunColor,
     ambient,
     sunDir,
     moonDir,
@@ -195,7 +219,6 @@ function createSkyNodeMaterial(u, noiseTex, { forIbl = false } = {}) {
   mat.colorNode = Fn(() => {
     const dir = positionGeometry.normalize();
     const h = clamp(dir.y, 0.0, 1.0);
-    const below = smoothstep(0.02, -0.22, dir.y);
 
     // Rayleigh vertical gradient: zenith -> mid -> horizon -> warm sunward horizon scatter
     const tHor = pow(float(1.0).sub(h), float(3.4));
@@ -230,8 +253,10 @@ function createSkyNodeMaterial(u, noiseTex, { forIbl = false } = {}) {
       const starGrid = dir.mul(165.0);
       const cell = floor(starGrid);
       const cellHash = fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))).mul(43758.5453));
-      const starMask = smoothstep(0.992, 0.999, cellHash);
-      const twinkle = float(0.65).add(float(0.35).mul(sin(u.time.mul(2.4).add(cellHash.mul(62.83)))));
+      const local = fract(starGrid).sub(0.5);
+      const starMask = smoothstep(0.976, 0.999, cellHash)
+        .mul(float(1).sub(smoothstep(0.002, 0.093, dot(local, local))));
+      const twinkle = float(0.8).add(float(0.2).mul(sin(u.time.mul(2.4).add(cellHash.mul(1782.83)))));
       const starCol = mix(vec3(0.78, 0.86, 1.0), vec3(1.0, 0.92, 0.78), fract(cellHash.mul(19.3)));
       col = col.add(starCol.mul(starMask).mul(twinkle).mul(starVis).mul(1.25));
 
@@ -259,16 +284,17 @@ function createSkyNodeMaterial(u, noiseTex, { forIbl = false } = {}) {
       const cloudTop = mix(dayCloudTop, nightCloudTop, u.night);
       const cloudBot = mix(mix(vec3(0.50, 0.56, 0.66), vec3(0.48, 0.36, 0.38), u.dusk), vec3(0.07, 0.10, 0.17), u.night);
       const silver = sunGlowTint.mul(pow(mu, float(9.0)).mul(float(1.0).sub(dens.mul(0.45))).mul(0.38).mul(u.sunVis).mul(u.cloudDetail));
-      const cloudCol = mix(cloudBot, cloudTop, clamp(lit, 0.0, 1.0)).add(silver);
+      const light = clamp(lit.sub(dens.mul(0.30)).sub(u.overcast.mul(0.34)), 0, 1);
+      const cloudCol = mix(cloudBot, cloudTop, light).add(silver);
 
       const horizonFade = smoothstep(0.02, 0.22, h);
       col = mix(col, cloudCol, dens.mul(horizonFade).mul(mix(float(0.55), float(0.86), u.cloudCover)));
     }
 
-    // Ground hemisphere below horizon: crisp darker navy at night in visual dome, softer bounce in IBL
-    const nightDim = forIbl ? float(1.0) : mix(float(1.0), float(0.36), u.night);
-    const groundCol = mix(u.horizon.mul(0.85), u.ground, below).mul(nightDim);
-    return mix(col, groundCol, below);
+    // At the fog limit use exactly the same radiance as distant geometry.
+    // Only the lighting probe sees the ground bounce below the horizon.
+    const lower = forIbl ? mix(u.ground, u.horizon, smoothstep(-0.24, 0, dir.y)) : u.horizon;
+    return mix(lower, col, smoothstep(-0.022, 0.014, dir.y));
   })();
 
   return mat;
@@ -344,14 +370,16 @@ export function createSkySystem(scene, renderer) {
   function bakeIblNow(atmo, pmremSize) {
     const timeBucket = atmo.timed ? Math.round(atmo.time * 4) : -1;
     const azimuth = Math.round(Math.atan2(atmo.sunDir.x, atmo.sunDir.z) * 32);
-    const key = `${timeBucket}|${azimuth}|${atmo.weather}|${pmremSize}|${atmo.horizon.getHexString()}|${atmo.ground.getHexString()}`;
+    // Animated twilight changes RGB every second. Cache the clock buckets,
+    // retaining exact colour keys only for manually authored skies.
+    const palette = atmo.timed ? atmo.groundKey : atmo.horizon.getHexString() + atmo.ground.getHexString();
+    const key = `${timeBucket}|${azimuth}|${atmo.weather}|${pmremSize}|${palette}`;
     if (key === activeIblKey && scene.environment) return;
 
     const cached = iblCache.get(key);
     if (cached) {
       activeIblKey = key;
       scene.environment = cached.texture;
-      scene.environmentIntensity = atmo.night > 0.5 ? 0.65 : 0.92;
       return;
     }
 
@@ -368,7 +396,6 @@ export function createSkySystem(scene, renderer) {
       iblCache.set(key, rt);
       activeIblKey = key;
       scene.environment = rt.texture;
-      scene.environmentIntensity = atmo.night > 0.5 ? 0.65 : 0.92;
       lastBakeMs = performance.now();
     } catch (err) {
       console.warn('[art-desk] Sky PMREM bake failed, falling back to RoomEnvironment:', err);
@@ -420,6 +447,7 @@ export function createSkySystem(scene, renderer) {
     u.cloudDetail.value = qualityPreset?.tier === 'low' ? 0.0 : 1.0;
 
     dome.visible = true;
+    scene.environmentIntensity = 0.92 - atmo.night * 0.16 - atmo.skyKey * 0.18;
     scheduleIblBake(atmo, pmremSize, immediateIbl);
   }
 

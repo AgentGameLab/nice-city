@@ -16,7 +16,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { auditOssHygiene, isInternalOssPath } from './oss-hygiene-check.mjs';
+import { auditOssHygiene, isInternalOssPath, PRIVATE_RUNTIME_PATH } from './oss-hygiene-check.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,11 +25,9 @@ const DEFAULT_OUT_DIR = path.resolve('E:/project/nice-city-oss');
 
 const EXCLUDED_SEGMENT_NAMES = new Set([
   '.git',
-  '.state',
   '.tmp',
   '.claude',
   'node_modules',
-  'private-vault',
   'teardown-vault',
   'polyfork',
 ]);
@@ -43,7 +41,7 @@ const EXCLUDED_REL_PATTERNS = [
   /(?:^|\/)\.env(?:\.[^/]+)?$/i,
   /(?:^|\/)[^/]*\.env(?:\.[^/]+)?$/i,
   /(?:^|\/)auth\.json$/i,
-  /(?:^|\/)ugc-v4-store\.json$/i,
+  PRIVATE_RUNTIME_PATH,
   /(?:^|\/)(?:id_rsa|.*\.pem)$/i,
   // 内部仓根 README / CLAUDE / AGENTS 等改由 OSS 门面取代或剥离
   /^(?:README|CLAUDE|AGENTS)\.md$/i,

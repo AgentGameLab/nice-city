@@ -1,0 +1,89 @@
+.life-bar, .life-panel {
+  --life-ink: #fff7e8;
+  position: absolute;
+  z-index: 23;
+  left: 20px;
+  box-sizing: border-box;
+  color: var(--life-ink);
+  font: 500 14px/1.45 system-ui, sans-serif;
+  pointer-events: auto;
+}
+.life-bar {
+  bottom: 146px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: min(440px, 45vw);
+  gap: 6px;
+}
+.life-panel {
+  bottom: 132px;
+  width: min(343px, calc(100vw - 40px));
+  max-height: calc(100dvh - 262px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 20px;
+  background: rgba(20,29,40,.95);
+  border: 1px solid #e1e7ef40;
+  box-shadow: 0 10px 38px #080e1f54;
+  padding: 0 13px 13px;
+  overflow-wrap: anywhere;
+  z-index: 33;
+}
+.life-panel .life-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.life-panel > .life-row {
+  position: sticky; top: 0;
+  background: #151e2b;
+  padding: 12px 0;
+}
+.life-panel section { padding: 11px 2px 5px; border-top: 1px solid #ffffff25; }
+.life-panel strong { display: block; font-weight: 680; margin-bottom: 6px; }
+.life-panel small { color: #bee2e6; display: block; margin: 0 0 8px; }
+.life-panel p, .life-panel .life-row:not(:empty) { margin: 7px 0; }
+.life-panel label { display: block; margin-bottom: 10px; }
+.life-panel input, .life-bar button, .life-panel button {
+  color: var(--life-ink);
+  background: #303e51;
+  min-height: 36px;
+  border: 1px solid #ecf6ff45;
+  border-radius: 13px;
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 11px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.life-panel input { display: block; margin-top: 4px; width: 100%; box-sizing: border-box; cursor: text; }
+.life-bar button { background: #171f2ce8; box-shadow: 0 2px 9px #0a132340; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(200px,100%); }
+@media (min-width: 1100px) {
+  .life-bar [data-life="life-nearby"] { max-width: min(276px, 23vw); }
+}
+.life-bar .life-primary, .life-panel .life-primary { color: #18141c; background: #ffd08a; }
+.life-bar button:hover, .life-panel button:hover { filter: brightness(1.16); }
+.life-bar :focus-visible, .life-panel :focus-visible { outline: 2px solid #86efff; outline-offset: 2px; }
+.life-bar button:disabled, .life-panel button:disabled { color: #edddc2; background: #514139; cursor: default; }
+.life-bar[hidden], .life-panel[hidden],
+body:is(.nc-wardrobe-open,.nc-drawer-open) :is(.life-bar,.life-panel) { display: none; }
+@media (max-width: 760px), (max-height: 560px) {
+  .life-bar { left: 12px; top: 125px; bottom: auto; max-width: calc(100vw - 24px); }
+  .life-panel { left: 12px; bottom: 74px; max-height: calc(100dvh - 178px); }
+}
+@media (max-height: 410px) {
+  .life-bar { top: 82px; }
+  .life-panel { bottom: 14px; max-height: calc(100dvh - 92px); }
+}
+.life-panel .life-soon, .life-bar .life-soon {
+  border: 1px solid #eed3a0ac; color: #ffdb97; background: #3f322aed;
+}
+.life-panel .life-soon { width: fit-content; padding: 2px 7px; border-radius: 7px; }
+.life-return-note {
+  position: absolute; left: 0; bottom: calc(100% + 8px);
+  width: max-content; max-width: min(30vw,300px); box-sizing: border-box;
+  background: #182732f5; border: 1px solid #8ee3c44d; color: #bcf3dc;
+  border-radius: 13px; padding: 9px 12px; pointer-events: none;
+}
+.life-bar:has(.life-return-note) { overflow: visible !important; }
+@media (pointer: coarse), (max-width: 800px) {
+  .life-return-note { top: calc(100% + 8px); bottom: auto; max-width: calc(100vw - 30px); }
+  body:has(.life-return-note) .play-bubble { display: none; }
+}

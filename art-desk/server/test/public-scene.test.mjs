@@ -57,6 +57,79 @@ async function start(t) {
   return { request, json, visitor, reads, owner, guest, agent, commit, claim, connect };
 }
 
+test('a template supplies its own starting camera, without changing blank worlds', async () => {
+  const lot = {camera:{pos:[1,4,3],target:[0,0,0],fov:45},nodes:[]};
+  const camera = {pos:[18,19,12],target:[7,15,1],fov:51};
+  const read = template => loadWorldScene({slug:'new-coast',template},false,async()=>Response.json(lot));
+  assert.deepEqual((await read({camera})).camera,camera);
+  assert.deepEqual((await read()).camera,lot.camera);
+  assert.deepEqual((await read({camera:{...camera,pos:[10]}})).camera,lot.camera);
+});
+
+test('T5/T7 · separate author clients subscribe, disconnect and recover without rewriting the subscriber', async t => {
+  const { owner, guest, agent, connect, commit, claim, json, visitor, request } = await start(t);
+  const second = await connect(world, guest);
+  const feed = '/gai/v5/worlds/' + world + '/signals';
+  assert.deepEqual((await json('/gai/v5/capabilities')).signals.limits, {emit:4, listen:8, perSecond:2});
+  await json(feed, null, undefined, 401);
+  await claim(world, owner, 0);
+  await claim(world, guest, 4);
+  const source = publicWork('well', 2);
+  source.meta.behaviors = [{ type: 'reaction', emit: 'water' }];
+  const listener = publicWork('garden', 66);
+  listener.meta.behaviors = [{ type: 'reaction', listen: 'well/water', lift: 1 }];
+  await commit([add(source)]);
+  const failed = await commit([add(listener)], second, world, 422);
+  assert.equal(failed.error.code, 'LISTEN_FALLBACK_REQUIRED');
+  listener.meta.behaviors[0].fallback = 'active';
+  const installed = await commit([add(listener)], second);
+  const head = () => loadWorldHead(world, visitor);
+  const before = await loadWorldScene(await head(), false, visitor);
+  const prior = before.nodes.find(node => node.id === listener.id);
+  assert.equal(prior.meta.signalStatus, 'connected');
+  assert.equal(prior.meta.behaviors[0].fallback, 'active');
+  assert.deepEqual((await json(feed, guest)).items, []);
+  const route = api(world) + '/chunks/c_1_0';
+  assert.equal((await json(route, agent)).items[0].node.meta.signalStatus, 'connected');
+  const stream = await request('/api/v4' + api(world) + '/events', {
+    headers: { authorization: 'Bearer ' + second }, signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  let received = '';
+  try {
+    await commit([patch(source.id, {meta:{behaviors:[{type:'reaction',emit:'ocean'}]}})]);
+    while (!received.includes('event: signal')) {
+      const packet = await reader.read();
+      assert.equal(packet.done, false);
+      received += new TextDecoder().decode(packet.value);
+    }
+    assert.match(received, /fact-signalFallback/);
+    assert.doesNotMatch(received, /Builder|Neighbor/);
+  } finally { await reader.cancel(); }
+  const after = await loadWorldDelta(await head(), false, { sinceRev: installed.publishedRev, prevScene: before }, visitor);
+  const next = after.upsertNodes.find(node => node.id === listener.id);
+  assert.equal(next.meta.signalStatus, 'fallback');
+  assert.equal(next.meta.subjectRev, prior.meta.subjectRev);
+  assert.equal((await json(route, agent)).items[0].node.meta.signalStatus, 'fallback');
+  assert.equal((await json(api(world) + '/chunks/c_0_0', second)).items[0].node.meta.subjectRev, 2);
+  const response = await request(feed, {headers:{authorization:'Bearer ' + guest}});
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const notices = await response.json();
+  assert.equal(notices.items[0].status, 'fallback');
+  assert.equal(notices.items[0].messageKey, 'fact-signalFallback');
+  assert.doesNotMatch(JSON.stringify(notices), /ownerId|agentId|Builder|Neighbor/);
+  assert.deepEqual(await json(feed, second), notices);
+  assert.deepEqual((await json(feed, agent)).items, []);
+  assert.deepEqual((await json(feed, owner)).items, []);
+  await commit([patch(source.id, {meta:{behaviors:source.meta.behaviors}})]);
+  assert.equal((await json(feed, guest)).items[0].messageKey, 'fact-signalRestored');
+  await commit([patch(listener.id, {meta:{behaviors:[]}})], second);
+  await commit([{ op:'remove', id:source.id }]);
+  assert.deepEqual((await json(feed, guest)).items, []);
+  assert.equal((await json(route, agent)).items[0].node.meta.signalStatus, undefined);
+});
+
 test('public scene · anonymous cold load, revision-pinned deltas, deletion and recovery from a stale index', async (t) => {
   const { request, visitor, reads, commit, claim, owner, guest, json, agent } = await start(t);
   await claim(world, owner, 0);

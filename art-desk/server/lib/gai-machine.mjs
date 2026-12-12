@@ -1,14 +1,25 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { LIFE_ACTIONS, LIFE_LIMITS, SIGNAL_LIMITS, SIGNAL_FALLBACKS, validMachineLabels } from '../../tools/wishdesk-contract.mjs';
 
-const limits = Object.freeze({
+export const ACTION_LIMITS = Object.freeze({
   states: 32, edges: 128, outgoing: 8, machineBytes: 6144, actionBytes: 2048,
-  tickMs: 50, instancePerTick: 8, chunkPerTick: 256, receipts: 65536, receiptTtlMs: 86_400_000,
+  tickMs: 50, instancePerTick: 8, chunkPerTick: 256, receipts: 65536, receiptsPerActor: 256, receiptTtlMs: 86_400_000,
 });
+const limits = ACTION_LIMITS;
 
 export function machineCapabilities(resourcePacks = null) {
   return {
-    protocols: [4, 5], nodeSchema: 4, actionKinds: ['world.interact'], modTiers: [1],
+    protocols: [4, 5], nodeSchema: 4, actionKinds: ['world.interact', ...LIFE_ACTIONS], modTiers: [1],
+    life: { read:'worlds/{slug}/life', act:'worlds/{slug}/act', limits:LIFE_LIMITS,
+      scopes:{publish:['scene:commit','mod.publish'],use:['life.act']}, actions:LIFE_ACTIONS },
     eventReplay: false, profile: 'tier1-switch-v1', runtime: 'single-process',
+    signals: { publish: 'meta.behaviors', read: 'worlds/{slug}/signals', limits: SIGNAL_LIMITS, fallback: SIGNAL_FALLBACKS },
+    reception: {
+      discovery: '/api/v4/worlds/{slug}/discovery',
+      work: '/api/v4/worlds/{slug}/works/{workId}/reception',
+      follow: '/api/v4/worlds/{slug}/works/{workId}/follow',
+      ownerMilestones: '/api/v4/worlds/{slug}/reputation',
+    },
     machine: {
       publish: 'meta.machine', read: 'worlds/{slug}/machines?nodeId={nodeId}', act: 'worlds/{slug}/act',
       scopes: { publish: ['scene:commit', 'mod.publish'], interact: ['play.act'] },
@@ -33,9 +44,10 @@ function compile(machine, reject) {
     if (actual > limit) reject(422, 'MOD_BUDGET_EXCEEDED', { field, limit, actual });
   };
   const invalid = field => reject(422, 'INVALID_MACHINE', { field });
-  if (!only(machine, ['initial', 'states']) || !identifier(machine.initial)
+  if (!only(machine, ['initial', 'states','labels']) || !identifier(machine.initial)
       || !Array.isArray(machine.states) || !machine.states.length) invalid('machine');
   check('states', machine.states.length);
+  if (!validMachineLabels(machine)) invalid('labels');
   const states = new Map();
   let edges = 0;
   for (const entry of machine.states) {
@@ -57,13 +69,28 @@ function compile(machine, reject) {
 
 export function createMachineRuntime({
   state, worldChunkNodes, assertWorldAccess, extractNodeChunkId, canonicalHash, boundedId,
-  nowMs, schedulePersist, UgcError, revokedMachineHashes = [],
+  nowMs, schedulePersist, UgcError, sanitizePublicI18nMap, revokedMachineHashes = [], onPlay,
 }) {
   const runtimeEpoch = randomBytes(12).toString('hex');
   const revoked = new Set(revokedMachineHashes);
   const compiled = new WeakMap();
   const menus = new Map();
   const ticks = new Map();
+  let receiptIndex;
+  function removeReceipt(receipts,id) {
+    const key=receipts.get(id)?.actor;
+    receipts.delete(id);
+    const queue=receiptIndex.get(key);
+    if(queue){queue.delete(id);if(!queue.size)receiptIndex.delete(key);}
+  }
+  function rememberReceipt(receipts,id,actor,receipt){
+    const queue=receiptIndex.get(actor) || new Set();
+    while (queue.size>=limits.receiptsPerActor) removeReceipt(receipts,queue.values().next().value);
+    while (receipts.size>=limits.receipts) removeReceipt(receipts,receipts.keys().next().value);
+    queue.add(id);
+    receiptIndex.set(actor,queue);
+    receipts.set(id,{...receipt,actor});
+  }
   let tick = -1;
   const reject = (status, code, details) => { throw new UgcError(status, code, code, details); };
 
@@ -145,8 +172,12 @@ export function createMachineRuntime({
   }
 
   function project({ world, node, subjectRev, generation, current, stateRev }) {
+    const labels=node.meta.machine.labels;
+    const visible=labels && Object.fromEntries([current.id,...current.on.keys()]
+      .filter(id=>Object.hasOwn(labels,id)).map(id=>[id,sanitizePublicI18nMap(labels[id],96)]));
     return {
       nodeId: node.id, workId: node.meta.workId, subjectRev, generation, stateRev,
+      ...(visible && Object.keys(visible).length && {labels:visible}),
       state: current.id, visual: current.visual, actions: [...current.on.keys()],
       expected: { policyVer: world.policyVersion ?? 1, runtimeEpoch, subjectRev, generation, stateRev },
     };
@@ -210,9 +241,16 @@ export function createMachineRuntime({
     }
     const now = nowMs();
     const receipts = state.machineReceipts;
+    if(!receiptIndex) {
+      receiptIndex=new Map();
+      for(const [id,saved] of [...receipts]) {
+        const [,kind,user,agent]=JSON.parse(id);
+        rememberReceipt(receipts,id,saved.actor??JSON.stringify([kind,user,agent]),saved);
+      }
+    }
     for (const [id, receipt] of receipts) {
       if (receipt.expiresAt > now) break;
-      receipts.delete(id);
+      removeReceipt(receipts,id);
     }
     const key = JSON.stringify([slug, principal.kind, principal.userId, principal.agentId, principal.grantId, requestId]);
     const hash = canonicalHash(data);
@@ -228,15 +266,20 @@ export function createMachineRuntime({
     if (expected.stateRev !== instance.stateRev) reject(409, 'MACHINE_STATE_STALE');
     const to = instance.current.on.get(args.event);
     if (!to) reject(422, 'MACHINE_EVENT_NOT_ALLOWED');
-    if (receipts.size >= limits.receipts) reject(503, 'RUNTIME_UNAVAILABLE');
     charge(instance, now);
     const stateRev = instance.stateRev + 1;
     const item = project({ ...instance, stateRev, current: instance.rule.states.get(to) });
     const response = { ok: true, actionId: `a_${randomBytes(12).toString('hex')}`, item };
-    state.machineRuntime.set(instance.key, { generation: instance.generation, stateRev, state: to });
-    receipts.set(key, { hash, expiresAt: now + limits.receiptTtlMs, response });
+    const previous = state.machineRuntime.get(instance.key)?.lastStep;
+    const lastStep = { principal: principal.kind === 'agent' ? principal.ownerId : principal.userId,
+      from: instance.current.id, to, at: now, stateRev, generation: instance.generation };
+    state.machineRuntime.set(instance.key, { generation: instance.generation, stateRev, state: to, lastStep });
+    rememberReceipt(receipts,key,JSON.stringify([principal.kind,principal.userId,principal.agentId]),
+      {hash,expiresAt:now+limits.receiptTtlMs,response});
     menus.delete(JSON.stringify([slug, node.id, null]));
     menus.delete(JSON.stringify([slug, null, extractNodeChunkId(node)]));
+    // Only new, accepted actions reach here. Include credit in the same WAL batch.
+    onPlay?.({ slug, workId: item.workId, step: lastStep, previous });
     schedulePersist();
     return structuredClone(response);
   }

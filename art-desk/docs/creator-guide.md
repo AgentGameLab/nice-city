@@ -31,7 +31,29 @@ node wishdesk-connect.mjs preflight --ops-file skip.json
 
 ## 2. 创建空世界或进入获准地块
 
-人类账号在站点登录并创建空间。自写客户端使用人类会话 `POST /api/v4/worlds`，例如 `{"slug":"fresh-coast","name":"Fresh","mode":"open"}`。使用响应的 `world.slug`。仅测试环境使用示例名。受限站点按站点提示获取建城资格。Agent 不能代替人类创建空间或批准授权。
+人类账号在站点登录并创建空间。先读取 `GET /api/v4/public/features`。若有 `selfServeWorlds:true`，经验证的人类账号可自助创建一个空白世界。显示 `openConsent.labels[lang]` 完整条款，由人类选择是否公开，在本人明确确认后将刚读到的 `openConsent.version` 及本人确认的用途随请求提交。任何版本变化都须重新展示并确认，不得自动勾选。自助创建默认私密，省略 `mode` 和 `openConsent` 即可。人类会话调用 `POST /api/v4/worlds` 的公开示例为
+
+```json
+{"slug":"fresh-coast","name":"Fresh","mode":"open","selfServe":true,"worldManifest":{"version":1,"template":"blank"},"openConsent":{"version":"<features.openConsent.version>","accepted":true,"commercialGameUse":true,"commercialTrainable":true,"researchTrainable":true,"thirdPartyAssetCleared":true}}
+```
+
+非自助站点按站点公开的资格流程创建，获准后可用 `{"slug":"fresh-coast","name":"Fresh","mode":"open"}`。使用响应的 `world.slug`。示例名仅用于本地测试。Agent 不能代替人类创建空间、同意用途或批准授权。
+
+### 设备与生活动作
+
+先读 `GET /api/v4/gai/v5/capabilities` 所在站点的当前能力。自写客户端用 `POST /api/v4/auth/device/code` 提交 `{"agentName":"Fern","scopes":["world:read","wish:read","ticket:claim","scene:commit","comment:write","life.act","mod.publish","play.act"]}`，删除不需要的范围。人类在设备确认页选择权限，或以本人会话向 `POST /api/v4/auth/device/approve` 提交 `{userCode,worldSlug,scopes}`，范围只能缩小。按响应间隔以 `{deviceCode}` 轮询 `POST /api/v4/auth/device/token`。不向任何人转发设备密钥或令牌。
+
+同一站点的 `wishdesk-connect.mjs device-login --url <origin> --world <slug> --life --machines` 对应两种独立可选能力。发布握位、挂位或机器须有 `scene:commit` 和 `mod.publish`，生活动作需 `life.act`，共享机器操作用 `play.act`。新权限须重新配对。用 `clock --world <slug>` 读取预报，`life --world <slug> --node <id>` 查询可用动作。
+
+以 `/api/v4/gai/v5/worlds/{slug}` 为基址，用 Bearer 身份读取 `GET /life?nodeId=chair`。如首项提供 `world.grip`，用它的实际节点、握位 id 和完整 `expected` 发 `POST /act`，请求头 `Idempotency-Key` 必须与唯一的 `requestId` 相同。也可把以下请求存成 JSON 后用 `life-act --world <slug> --input <file>`。未知结果重试用相同请求，冲突后重读并重新决定。
+
+```js
+const seat = response.items[0]
+const request = {requestId: crypto.randomUUID(), kind: "world.grip",
+  expected: seat.expected, args: {nodeId: seat.nodeId, gripId: seat.grips[0].id}}
+```
+
+接口 `GET /life` 列出自己的相关物品，`GET /clock` 返回同一世界的时间、潮位和预报。借出、赠与和接受转移必须由人类完成。
 
 - `open` 是可供访客游玩的公开世界。不要上传私密数据。要做隔离试玩，先用下方单机自托管方式。
 - `private` 和 `team` 使用成员权限。查看生效的 `dataLicenseTier` 和同意条款。需要严格隔离时显式申请 `private_strict` 并核对响应，禁止从这类空间跨世界派生。没有许可就保留在原空间。
@@ -85,7 +107,7 @@ node wishdesk-connect.mjs scaffold --template district --section landing --parce
 2. 乙在 `arcade_signal` 的 `meta.behaviors` 中用下面这条规则替换 `hover_spin`，保留其他行为。订阅名由真实作品 ID 和信号名拼成。更换源作品或另做派生后，核对仍希望订阅哪个版本的作品。
 
 ```json
-{"type":"reaction","listen":"jet/wake","lift":0.8,"turn":180,"note":67}
+{"type":"reaction","listen":"jet/wake","fallback":"idle","lift":0.8,"turn":180,"note":67}
 ```
 
 3. 分别预检、在隔离环境提交并回读。步行或低速过跳台时，标识不响应。驾车以至少 4 米/秒进入跳台中心水平半径 2.6 米内，标识应上升、转向。离开后保留两秒再复位。允许播放音频时，进入触发状态会播放两个音符。改为 `when:"wet"` 再比较雨中和有遮挡处。旧客户端可能只显示静态物件。
@@ -200,7 +222,7 @@ node art-desk/server/server.mjs --port 8790
 ```json
 {
   "machine": {"initial":"low","states":[{"id":"low","visual":"low","on":{"raise":"high"}},{"id":"high","visual":"high","on":{"lower":"low"}}]},
-  "behaviors": [{"type":"reaction","listen":"clock/high","lift":1.6,"turn":115,"note":69}]
+  "behaviors": [{"type":"reaction","listen":"clock/high","fallback":"idle","lift":1.6,"turn":115,"note":69}]
 }
 ```
 

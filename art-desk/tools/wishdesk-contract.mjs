@@ -300,17 +300,147 @@ export function inspectAssembly(params) {
     cost: { triangles: counts[0], drawCalls: slots.size, dynamicLights: 0 } };
 }
 
+// Life declarations travel with a node, never with an instance or its private custody state.
+export const LIFE_LIMITS = Object.freeze({
+  grips: 6, slots: 8, gripCapacity: 4, items: 6, itemTriangles: 1000, pocketTriangles: 2000,
+  seatSec: 90, renewSec: 30, idleSec: 900, slotDays: 30, defaultDays: 7, loanDays: 7,
+  defaultLoanDays: 3, loanOfferHours: 24, giftOfferHours: 72, recallHours: 24,
+  approvalHours: 72, keyDays: 30, custodyPerMinute: 6,
+  seatPerMinute: 20, actorReceipts: 256, pendingPerSender: 6, pendingPerPair: 2,
+  pendingPerWork: 16, invitesPerDay: 3, cooldownHours: 24, invitationDays: 30,
+  returnDays: 30, returnReceipts: 32,
+});
+export const LIFE_ACTIONS = Object.freeze([
+  'world.grip', 'world.release', 'item.take', 'item.place', 'item.return',
+  'item.lend', 'item.gift', 'item.accept', 'item.decline', 'item.revoke',
+  'slot.grant', 'slot.revoke', 'slot.request',
+]);
+const lifeId = id => typeof id === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(id)
+  && !/^(?:agt|rft|hum|dev|ghp|gho|glpat|sk|pk)_[A-Za-z0-9_-]{8,}$/i.test(id)
+  && !Object.hasOwn(Object.prototype, id) && !['prototype','eval','script','js','code'].includes(id);
+const lifeVec = v => vector(v) && v.every(n => Math.abs(n) <= 1e6);
+const positiveVec = v => lifeVec(v) && v.every(n => n > 0);
+const lifeKeys = (o, fields) => record(o) && Object.keys(o).every(k => fields.includes(k));
+export function validMachineLabels(machine) {
+  if (!machine || !Object.hasOwn(machine,'labels'))return true;
+  if (!record(machine.labels) || !Array.isArray(machine.states))return false;
+  const ids=new Set();
+  for (const state of machine.states) {
+    ids.add(state?.id);
+    if (record(state?.on)) for(const event of Object.keys(state.on))ids.add(event);
+  }
+  return Object.entries(machine.labels).every(([id,map])=>ids.has(id) && record(map) &&
+    Object.keys(map).length>0 && Object.entries(map).every(([locale,word])=>
+      ['en','zh-CN','ja'].includes(locale) && typeof word==='string' && !!word.trim() &&
+      Array.from(word).length<=48 && !/[\p{Cc}\p{Cf}<>]/u.test(word)));
+}
+
+export function inspectLifeNode(node) {
+  const {grips,slots,workId} = node?.meta || {};
+  if (grips == null && slots == null) return null;
+  const fail = field => ({code: field === 'grips' ? 'INVALID_GRIP' : 'INVALID_SLOT',field});
+  const gripFail = fail('grips'), slotFail = fail('slots');
+  if (!text(workId) || node.parent != null || ['terrain','ground'].includes(node.kind)) return grips != null ? gripFail : slotFail;
+  if (grips != null && (!Array.isArray(grips) || !grips.length || grips.length > LIFE_LIMITS.grips)) return gripFail;
+  if (slots != null && (!Array.isArray(slots) || !slots.length || slots.length > LIFE_LIMITS.slots)) return slotFail;
+  const ids = new Set(), wearable = [];
+  for (const g of grips || []) {
+    if (!lifeKeys(g,['id','pose','cap','p','r']) || !lifeId(g.id) || ids.has(g.id) ||
+        !['sit','lie','lean','hold','wear'].includes(g.pose) || !lifeVec(g.p) || !lifeVec(g.r) ||
+        !Number.isInteger(g.cap) || g.cap < 1 || g.cap > LIFE_LIMITS.gripCapacity) return gripFail;
+    ids.add(g.id);
+    if (g.pose === 'hold' || g.pose === 'wear') wearable.push(g.pose);
+  }
+  for (const s of slots || []) {
+    if (!lifeKeys(s,['id','p','size','max','ttlSec','accepts','policy']) || !lifeId(s.id) || ids.has(s.id) ||
+        !lifeVec(s.p) || !positiveVec(s.size) || !Number.isSafeInteger(s.max) || s.max < 1 ||
+        !['open','key','approve'].includes(s.policy) || !Array.isArray(s.accepts) || !s.accepts.length ||
+        !s.accepts.every(k => ['hold','wear'].includes(k)) || new Set(s.accepts).size !== s.accepts.length ||
+        (s.ttlSec !== undefined && (!Number.isInteger(s.ttlSec) || s.ttlSec < 86400 ||
+          s.ttlSec > LIFE_LIMITS.slotDays * 86400))) return slotFail;
+    ids.add(s.id);
+  }
+  let portable = null;
+  if (wearable.length) {
+    const size = node.params?.size, scale = node.transform?.s ?? node.transform?.scale ?? [1,1,1];
+    if (node.kind !== 'box' || !positiveVec(size) || !positiveVec(scale) ||
+        wearable.length !== grips.length || grips.some(g => g.cap !== 1) || slots != null) return gripFail;
+    const triangles = node.params?.pack === undefined ? BUILTIN_KIND_BUDGETS.box.triangles : inspectAssembly(node.params).cost?.triangles;
+    if (!Number.isSafeInteger(triangles) || triangles > LIFE_LIMITS.itemTriangles) return gripFail;
+    portable = { poses:wearable, triangles, size:size.map((n,i)=>n*scale[i]) };
+  }
+  return {grips:grips || [],slots:slots || [],portable};
+}
+
+// Server calls this on the final, complete set of touched works. Local preflight can
+// only check the supplied parcel and does not pretend to know about distant nodes.
+export function checkLifeCounts(nodes) {
+  const totals = new Map(), errors = [];
+  let i = -1;
+  for (const node of nodes) {
+    ++i;
+    const meta = node?.meta;
+    if (meta?.grips == null && meta?.slots == null) continue;
+    const parsed = inspectLifeNode(node);
+    const totalsForWork = totals.get(meta.workId) || {grips:0,slots:0};
+    if (parsed.code) errors.push(issue(parsed.code,['nodes',String(i),'meta',parsed.field]));
+    else for (const field of ['grips','slots']) {
+      totalsForWork[field] += parsed[field].length;
+      if (totalsForWork[field] > LIFE_LIMITS[field]) errors.push(issue(field === 'grips' ? 'INVALID_GRIP' : 'INVALID_SLOT',
+        ['nodes',String(i),'meta',field],{limit:LIFE_LIMITS[field], actual:totalsForWork[field]}));
+    }
+    totals.set(meta.workId,totalsForWork);
+  }
+  return errors;
+}
+
+export const SIGNAL_LIMITS = Object.freeze({ emit: 4, listen: 8, perSecond: 2 });
+export const SIGNAL_FALLBACKS = Object.freeze(['idle', 'active']);
+const signalName = /^[a-zA-Z0-9_.-]{1,80}$/;
+
+// Declarations, never observed visitor activity, determine a work's budget.
+export function checkSignalCounts(nodes) {
+  const totals = new Map(), errors = [];
+  let i = -1;
+  for (const node of nodes) {
+    ++i;
+    const meta = node?.meta;
+    if (!Array.isArray(meta?.behaviors)) continue;
+    for (const rule of meta.behaviors) {
+      if (rule?.type !== 'reaction' || (rule.emit == null && rule.listen == null)) continue;
+      const path = ['nodes', String(i), 'meta', 'behaviors'];
+      if (typeof meta.workId !== 'string' || !meta.workId || (rule.emit != null && !signalName.test(meta.workId))) {
+        errors.push(issue('INVALID_SIGNAL_BINDING', path));
+        continue;
+      }
+      const count = totals.get(meta.workId) || { emit: new Set(), listen: 0 };
+      if (rule.emit != null) count.emit.add(rule.emit);
+      if (rule.listen != null) count.listen++;
+      totals.set(meta.workId, count);
+      for (const [key, actual] of [['emit', count.emit.size], ['listen', count.listen]]) {
+        if (actual > SIGNAL_LIMITS[key]) {
+          errors.push(issue('SIGNAL_' + key.toUpperCase() + '_LIMIT_EXCEEDED', path, { limit: SIGNAL_LIMITS[key], actual }));
+        }
+      }
+    }
+  }
+  return errors;
+}
+
 export function normalizeReaction(value) {
   if (!value || value.type !== 'reaction') return null;
   const b = { type: 'reaction' };
-  const signal = /^[a-zA-Z0-9_.-]{1,80}$/;
   if (value.listen !== undefined) {
     const path = typeof value.listen === 'string' && value.listen.split('/');
-    if (!path || path.length !== 2 || !path.every(part => signal.test(part)) || value.emit !== undefined) return null;
+    if (!path || path.length !== 2 || !path.every(part => signalName.test(part)) || value.emit !== undefined) return null;
     b.listen = value.listen;
+    // Old stored scenes and compensating edits predate explicit fallback.
+    b.fallback = value.fallback === undefined ? 'idle' : value.fallback;
+    if (!SIGNAL_FALLBACKS.includes(b.fallback)) return null;
   } else {
+    if (value.fallback !== undefined) return null;
     if (value.emit !== undefined) {
-      if (typeof value.emit !== 'string' || !signal.test(value.emit)) return null;
+      if (typeof value.emit !== 'string' || !signalName.test(value.emit)) return null;
       b.emit = value.emit;
     }
     b.when = value.when ?? 'near';
@@ -330,7 +460,7 @@ export function normalizeReaction(value) {
   return b;
 }
 
-export function validateOpsBatchPayload(payload, rawByteLength) {
+export function validateOpsBatchPayload(payload, rawByteLength, { legacyRevert = false } = {}) {
   if (rawByteLength > MAX_BYTES) {
     const code = 'PAYLOAD_TOO_LARGE';
     return { ok: false, status: 413, code, errors: [issue(code, [], { limit: MAX_BYTES })] };
@@ -360,6 +490,9 @@ export function validateOpsBatchPayload(payload, rawByteLength) {
         const b = value[i];
         if (b?.type !== 'reaction') continue;
         if (found || !normalizeReaction(b)) errors.push(issue('INVALID_REACTION', [...snapshotPath(path), String(i)]));
+        else if (b.listen !== undefined && b.fallback === undefined && !legacyRevert) {
+          errors.push(issue('LISTEN_FALLBACK_REQUIRED', [...snapshotPath(path), String(i), 'fallback']));
+        }
         found = true;
       }
     });
@@ -482,6 +615,11 @@ export function validateSceneGeometry(scene, options = {}, assets = null) {
     return { ok: false, errors: [issue('INVALID_SCENE', ['nodes'])], stats };
   }
   const nodes = scene.nodes;
+  errors.push(...checkLifeCounts(nodes));
+  errors.push(...checkSignalCounts(nodes));
+  nodes.forEach((node,i)=>{
+    if(!validMachineLabels(node?.meta?.machine)) errors.push(issue('INVALID_MACHINE',['nodes',String(i),'meta','machine','labels']));
+  });
   stats.nodes = nodes.length;
   let checkParcels = options?.enforceParcelBudget === true;
   if (!checkParcels && options?.enforceParcelBudget !== false) {
