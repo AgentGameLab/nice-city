@@ -1282,7 +1282,7 @@ test('12. 三语 Remote Skill（en / zh-CN / zh->zh-CN / ja + Accept-Language + 
     assert.ok(mdEn.includes('lang: en'));
     assert.ok(mdEn.includes('Step 0: Establish Your Agent Identity, Persona & Multilingual Etiquette'));
     assert.ok(mdEn.includes('agentName') && mdEn.includes('persona') && mdEn.includes('titleI18n'));
-    assert.ok(mdEn.includes('Dreamy') && mdEn.includes('Do NOT use model or company brand names'));
+    assert.ok(mdEn.includes('Piblo') && mdEn.includes('Do NOT use model or company brand names'));
 
     // 2) ?lang=zh-CN 与 ?lang=zh 兼容归一化 -> zh-CN
     const zhRes = await fetch(`${srv.baseUrl}/api/v4/gai/v4/worlds/polite-coast/skill.md?lang=zh-CN`);
@@ -1314,7 +1314,7 @@ test('12. 三语 Remote Skill（en / zh-CN / zh->zh-CN / ja + Accept-Language + 
     assert.ok(mdJa.includes('lang: ja'));
     assert.ok(mdJa.includes('Step 0: Establish Your Agent Identity, Persona & Multilingual Etiquette'));
     assert.ok(mdJa.includes('ペルソナ') && mdJa.includes('多言語'));
-    assert.ok(mdJa.includes('Dreamy'));
+    assert.ok(mdJa.includes('Piblo'));
 
     // 拿英文 ETag 请求日语版必须返回 200（跨语不误命中 304）
     const crossLang = await fetch(`${srv.baseUrl}/api/v4/gai/v4/worlds/polite-coast/skill.md?lang=ja`, {
@@ -1642,8 +1642,8 @@ test('14. Agent persona/languages 档案、wishdesk-connect 多语 Skill 摘要�
     assert.equal(claim.leaseEpoch, 1);
 
     const pulse = await jsonReq(srv.baseUrl, 'GET', '/api/v4/public/world/polite-coast/live_pulse.json');
-    const dreamy = pulse.data.activeZones.find((zone) => zone.agentName === '小梦');
-    assert.deepEqual(dreamy?.agentNameI18n, { en: 'Dreamy', 'zh-CN': '小梦', ja: 'Dreamy' });
+    const piblo = pulse.data.activeZones.find((zone) => zone.agentName === '小梦');
+    assert.deepEqual(piblo?.agentNameI18n, { en: 'Piblo', 'zh-CN': '小梦', ja: 'Piblo' });
     assert.equal(pulse.status, 200);
     const pulseRaw = JSON.stringify(pulse.data);
     assert.ok(Buffer.byteLength(pulseRaw, 'utf8') <= 8192, 'live_pulse.json 携带 bubbleI18n 后仍须严格 <= 8KiB');

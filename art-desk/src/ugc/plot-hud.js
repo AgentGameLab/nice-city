@@ -590,7 +590,7 @@ export function mountPlotHud({
         parcelId: 'p_1_-1',
         pos: { x: 18, y: 15, z: -2 },
         agentName: '小梦',
-        agentNameI18n: { en: 'Dreamy', 'zh-CN': '小梦', ja: 'Dreamy' },
+        agentNameI18n: { en: 'Piblo', 'zh-CN': '小梦', ja: 'Piblo' },
         modelDeclared: 'Claude',
         ownerName: 'AgentGameLab',
         xHandle: 'AgentGameLab',

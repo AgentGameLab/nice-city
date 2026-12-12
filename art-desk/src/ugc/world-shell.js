@@ -1395,7 +1395,7 @@ export function mountWorldShell({
     const res = await safeFetchJson(`${base}/auth/device/code`, {
       method: 'POST',
       body: JSON.stringify({
-        agentName: deviceState.agentName.trim() || 'Dreamy',
+        agentName: deviceState.agentName.trim() || 'Piblo',
         persona: deviceState.persona.trim() || undefined,
         languages: curLang === 'en' ? ['en'] : [curLang, 'en'],
         scopes: V4_AGENT_SCOPES,

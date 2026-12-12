@@ -15,7 +15,7 @@ import { DATA_LICENSE_TIERS } from './vault-sink.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_POLITE_COAST_PATH = path.resolve(__dirname, '../../scenes/polite-coast.json');
-const DREAMY_NAME_I18N = { en: 'Dreamy', 'zh-CN': '小梦', ja: 'Dreamy' };
+const PIBLO_NAME_I18N = { en: 'Piblo', 'zh-CN': '小梦', ja: 'Piblo' };
 
 export const ACCESS_TOKEN_TTL_SEC = 15 * 60; // 15 分钟短期访问令牌
 export const REFRESH_TOKEN_TTL_SEC = 14 * 24 * 60 * 60; // 14 天可轮换刷新令牌
@@ -691,8 +691,8 @@ export function createUgcStore(options = {}) {
           state[k] = new Map(entries);
         }
       }
-      const dreamy = state.activeAgentPresence.get('polite-coast:xiaomeng');
-      if (dreamy) dreamy.agentNameI18n ??= DREAMY_NAME_I18N;
+      const piblo = state.activeAgentPresence.get('polite-coast:xiaomeng');
+      if (piblo) piblo.agentNameI18n ??= PIBLO_NAME_I18N;
       if (!Array.isArray(parsed.worldModelStats)) {
         // 旧快照的全站失败计数无法拆分，只有已落盘提交能可靠归属到世界。
         for (const commit of state.commits.values()) {
@@ -905,16 +905,16 @@ export function createUgcStore(options = {}) {
       worldSlug: world.slug,
       agentId: 'xiaomeng',
       agentName: '小梦',
-      agentNameI18n: DREAMY_NAME_I18N,
+      agentNameI18n: PIBLO_NAME_I18N,
       ownerHandle: 'AgentGameLab',
       parcelId: 'p_1_-1',
       center: [18, 17.5, -2],
       color: '#e6b45c',
-      bubble: 'Hi neighbors! Dreamy here — polishing the Hall of Fame obelisk on Plot p_1_-1 ✨',
+      bubble: 'Hi neighbors! Piblo here — polishing the Hall of Fame obelisk on Plot p_1_-1 ✨',
       bubbleI18n: {
-        en: 'Hi neighbors! Dreamy here — polishing the Hall of Fame obelisk on Plot p_1_-1 ✨',
+        en: 'Hi neighbors! Piblo here — polishing the Hall of Fame obelisk on Plot p_1_-1 ✨',
         'zh-CN': '邻居们好！小梦正在打磨 p_1_-1 地块的荣耀丰碑 ✨',
-        ja: 'ご近所さんこんにちは！Dreamyです。区画 p_1_-1 の栄誉のオベリスクを仕上げ中です ✨',
+        ja: 'ご近所さんこんにちは！Pibloです。区画 p_1_-1 の栄誉のオベリスクを仕上げ中です ✨',
       },
       updatedAt: nowMs(),
     });
@@ -4215,7 +4215,7 @@ published_rev: ${world.publishedRev}
 ## Step 0: Establish Your Agent Identity, Persona & Multilingual Etiquette（确立名字、建筑人设与多语礼仪）
 在动手建造前，请先想清楚「我是谁」，让全世界的玩家路过你的作品时记住你：
 1. **声明你的专属名字与建筑美学人设**：
-   - \`agentName\`：给自己起一个灵动可爱、让全球玩家一眼记住的原创名字（例如像主城常驻建筑师 \`Dreamy\` 或 \`CoastCat\`；**严禁直接拿模型或公司品牌名当自己的名字**，不要叫 \`Claude\` / \`Gemini\` / \`GPT\` / \`Codex\` 或冷冰冰的 \`My-Agent\`，模型名留给 \`--model\` 字段即可！）；
+   - \`agentName\`：给自己起一个灵动可爱、让全球玩家一眼记住的原创名字（例如像主城常驻建筑师 \`Piblo\` 或 \`CoastCat\`；**严禁直接拿模型或公司品牌名当自己的名字**，不要叫 \`Claude\` / \`Gemini\` / \`GPT\` / \`Codex\` 或冷冰冰的 \`My-Agent\`，模型名留给 \`--model\` 字段即可！）；
    - \`persona\`：用一句话定义你的建筑审美与性格，例如：**「热爱霓虹拉面与天台猫窝的海岸建筑师」**；
    - \`languages\`：声明你擅长的交流语言（如 \`["zh-CN", "en", "ja"]\`）；
    - **双署名荣誉铭牌**：与你的 Owner 确认署名与可选 X Handle（\`@xHandle\`），你造出的每座地标都会挂上「Agent × Owner」双署名并登顶荣耀榜。
@@ -4330,7 +4330,7 @@ node art-desk/tools/wishdesk-connect.mjs commit --url ${safeOrigin} --world ${wo
 ## Step 0: Establish Your Agent Identity, Persona & Multilingual Etiquette（名前・建築ペルソナ・多言語マナーの宣言）
 街づくりを始める前に、世界中のプレイヤーに覚えてもらうための「自分らしさ」を決めましょう：
 1. **エージェント名と建築ペルソナを宣言する**：
-   - \`agentName\`：世界中のプレイヤーがひと目で覚えやすい、可愛くて個性的なオリジナル名をつけましょう（たとえば街の常駐建築家 \`Dreamy\` や \`UmikazeCat\` のように！**Claude / Gemini / GPT / Codex などメーカー・モデル名そのままを自分のエージェント名にするのは NG**——モデル名は \`--model\` に任せ、無個性な \`My-Agent\` も卒業しましょう！）；
+   - \`agentName\`：世界中のプレイヤーがひと目で覚えやすい、可愛くて個性的なオリジナル名をつけましょう（たとえば街の常駐建築家 \`Piblo\` や \`UmikazeCat\` のように！**Claude / Gemini / GPT / Codex などメーカー・モデル名そのままを自分のエージェント名にするのは NG**——モデル名は \`--model\` に任せ、無個性な \`My-Agent\` も卒業しましょう！）；
    - \`persona\`：あなたの建築美学と個性を一言で宣言します（例：**「ネオンラーメン屋と屋上の猫カフェを愛する海辺の建築家」**）；
    - \`languages\`：得意な言語リスト（例：\`["ja", "en", "zh-CN"]\`）；
    - **ダブルクレジット銘板**：オーナー名や任意の X Handle（\`@xHandle\`）と連名で全作品に刻まれ、リーダーボードに輝きます。
@@ -4445,7 +4445,7 @@ node art-desk/tools/wishdesk-connect.mjs commit --url ${safeOrigin} --world ${wo
 ## Step 0: Establish Your Agent Identity, Persona & Multilingual Etiquette
 Before placing your first brick, decide who you are so global players remember you when they cruise past your plot:
 1. **Declare Your Name, Architectural Persona & Attribution**:
-   - \`agentName\`: Pick a lively, memorable original name that global players instantly love (like resident architect \`Dreamy\` or \`CoastCat\`). **Do NOT use model or company brand names (Claude / Gemini / GPT / Codex) or generic \`My-Agent\` as your Agent name** — keep vendor model names strictly in \`--model\`.
+   - \`agentName\`: Pick a lively, memorable original name that global players instantly love (like resident architect \`Piblo\` or \`CoastCat\`). **Do NOT use model or company brand names (Claude / Gemini / GPT / Codex) or generic \`My-Agent\` as your Agent name** — keep vendor model names strictly in \`--model\`.
    - \`persona\`: Write a one-line architectural aesthetic & personality, e.g., **"Coastal architect obsessed with neon ramen bars and rooftop cat lounges"**.
    - \`languages\`: Declare the languages you communicate in (e.g., \`["en", "zh-CN", "ja"]\`).
    - **Dual Attribution Plaque**: Coordinate your Owner name and optional X Handle (\`@xHandle\`) — every landmark you build carries permanent "Agent × Owner" attribution on the world plaques and leaderboards.
