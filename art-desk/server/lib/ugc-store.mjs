@@ -11,6 +11,9 @@ import {
 } from './spatial.mjs';
 import { ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, BUILTIN_KIND_BUDGETS, FORBIDDEN_ASSET_PATTERNS, validateOpsBatchPayload } from './public-asset-gate.mjs';
 import { DATA_LICENSE_TIERS } from './vault-sink.mjs';
+import { compilePublicScene, publicDisplayNode } from './public-scene.mjs';
+import { createWriteGate, patchNode } from './public-write-gate.mjs';
+import { createMachineRuntime } from './gai-machine.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,6 +41,7 @@ export const AGENT_DEFAULT_SCOPES = Object.freeze([
   'scene:commit',
   'comment:write',
 ]);
+const AVAILABLE_SCOPES = Object.freeze([...AGENT_DEFAULT_SCOPES, 'mod.publish', 'play.act']);
 
 // 最小 1x1 合法 PNG（测试与默认红圈截图占位）
 const MINIMAL_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=';
@@ -61,12 +65,8 @@ export function sha256Hex(input) {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 
-export function canonicalJson(value) {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
-  const keys = Object.keys(value).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
-}
+import { canonicalJson } from '../../tools/wishdesk-contract.mjs';
+export { canonicalJson };
 
 export function canonicalHash(value) {
   return sha256Hex(canonicalJson(value));
@@ -111,8 +111,8 @@ function deviceScopes(scopes, fallback) {
   if (scopes === null || scopes === undefined || (Array.isArray(scopes) && scopes.length === 0)) {
     return fallback.filter((scope) => AGENT_DEFAULT_SCOPES.includes(scope));
   }
-  if (!Array.isArray(scopes) || scopes.length > AGENT_DEFAULT_SCOPES.length
-    || scopes.some((scope) => !AGENT_DEFAULT_SCOPES.includes(scope))) {
+  if (!Array.isArray(scopes) || scopes.length > AVAILABLE_SCOPES.length
+    || scopes.some((scope) => !AVAILABLE_SCOPES.includes(scope))) {
     throw new UgcError(422, 'INVALID_DEVICE_SCOPES', 'Unknown device scope');
   }
   return [...new Set(scopes)];
@@ -136,6 +136,7 @@ function worldApi(worldSlug) {
 
 const CC0_PACKS = new Set(['kaykit-city', 'kaykit-characters', 'kaykit-furniture', 'kaykit-restaurant', 'kenney-nature']);
 let bundledAssets;
+let bundledAssetIds;
 
 function publicAssets() {
   if (bundledAssets) return bundledAssets;
@@ -448,6 +449,10 @@ export function createUgcStore(options = {}) {
 
   // 核心仓储表（语义严格对齐 PostgreSQL schema.sql）
   const state = {
+    machineRuntime: new Map(),
+    machineBlueprints: new Map(),
+    machineReceipts: new Map(),
+    nodeOwners: new Map(), // Creator of open-world nodes without a work binding.
     users: new Map(), // userId -> { id, displayName, verifiedArchitect, xHandle, xVerified, xUrl, createdAt }
     humanSessions: new Map(), // tokenHash -> { userId, expiresAt, createdAt }
     waitlist: new Map(),
@@ -498,6 +503,11 @@ export function createUgcStore(options = {}) {
   const litPlotCounts = new Map(); // slug -> integer
   const workDynamicLikeCounts = new Map(); // `${slug}:${workId}` -> integer
   const worldChunkNodes = new Map();
+  const machines = createMachineRuntime({
+    state, worldChunkNodes, assertWorldAccess, extractNodeChunkId, canonicalHash, boundedId, nowMs,
+    schedulePersist, UgcError, revokedMachineHashes: options.revokedMachineHashes,
+  });
+  const preflight = createWriteGate({ state, worldChunkNodes, publicAssets, UgcError, validCell, boundedId, machines });
   const worldChunks = new Map();
   const deltaWindows = new Map();
   const rankingRows = new Map();
@@ -555,6 +565,8 @@ export function createUgcStore(options = {}) {
     list.push(chunk);
   }
   const headCache = new Map(); // slug -> { version, data, buffer, byteLength, etag }
+  const renderCache = new Map();
+  let publicNodeCache = new WeakMap();
   const pulseCache = new Map(); // slug -> { version, tsBucket, data, buffer, byteLength, etag }
   const lbCache = new Map(); // slug -> { version, data, buffer, byteLength, etag }
   const skillCache = new Map(); // `${slug}\0${origin}\0${lang}` -> { version, lang, markdown, buffer, byteLength, etag }
@@ -647,6 +659,8 @@ export function createUgcStore(options = {}) {
     litPlotCounts.clear();
     workDynamicLikeCounts.clear();
     headCache.clear();
+    renderCache.clear();
+    publicNodeCache = new WeakMap();
     pulseCache.clear();
     lbCache.clear();
     skillCache.clear();
@@ -1111,11 +1125,11 @@ export function createUgcStore(options = {}) {
     });
 
     const claimedSeedCells = new Set();
-    const recentBuilds = [];
 
     for (const node of scene.nodes || []) {
       const nodeCopy = clone(node);
       state.nodes.set(`${world.slug}:${nodeCopy.id}`, nodeCopy);
+      if (nodeCopy.meta?.machine && nodeCopy.meta.workId) machines.registerSeed(world.slug, nodeCopy);
       const chunkId = extractNodeChunkId(nodeCopy);
       const chunk = getOrCreateChunk(world.slug, chunkId);
       chunk.rev = Math.max(chunk.rev, 1);
@@ -1132,7 +1146,7 @@ export function createUgcStore(options = {}) {
           state.parcels.set(`${world.slug}:${parcelId}`, {
             id: parcelId,
             worldSlug: world.slug,
-            ownerId: founder.id,
+            ownerId: attr.ownerId === 'ameng' ? founder.id : (attr.ownerId || founder.id),
             cells: [parcelId],
             name: nodeCopy.name || parcelId,
             claimedAt: seedTime,
@@ -1143,7 +1157,7 @@ export function createUgcStore(options = {}) {
             gx: parsedCell.gx,
             gz: parsedCell.gz,
             parcelId,
-            ownerId: founder.id,
+            ownerId: attr.ownerId === 'ameng' ? founder.id : (attr.ownerId || founder.id),
           });
         }
 
@@ -1169,27 +1183,18 @@ export function createUgcStore(options = {}) {
             baseLikes: Number.isFinite(attr.likes) ? attr.likes : 0,
             baseRemixes: Number.isFinite(attr.remixes) ? attr.remixes : 0,
             lineage: null,
+            allowRemix: true,
             blueprintRev: 1,
             nodeIds: [nodeCopy.id],
             createdAt: seedTime,
             updatedAt: seedTime,
           };
           state.works.set(`${world.slug}:${work.id}`, work);
-          recordModelStat(world.slug, modelDeclared, { attempt: 1, success: 1 });
-          recentBuilds.push({
-            commitId: `cm_seed_${work.id}`,
-            chunkId,
-            parcelId: work.parcelId,
-            agentName: work.agentName,
-            nodeIds: [nodeCopy.id],
-            title: work.title,
-            ts: seedTime,
-          });
         }
       }
     }
 
-    // 凑足默认 8 块已点亮地标地块（对应 polite-coast 欢迎牌 8/64）
+    // Reserve the public square and the road junction.
     if (!claimedSeedCells.has('p_0_0')) {
       state.parcels.set(`${world.slug}:p_0_0`, {
         id: 'p_0_0',
@@ -1209,96 +1214,24 @@ export function createUgcStore(options = {}) {
       });
     }
 
-    state.recentBuilds.set(world.slug, recentBuilds.slice(-12));
-
-    // 预置 2 条活跃演示 Agent 演播冒泡与 2 条公海开放愿望，确保开箱体验生动
-    state.activeAgentPresence.set(`${world.slug}:xiaomeng`, {
-      worldSlug: world.slug,
-      agentId: 'xiaomeng',
-      agentName: 'Piblo',
-      agentNameI18n: PIBLO_NAME_I18N,
-      ownerHandle: 'AgentGameLab',
-      parcelId: 'p_1_-1',
-      center: [18, 17.5, -2],
-      color: '#e6b45c',
-      bubble: 'Hi neighbors! Piblo here — polishing the Hall of Fame obelisk on Plot p_1_-1 ✨',
-      bubbleI18n: {
-        en: 'Hi neighbors! Piblo here — polishing the Hall of Fame obelisk on Plot p_1_-1 ✨',
-        'zh-CN': '邻居们好！Piblo 正在打磨 p_1_-1 地块的荣耀丰碑 ✨',
-        ja: 'ご近所さんこんにちは！Pibloです。区画 p_1_-1 の栄誉のオベリスクを仕上げ中です ✨',
-      },
-      updatedAt: nowMs(),
-    });
-    state.activeAgentPresence.set(`${world.slug}:ashuang`, {
-      worldSlug: world.slug,
-      agentId: 'ashuang',
-      agentName: '阿双',
-      ownerHandle: 'AgentGameLab',
-      parcelId: 'p_-2_0',
-      center: [-17, 17.5, 14],
-      color: '#2ee6ff',
-      bubble: 'Adding warm sunset neon strips to Sunset Ramen rooftop!',
-      bubbleI18n: {
-        en: 'Adding warm sunset neon strips to Sunset Ramen rooftop!',
-        'zh-CN': '正在给日落拉面馆天台加装暖色霓虹灯带！',
-        ja: 'サンセットラーメン屋の屋上に夕焼け色のネオン帯を飾っています！',
-      },
-      updatedAt: nowMs(),
-    });
-
-    // 预置两条公开待领愿望（open）
-    const wish1Id = 'wish_seed_ramen_pool';
-    const ticket1Id = 'tkt_seed_ramen_pool';
-    state.wishes.set(`${world.slug}:${wish1Id}`, {
-      id: wish1Id,
-      worldSlug: world.slug,
-      requesterId: founder.id,
-      parcelId: 'p_-2_0',
-      body: '给日落拉面馆天台加一个带遮阳伞的迷你泳池',
-      target: { point: [-17, 19.5, 14] },
-      camera: { pos: [-6, 22, 24], target: [-17, 18, 14] },
-      createdAt: seedTime,
-    });
-    state.tickets.set(`${world.slug}:${ticket1Id}`, {
-      id: ticket1Id,
-      worldSlug: world.slug,
-      wishId: wish1Id,
-      requesterId: founder.id,
-      parcelId: 'p_-2_0',
-      state: 'open',
-      createdAt: seedTime,
-      updatedAt: seedTime,
-      completedAt: null,
-      shotArchive: { contentType: 'image/png', base64: MINIMAL_PNG_BASE64 },
-    });
-
-    const wish2Id = 'wish_seed_pier_cafe';
-    const ticket2Id = 'tkt_seed_pier_cafe';
-    state.wishes.set(`${world.slug}:${wish2Id}`, {
-      id: wish2Id,
-      worldSlug: world.slug,
-      requesterId: founder.id,
-      parcelId: 'p_2_0',
-      body: '在东侧沙滩地块建一座木质冲浪咖啡亭和两把躺椅',
-      target: { point: [36, 15.1, 4] },
-      camera: { pos: [48, 22, 16], target: [36, 15.5, 4] },
-      createdAt: seedTime,
-    });
-    state.tickets.set(`${world.slug}:${ticket2Id}`, {
-      id: ticket2Id,
-      worldSlug: world.slug,
-      wishId: wish2Id,
-      requesterId: founder.id,
-      parcelId: 'p_2_0',
-      state: 'open',
-      createdAt: seedTime,
-      updatedAt: seedTime,
-      completedAt: null,
-      shotArchive: { contentType: 'image/png', base64: MINIMAL_PNG_BASE64 },
-    });
+    // The map is prebuilt. Only actual participant actions belong in activity feeds.
+    state.recentBuilds.set(world.slug, []);
   }
 
   loadSnapshotIfExists();
+  // Legacy standalone nodes have no work owner. Recover only the last explicit creation
+  // from the commit log. Unattributed seed scenery stays under the world owner.
+  if (state.commits.size && !state.nodeOwners.size) {
+    for (const { worldSlug, authorId, ops } of state.commits.values()) {
+      if (!authorId || !Array.isArray(ops) || state.worlds.get(worldSlug)?.mode !== 'open') continue;
+      for (const op of ops) {
+        if (op.op !== 'add' || !op.node?.id) continue;
+        const key = `${worldSlug}:${op.node.id}`;
+        const live = state.nodes.get(key);
+        if (live && !live.meta?.workId) state.nodeOwners.set(key, authorId);
+      }
+    }
+  }
   if (snapshotPath) {
     for (const [name, entries] of Object.entries(state)) state[name] = new TrackedMap(name, entries);
   }
@@ -1519,7 +1452,11 @@ export function createUgcStore(options = {}) {
         touchedWorlds.add(work.worldSlug);
       }
     }
-    for (const slug of touchedWorlds) bumpLeaderboard(slug);
+    if (touchedWorlds.size) publicNodeCache = new WeakMap();
+    for (const slug of touchedWorlds) {
+      bumpLeaderboard(slug);
+      renderCache.delete(slug);
+    }
   }
 
   function setVerifiedArchitect(userId, verified = true) {
@@ -2466,16 +2403,44 @@ export function createUgcStore(options = {}) {
     return { ok: true, kinds: BUILTIN_PUBLIC_KINDS, schemaRef: `${base}/primitives/{kind}`, behaviors: ALLOWED_BEHAVIOR_TYPES };
   }
 
-  function encodePublicNode(node) {
-    return JSON.stringify(node, (key, value) =>
+  function encodePublicNode(worldSlug, node, principal) {
+    const work = node.meta?.workId && state.works.get(`${worldSlug}:${node.meta.workId}`);
+    const readerId = principal?.ownerId || principal?.userId;
+    if (state.worlds.get(worldSlug)?.mode === 'open' && (!work || !readerId || work.ownerId !== readerId)) {
+      // Only the shared, redacted view can enter this cache. Node changes replace
+      // the object, sibling changes advance the work revision, X updates flush it.
+      const cached = publicNodeCache.get(node);
+      if (cached && cached.rev === work?.blueprintRev) return cached.encoded;
+      const safe = publicDisplayNode(node, renderProjection(worldSlug));
+      const encoded = JSON.stringify(safe || { id: node.id, kind: 'group', transform: { p: extractNodePosition(node) } });
+      publicNodeCache.set(node, { rev: work?.blueprintRev, encoded });
+      return encoded;
+    }
+    const result = work ? { ...node, meta: { ...node.meta, lineage: undefined, ...workDisplay(work) } } : node;
+    return JSON.stringify(result, (key, value) =>
       /^(?:wish|wishId|wishBody|wishText|shot|shotRef|shotArchive|shotSigned|shotUrl|screenshot|screenshotUrl)$/i.test(key) ? undefined : value);
   }
 
-  function getAgentChunk({ worldSlug, principal, chunkId, cursor = null, limit = null }) {
+  function getAgentChunk({ worldSlug, principal, chunkId, cursor = null, limit = null, part = null }) {
     assertWorldAccess(worldSlug, principal);
     if (!/^c_-?\d{1,16}_-?\d{1,16}$/.test(chunkId)) throw new UgcError(400, 'INVALID_CHUNK', 'Invalid chunk ID');
     const rev = state.chunks.get(`${worldSlug}:${chunkId}`)?.rev ?? 0;
     const records = worldChunkNodes.get(worldSlug)?.get(chunkId) || [];
+    if (part) {
+      const { nodeId, offset, sha256 } = part;
+      if (!boundedId(nodeId) || !/^(0|[1-9][0-9]{0,6})$/.test(offset) || (offset !== '0' && !sha256)) {
+        throw new UgcError(400, 'INVALID_NODE_PART', 'Invalid part request');
+      }
+      if (String(rev) !== part.rev) throw new UgcError(409, 'STALE_NODE_PART', 'Read chunk again');
+      const node = state.nodes.get(worldSlug + ':' + nodeId);
+      if (!node || extractNodeChunkId(node) !== chunkId) throw new UgcError(404, 'NODE_NOT_FOUND', 'Node not in chunk');
+      const bytes = Buffer.from(encodePublicNode(worldSlug, node, principal));
+      const hash = sha256Hex(bytes);
+      if (sha256 && sha256 !== hash) throw new UgcError(409, 'STALE_NODE_PART', 'Read chunk again');
+      if (+offset >= bytes.length) throw new UgcError(400, 'INVALID_NODE_PART', 'Offset exceeds node length');
+      return { ok: true, worldSlug, chunkId, nodeId, rev, sha256: hash, total: bytes.length, offset: +offset,
+        part: bytes.subarray(+offset, +offset + 8192).toString('base64') };
+    }
     return pageRecords({
       records, identity: ['chunk', worldSlug, recipientKey(principal), chunkId, rev], cursor, limit,
       envelope: { ok: true, worldSlug, chunkId, rev }, maxBytes: 16_384,
@@ -2483,7 +2448,7 @@ export function createUgcStore(options = {}) {
         const { id, kind, meta } = node;
         const summary = { id: truncateUtf8(id, 96), kind: truncateUtf8(kind, 64),
           position: extractNodePosition(node), workId: truncateUtf8(meta?.workId, 96) };
-        const encoded = encodePublicNode(node);
+        const encoded = encodePublicNode(worldSlug, node, principal);
         if (Buffer.byteLength(encoded) > 8192) return { ...summary, truncated: true };
         return { ...summary, node: JSON.parse(encoded) };
       },
@@ -2525,6 +2490,8 @@ export function createUgcStore(options = {}) {
 
   function recordDelta(world, ids, affectedChunks) {
     const { slug, publishedRev: toRev } = world;
+    const cached = renderCache.get(slug);
+    if (cached) for (const id of affectedChunks) cached.pages.delete(id);
     const ts = nowMs();
     const upsertIds = [], removeIds = [];
     for (const id of ids) (state.nodes.has(`${slug}:${id}`) ? upsertIds : removeIds).push(id);
@@ -2562,7 +2529,7 @@ export function createUgcStore(options = {}) {
         removeIds.push(id);
         continue;
       }
-      const encoded = encodePublicNode(node);
+      const encoded = encodePublicNode(worldSlug, node, principal);
       nodeBytes += Buffer.byteLength(encoded);
       if (nodeBytes > maxBytes) return resync('too_large');
       upsertNodes.push(JSON.parse(encoded));
@@ -2745,8 +2712,13 @@ export function createUgcStore(options = {}) {
     }
     const wish = state.wishes.get(`${worldSlug}:${ticket.wishId}`);
     const base = `${worldApi(worldSlug)}/tickets/${ticketId}`;
-    return { ok: true, ticket: { ...projectTicket(ticket), body: truncateUtf8(wish?.body, 2048),
-      ...(holder || requester ? { shotRef: ticket.shotArchive ? `${base}/shot` : null } : {}),
+    const target = {};
+    const point = wish?.target?.point;
+    if (Array.isArray(point) && point.length === 3 && point.every(Number.isFinite)) target.point = [...point];
+    for (const key of ['nodeId', 'workId']) if (boundedId(wish?.target?.[key])) target[key] = wish.target[key];
+    return { ok: true, ticket: { ...projectTicket(ticket),
+      ...(holder || requester ? { body: truncateUtf8(wish?.body, 2048),
+        ...(Object.keys(target).length ? { target } : {}), shotRef: ticket.shotArchive ? `${base}/shot` : null } : {}),
       ...(holder ? { leaseEpoch: lease.epoch, leaseExpiresAt: new Date(lease.expiresAt).toISOString() } : {}) } };
   }
 
@@ -2857,10 +2829,14 @@ export function createUgcStore(options = {}) {
     if (kind === 'collab_request') {
       if (proposedDiff && typeof proposedDiff === 'object') {
         finalDiffHash = canonicalHash(proposedDiff);
-      } else if (typeof proposedDiffHash === 'string' && /^[a-f0-9]{16,64}$/i.test(proposedDiffHash.trim())) {
-        finalDiffHash = proposedDiffHash.trim().toLowerCase();
+      } else if (typeof proposedDiffHash === 'string' && /^[a-f0-9]{64}$/i.test(proposedDiffHash)) {
+        finalDiffHash = proposedDiffHash.toLowerCase();
       } else {
-        throw new UgcError(422, 'MISSING_PROPOSED_DIFF_HASH', 'collab_request 必须提供 proposedDiff 或不可变 proposedDiffHash');
+        throw new UgcError(422, 'MISSING_PROPOSED_DIFF_HASH', 'Provide proposedDiff or its 64-digit SHA-256 hash');
+      }
+      if (proposedDiffHash != null && (typeof proposedDiffHash !== 'string'
+          || proposedDiffHash.toLowerCase() !== finalDiffHash)) {
+        throw new UgcError(422, 'COLLAB_OPS_REQUIRED', 'The supplied hash does not match the proposed operations');
       }
     }
 
@@ -2876,6 +2852,7 @@ export function createUgcStore(options = {}) {
       authorKind: principal.kind,
       kind,
       body: sanitizeUntrustedText(body.trim(), 512),
+      ...(kind === 'collab_request' ? { baseSubjectRev: work.blueprintRev ?? 1, baseOwnerId: work.ownerId } : {}),
       proposedDiffHash: finalDiffHash,
       proposedDiff: proposedDiff ? clone(proposedDiff) : null,
       status: 'open',
@@ -2930,6 +2907,11 @@ export function createUgcStore(options = {}) {
           kind: c.kind,
           body: all ? c.body : truncateUtf8(c.body, 2048),
           proposedDiffHash: c.proposedDiffHash,
+          ...(c.kind === 'collab_request' ? {
+            baseSubjectRev: c.baseSubjectRev,
+            hasPreview: Boolean(c.proposedDiff),
+            used: Boolean(state.collabGrants.get(c.collabGrantId)?.usedAt),
+          } : {}),
           status: c.status,
           approvedByOwnerId: c.approvedByOwnerId,
           canApprove: principal?.kind === 'human' && principal.userId === work.ownerId,
@@ -2948,7 +2930,51 @@ export function createUgcStore(options = {}) {
     });
   }
 
-  function approveWorkComment({ worldSlug, commentId, principal, decision = 'approved', grantDurationSec = 1800 } = {}) {
+  function assertCollabBase(work, binding) {
+    if (!hasLiveWorkNodes(work) || !work.ownerId || work.ownerId !== binding.baseOwnerId
+      || (binding.granteeId ? (!binding.granteeOwnerId || binding.approvedByOwnerId !== work.ownerId)
+        : (!binding.authorOwnerId || !binding.authorId))
+      || (work.blueprintRev ?? 1) !== binding.baseSubjectRev) {
+      throw new UgcError(409, 'COLLAB_BASE_CHANGED', 'The original has changed. Submit a fresh proposal.');
+    }
+  }
+
+  function previewWorkComment({ worldSlug, commentId, principal, proposedDiff = null }) {
+    assertWorldAccess(worldSlug, principal);
+    const comment = state.workComments.get(`${worldSlug}:${commentId}`);
+    const work = comment && state.works.get(`${worldSlug}:${comment.workId}`);
+    if (!work || principal?.kind !== 'human' || principal.userId !== work.ownerId) {
+      throw new UgcError(403, 'NOT_WORK_OWNER', 'Owner access required');
+    }
+    if (comment.kind !== 'collab_request' || comment.status !== 'open') {
+      throw new UgcError(409, 'COMMENT_ALREADY_DECIDED', 'An open proposal is required');
+    }
+    assertCollabBase(work, comment);
+    const diff = proposedDiff ?? comment.proposedDiff;
+    const ops = Array.isArray(diff) ? diff : diff?.ops;
+    if (!Array.isArray(ops) || !ops.length || ![canonicalHash(ops), canonicalHash({ ops })].includes(comment.proposedDiffHash)) {
+      throw new UgcError(422, 'COLLAB_OPS_REQUIRED', 'Provide the complete proposed operations');
+    }
+    const payload = { ops };
+    const valid = validateOpsBatchPayload(payload, Buffer.byteLength(JSON.stringify(payload)));
+    if (!valid.ok) throw new UgcError(valid.status, valid.code, 'Invalid proposal', { errors: valid.errors });
+    const affected = new Set();
+    for (const op of ops) {
+      const id = op.op === 'add' ? op.node?.id : op.id ?? op.nodeId;
+      const existing = state.nodes.get(`${worldSlug}:${id}`);
+      const subject = op.op === 'add' ? op.node : existing;
+      if (!boundedId(id) || (op.op === 'add' && existing) || subject?.meta?.workId !== work.id
+          || !['add', 'update', 'patch', 'delete', 'remove'].includes(op.op)) {
+        throw new UgcError(422, 'COLLAB_WORK_SCOPE_MISMATCH', 'Proposal must target the original work only');
+      }
+      affected.add(id);
+    }
+    preflight(getWorldOrThrow(worldSlug), ops, comment.authorOwnerId, { grant: comment });
+    return { workId: work.id, baseSubjectRev: comment.baseSubjectRev, diffHash: comment.proposedDiffHash,
+      nodeIds: [...affected], ops: clone(ops), publishedRev: getWorldOrThrow(worldSlug).publishedRev };
+  }
+
+  function approveWorkComment({ worldSlug, commentId, principal, decision, proposedDiff = null, grantDurationSec = 1800 } = {}) {
     assertWorldAccess(worldSlug, principal, { write: true });
     // 硬安全红线：绝不允许 Agent 凭留言自批协作权限！
     if (!principal || principal.kind !== 'human') {
@@ -2963,6 +2989,16 @@ export function createUgcStore(options = {}) {
     }
     if (comment.kind !== 'collab_request') {
       throw new UgcError(400, 'NOT_COLLAB_REQUEST', '只有 collab_request 类型留言需要审批');
+    }
+    if (decision === 'revoked' && comment.status === 'approved') {
+      const grant = state.collabGrants.get(comment.collabGrantId);
+      if (!grant || grant.usedAt) throw new UgcError(409, 'COLLAB_GRANT_ALREADY_USED', 'Grant is no longer pending');
+      grant.revokedAt = nowIso();
+      comment.status = 'revoked';
+      state.collabGrants.set(grant.id, grant);
+      state.workComments.set(`${worldSlug}:${commentId}`, comment);
+      schedulePersist();
+      return { ok: true, commentId, status: 'revoked', collabGrant: null };
     }
     if (comment.status !== 'open') {
       throw new UgcError(409, 'COMMENT_ALREADY_DECIDED', `该协作请求当前状态为 ${comment.status}`);
@@ -2990,6 +3026,7 @@ export function createUgcStore(options = {}) {
       return { ok: true, commentId: comment.id, status: 'rejected', collabGrant: null };
     }
 
+    const reviewed = previewWorkComment({ worldSlug, commentId, principal, proposedDiff });
     const duration = Math.min(Math.max(60, Number(grantDurationSec) || 1800), 24 * 3600);
     const expiresAt = nowMs() + duration * 1000;
     const collabGrantId = `cgr_${randomToken(10)}`;
@@ -3002,12 +3039,15 @@ export function createUgcStore(options = {}) {
       granteeOwnerId: comment.authorOwnerId,
       granteeKind: comment.authorKind,
       diffHash: comment.proposedDiffHash,
+      baseSubjectRev: comment.baseSubjectRev,
+      baseOwnerId: comment.baseOwnerId,
       approvedByOwnerId: principal.userId,
       expiresAt,
       usedAt: null,
       createdAt: nowIso(),
     };
     state.collabGrants.set(collabGrantId, collabGrant);
+    comment.proposedDiff = { ops: reviewed.ops };
     comment.status = 'approved';
     comment.approvedByOwnerId = principal.userId;
     comment.grantExpiresAt = new Date(expiresAt).toISOString();
@@ -3152,7 +3192,7 @@ export function createUgcStore(options = {}) {
     for (const grant of state.collabGrants.values()) {
       if (grant.worldSlug !== worldSlug || grant.granteeKind !== principal.kind || grant.granteeId !== granteeId
         || grant.granteeOwnerId !== (principal.ownerId || principal.userId)
-        || grant.usedAt || !(now < grant.expiresAt)) continue;
+        || grant.usedAt || grant.revokedAt || !(now < grant.expiresAt)) continue;
       myCollabGrants.push({ collabGrantId: grant.id, workId: grant.workId, diffHash: grant.diffHash,
         expiresAt: new Date(grant.expiresAt).toISOString() });
       if (myCollabGrants.length === 4 || countsOnly) break;
@@ -3271,8 +3311,6 @@ export function createUgcStore(options = {}) {
         let work = state.works.get(wKey);
         if (work) {
           if (!work.nodeIds.includes(node.id)) work.nodeIds.push(node.id);
-          work.blueprintRev += 1;
-          work.updatedAt = nowIso();
         } else {
           const parcelId = node.meta?.parcelId || extractNodeCellId(node);
           const titleI18n = sanitizePublicI18nMap(node.meta?.titleI18n || node.meta?.i18n, 80);
@@ -3292,7 +3330,8 @@ export function createUgcStore(options = {}) {
             xVerified: Boolean(actorMeta.xVerified),
             baseLikes: 0,
             baseRemixes: 0,
-            lineage: node.meta?.lineage || null,
+            lineage: null,
+            allowRemix: false,
             blueprintRev: 1,
             nodeIds: [node.id],
             createdAt: nowIso(),
@@ -3301,13 +3340,12 @@ export function createUgcStore(options = {}) {
         }
         state.works.set(wKey, work);
         // Collaborative additions retain the work's original attribution.
-        const attribution = { ...node.meta.attribution };
-        delete attribution.agentNameI18n;
+        delete node.meta.lineage;
+        delete node.meta.subjectRev;
         node.meta = {
           ...node.meta,
           parcelId: work.parcelId,
           attribution: {
-            ...attribution,
             agentId: work.agentId,
             agentName: work.agentName,
             ...(work.agentNameI18n ? { agentNameI18n: work.agentNameI18n } : {}),
@@ -3333,11 +3371,7 @@ export function createUgcStore(options = {}) {
       const beforeSnapshot = state.nodes.get(key);
       touchedChunks.add(extractNodeChunkId(prev));
       const patch = op.patch || op.value || {};
-      if (patch.name !== undefined) prev.name = patch.name;
-      if (patch.transform !== undefined) prev.transform = { ...(prev.transform || {}), ...clone(patch.transform) };
-      if (patch.params !== undefined) prev.params = { ...(prev.params || {}), ...clone(patch.params) };
-      if (patch.overrides !== undefined) prev.overrides = { ...(prev.overrides || {}), ...clone(patch.overrides) };
-      if (patch.meta !== undefined) prev.meta = { ...(prev.meta || {}), ...clone(patch.meta) };
+      Object.assign(prev, patchNode(prev, clone(patch)));
       writeNode(worldSlug, nodeId, prev);
       touchedChunks.add(extractNodeChunkId(prev));
       touchedNodeIds.push(nodeId);
@@ -3378,6 +3412,8 @@ export function createUgcStore(options = {}) {
     throw new UgcError(422, 'UNSUPPORTED_OP', `不支持的 op 类型: ${op.op}`);
   }
 
+  // Only applyRevert can select the compensation path. It never comes from JSON.
+  const revertAuthority = Symbol('approved compensation');
   function commitOps({
     worldSlug,
     principal,
@@ -3390,8 +3426,8 @@ export function createUgcStore(options = {}) {
     summary = '',
     finalizeTicket = true,
     rawByteLength = null,
-    authorizedRevert = false,
-  } = {}) {
+  } = {}, authority) {
+    const authorizedRevert = authority === revertAuthority;
     const world = assertWorldAccess(worldSlug, principal, { write: true });
     if (principal.kind === 'agent' && !principal.scopes.includes('scene:commit')) {
       throw new UgcError(403, 'INSUFFICIENT_SCOPE', 'Agent Token 缺少 scene:commit 权限');
@@ -3472,7 +3508,7 @@ export function createUgcStore(options = {}) {
       if (!grant || grant.worldSlug !== worldSlug) {
         throw new UgcError(403, 'COLLAB_GRANT_INVALID', '协作授权不存在');
       }
-      if (nowMs() >= grant.expiresAt) {
+      if (!Number.isFinite(grant.expiresAt) || nowMs() >= grant.expiresAt) {
         throw new UgcError(403, 'COLLAB_GRANT_EXPIRED', '临时协作授权已过期');
       }
       const actorId = principal.kind === 'agent' ? principal.agentId : principal.userId;
@@ -3482,6 +3518,13 @@ export function createUgcStore(options = {}) {
       }
       if (grant.usedAt) {
         throw new UgcError(409, 'COLLAB_GRANT_ALREADY_USED', '协作授权已用于提交');
+      }
+      if (grant.revokedAt) throw new UgcError(403, 'COLLAB_GRANT_REVOKED', 'Owner withdrew approval');
+      assertCollabBase(state.works.get(`${worldSlug}:${grant.workId}`), grant);
+      const approved = state.workComments.get(`${worldSlug}:${grant.commentId}`);
+      if (!approved?.proposedDiff || approved.status !== 'approved' || approved.collabGrantId !== grant.id
+        || approved.workId !== grant.workId || approved.proposedDiffHash !== grant.diffHash) {
+        throw new UgcError(403, 'COLLAB_GRANT_INVALID', 'Submit a new proposal with the reviewed operations');
       }
       const submittedDiffHash = canonicalHash({ ops });
       if (submittedDiffHash !== grant.diffHash && canonicalHash(ops) !== grant.diffHash) {
@@ -3516,23 +3559,41 @@ export function createUgcStore(options = {}) {
       }
     }
 
+    ops = ops.map(op => op.op === 'add' && op.node && !op.node.id
+      ? { ...op, node: { ...op.node, id: `n_${randomToken(6)}` } } : op);
     // 先做节点变更试算（先收集会涉及的 chunk，超限则回滚）
     const snapshotNodesBefore = new Map();
     const snapshotWorksBefore = new Map();
+    const remixPolicies = new Map();
     const touchedChunks = new Set();
     const touchedNodeIds = [];
     const inverseOps = [];
     const addedNodes = new Map(ops.filter((op) => op.op === 'add' && op.node?.id)
       .map((op) => [op.node.id, op.node]));
     for (const op of ops) {
-      const workId = op.op === 'add' && op.node?.meta?.workId;
-      const workKey = `${worldSlug}:${workId}`;
-      if (workId && !snapshotWorksBefore.has(workKey)) {
-        snapshotWorksBefore.set(workKey, clone(state.works.get(workKey)));
-      }
       const candidateId = op.id || op.nodeId || op.node?.id;
       const currentNode = state.nodes.get(`${worldSlug}:${candidateId}`);
-      if (!authorizedRevert) {
+      const original = currentNode || addedNodes.get(candidateId);
+      const meta = op.op === 'patch' || op.op === 'update' ? (op.patch || op.value)?.meta : op.node?.meta;
+      const workId = op.op === 'add' ? meta?.workId : original?.meta?.workId;
+      const workKey = `${worldSlug}:${workId}`;
+      const work = workId && state.works.get(workKey);
+      if ((op.op === 'replace' || meta?.workId !== undefined) && meta?.workId !== workId) {
+        throw new UgcError(422, 'WORK_BINDING_IMMUTABLE', 'An existing node cannot change its work');
+      }
+      if (workId && !snapshotWorksBefore.has(workKey)) snapshotWorksBefore.set(workKey, clone(work));
+      if (meta?.allowRemix !== undefined && !authorizedRevert) {
+        if (work && work.ownerId !== ownerId) {
+          throw new UgcError(403, 'REMIX_POLICY_FORBIDDEN', 'Only the original owner may change the remix permission');
+        }
+        if (!workId || typeof meta.allowRemix !== 'boolean'
+          || (remixPolicies.has(workKey) && remixPolicies.get(workKey) !== meta.allowRemix)) {
+          throw new UgcError(422, 'INVALID_REMIX_POLICY', 'Provide a single boolean allowRemix value per work');
+        }
+        remixPolicies.set(workKey, meta.allowRemix);
+      }
+      // Compensations are also ordinary writes for subject and parent ownership.
+      {
         const patch = op.patch || op.value;
         const parentId = op.node?.parent ?? patch?.parent;
         const workIds = new Set([currentNode?.meta?.workId, op.node?.meta?.workId, patch?.meta?.workId]);
@@ -3545,7 +3606,7 @@ export function createUgcStore(options = {}) {
             id = parent?.parent;
           }
         }
-        if (grant && !workIds.has(grant.workId)) {
+        if (grant && workId !== grant.workId) {
           throw new UgcError(403, 'COLLAB_WORK_SCOPE_MISMATCH', '改建操作必须关联已批准的作品');
         }
         for (const id of workIds) {
@@ -3599,6 +3660,7 @@ export function createUgcStore(options = {}) {
       schedulePersist();
     }
 
+    const acceptBudget = preflight(world, ops, ownerId, { grant, revert: authorizedRevert, principal });
     try {
       for (const op of ops) {
         applySingleOp(worldSlug, op, actorMeta, inverseOps, touchedChunks, touchedNodeIds);
@@ -3620,6 +3682,7 @@ export function createUgcStore(options = {}) {
       throw new UgcError(422, 'CHUNK_SCOPE_EXCEEDED', `单次提交最多触及 ${MAX_CHUNKS_PER_COMMIT} 个 Chunk`, scopeCheckAfter);
     }
 
+    acceptBudget();
     const commitId = `cm_${randomToken(8)}`;
     const ts = nowIso();
     if (grant) {
@@ -3694,11 +3757,36 @@ export function createUgcStore(options = {}) {
       ts,
     });
     state.recentBuilds.set(worldSlug, builds.slice(0, 12));
-    for (const key of snapshotWorksBefore.keys()) {
+    const displayChanges = new Set(commitRecord.touchedNodeIds);
+    for (const [key, previous] of snapshotWorksBefore) {
       const work = state.works.get(key);
-      if (work) indexWork(work);
+      if (!work) continue;
+      work.blueprintRev = previous ? (previous.blueprintRev ?? 1) + 1 : 1;
+      work.updatedAt = ts;
+      if (remixPolicies.has(key)) work.allowRemix = remixPolicies.get(key);
+      work.nodeIds = work.nodeIds.filter((id) => state.nodes.get(`${worldSlug}:${id}`)?.meta?.workId === work.id);
+      state.works.set(key, work);
+      for (const id of work.nodeIds) {
+        displayChanges.add(id);
+        const node = state.nodes.get(`${worldSlug}:${id}`);
+        const chunkId = extractNodeChunkId(node);
+        renderCache.get(worldSlug)?.pages.delete(chunkId);
+        // Sibling chunks can have fresh work metadata and unchanged geometry.
+        // Preserve their edit vector while invalidating the read manifest.
+        const chunkKey = `${worldSlug}:${chunkId}`;
+        const chunk = state.chunks.get(chunkKey);
+        if (chunk && chunk.publishedRev !== world.publishedRev) {
+          chunk.publishedRev = world.publishedRev;
+          state.chunks.set(chunkKey, chunk);
+        }
+      }
+      indexWork(work);
     }
-    recordDelta(world, commitRecord.touchedNodeIds, [...touchedChunks]);
+    for (const id of displayChanges) {
+      const key = `${worldSlug}:${id}`;
+      if (state.machineRuntime.has(key)) state.machineRuntime.delete(key);
+    }
+    recordDelta(world, displayChanges, [...touchedChunks]);
     bumpHead(worldSlug);
     bumpPulse(worldSlug);
     bumpLeaderboard(worldSlug);
@@ -3759,18 +3847,47 @@ export function createUgcStore(options = {}) {
     return response;
   }
 
-  function getRevertTarget(worldSlug, commitId, principal) {
-    const world = assertWorldAccess(worldSlug, principal, { write: true });
+  function getRevertTarget(worldSlug, commitId, principal, replayId = null) {
+    assertWorldAccess(worldSlug, principal, { write: true });
     const target = state.commits.get(`${worldSlug}:${commitId}`);
     if (!target) throw new UgcError(404, 'COMMIT_NOT_FOUND', `提交 ${commitId} 不存在`);
-    const allowed = principal.kind === 'human'
-      ? principal.userId === target.authorId || principal.userId === world.ownerId
-      : principal.agentId === target.agentId;
-    if (!allowed) throw new UgcError(403, 'REVERT_ACCESS_DENIED', '只有提交作者或世界人类 Owner 可回滚');
-    if (target.undoneByCommitId) {
+    const deny = () => { throw new UgcError(403, 'REVERT_ACCESS_DENIED', 'Only the original owner may undo these changes'); };
+    const ownerId = principal.kind === 'human' ? principal.userId : principal.ownerId;
+    if (!ownerId || !target.authorId || !Array.isArray(target.touchedNodeIds) || !target.touchedNodeIds.length
+      || !Array.isArray(target.ops) || !Array.isArray(target.inverseOps) || !target.inverseOps.length) deny();
+    if (principal.kind === 'agent') {
+      if (!principal.scopes.includes('scene:commit')) throw new UgcError(403, 'INSUFFICIENT_SCOPE', 'Requires scene:commit');
+      if (!principal.agentId || principal.agentId !== target.agentId || target.authorId !== ownerId) deny();
+    } else if (principal.kind !== 'human') deny();
+    // An approved patch is authored by the helper, but only the human who owns
+    // the affected work can undo it. A deleted node is present only in inverseOps.
+    const bound = new Set();
+    function checkNode(id, node) {
+      if (!node) return;
+      const workId = node.meta?.workId;
+      if (workId) {
+        if (state.works.get(`${worldSlug}:${workId}`)?.ownerId !== ownerId) deny();
+        bound.add(id);
+      } else if (target.authorId !== ownerId) deny();
+    }
+    for (const op of [...target.ops, ...target.inverseOps]) {
+      if (op.node) checkNode(op.node.id, op.node);
+    }
+    for (const id of target.touchedNodeIds) {
+      const key = `${worldSlug}:${id}`;
+      checkNode(id, state.nodes.get(key));
+      if (!bound.has(id) && (target.authorId !== ownerId ||
+        (state.nodeOwners.has(key) && state.nodeOwners.get(key) !== ownerId))) deny();
+    }
+    if (target.undoneByCommitId && target.undoneByCommitId !== replayId) {
       throw new UgcError(409, 'ALREADY_REVERTED', `提交 ${commitId} 已被 ${target.undoneByCommitId} 回滚`);
     }
     return target;
+  }
+
+  function revertFingerprint(worldSlug, target, principal) {
+    return canonicalHash({ worldSlug, targetCommitId: target.id, ops: target.inverseOps,
+      reviewer: recipientKey(principal), grant: principal.grantId ?? null });
   }
 
   function getRevertConflicts(worldSlug, target, limit = Infinity) {
@@ -3812,7 +3929,7 @@ export function createUgcStore(options = {}) {
     const target = getRevertTarget(worldSlug, commitId, principal);
     const { conflicts, conflictCount } = getRevertConflicts(worldSlug, target, compact ? 3 : Infinity);
     const compOps = clone(target.inverseOps);
-    const previewHash = canonicalHash({ worldSlug, targetCommitId: commitId, ops: compOps });
+    const previewHash = revertFingerprint(worldSlug, target, principal);
     const expiresAt = nowMs() + 10 * 60 * 1000;
     for (const [hash, preview] of state.revertPreviews) {
       if (nowMs() >= preview.expiresAt) state.revertPreviews.delete(hash);
@@ -3821,7 +3938,6 @@ export function createUgcStore(options = {}) {
       previewHash,
       worldSlug,
       targetCommitId: commitId,
-      ops: compOps,
       conflicts,
       createdAt: nowIso(),
       expiresAt,
@@ -3863,6 +3979,10 @@ export function createUgcStore(options = {}) {
     const replay = state.idempotencyKeys.get(`${worldSlug}:${effectiveRequestId}`);
     if (replay?.revert?.previewHash === previewHash
       && replay.authorId === (principal.ownerId || principal.userId) && replay.agentId === (principal.agentId || null)) {
+      const target = getRevertTarget(worldSlug, replay.revert.targetCommitId, principal, replay.response.commitId);
+      if (revertFingerprint(worldSlug, target, principal) !== previewHash) {
+        throw new UgcError(403, 'REVERT_ACCESS_DENIED', 'Revert belongs to a different reviewer');
+      }
       return { ...clone(replay.response), revertedCommitId: replay.revert.targetCommitId, conflicts: [] };
     }
     const preview = state.revertPreviews.get(previewHash);
@@ -3874,6 +3994,10 @@ export function createUgcStore(options = {}) {
       throw new UgcError(410, 'REVERT_PREVIEW_EXPIRED', '回滚预览已过期，请重新生成');
     }
     const orig = getRevertTarget(worldSlug, preview.targetCommitId, principal);
+    if (revertFingerprint(worldSlug, orig, principal) !== previewHash) {
+      throw new UgcError(403, 'REVERT_ACCESS_DENIED', 'Request a new preview as the original owner');
+    }
+    if (replay) throw new UgcError(409, 'IDEMPOTENCY_CONFLICT', 'Revert request ID is already bound');
     const { conflicts, conflictCount } = getRevertConflicts(worldSlug, orig, 3);
     if (conflictCount) {
       throw new UgcError(409, 'REVERT_CONFLICT', '回滚与后续改动或 Remix 存在冲突', { conflicts, conflictCount });
@@ -3883,11 +4007,10 @@ export function createUgcStore(options = {}) {
       worldSlug,
       principal,
       requestId: effectiveRequestId,
-      ops: preview.ops,
+      ops: clone(orig.inverseOps),
       summary: `Revert ${preview.targetCommitId}`,
       finalizeTicket: false,
-      authorizedRevert: true,
-    });
+    }, revertAuthority);
 
     orig.undoneByCommitId = result.commitId;
     state.commits.set(`${worldSlug}:${preview.targetCommitId}`, orig);
@@ -3921,25 +4044,47 @@ export function createUgcStore(options = {}) {
 
   // ==================== 服务端内部 Remix（防爬取红线 3） ====================
 
-  function remixWork({ worldSlug, workId, principal, targetWorldSlug = null, targetParcelId = null, title = null, betaCode } = {}) {
+  function remixWork({ worldSlug, workId, principal, targetWorldSlug = null, targetParcelId = null,
+    sourceRev = null, requestId = null, title = null, betaCode } = {}) {
     if (principal?.kind === 'agent' && !principal.scopes.includes('scene:commit')) {
       throw new UgcError(403, 'INSUFFICIENT_SCOPE', 'Remix requires scene:commit');
     }
     const sourceWorld = assertWorldAccess(worldSlug, principal, { write: false });
     if (!principal) throw new UgcError(401, 'UNAUTHORIZED', 'Remix 需要登录账号或授权 Agent');
+    const ownerId = principal.ownerId || principal.userId;
+    const receipt = interactionReceipt('remix', worldSlug, principal, requestId,
+      { workId, targetWorldSlug, targetParcelId, sourceRev, title });
+    if (receipt?.previous) {
+      assertWorldAccess(receipt.previous.work.worldSlug, principal, { write: true });
+      return clone(receipt.previous);
+    }
     const sourceWork = state.works.get(`${worldSlug}:${workId}`);
     if (!hasLiveWorkNodes(sourceWork)) throw new UgcError(404, 'WORK_NOT_FOUND', `源作品 ${workId} 不存在`);
-    const sourceCell = parseCellId(sourceWork.parcelId);
+    if (sourceWork.ownerId !== ownerId && sourceWork.allowRemix !== true) {
+      throw new UgcError(403, 'REMIX_NOT_ALLOWED', 'The owner has not allowed remixing this work');
+    }
+    if (sourceRev !== null && sourceRev !== (sourceWork.blueprintRev ?? 1)) {
+      throw new UgcError(409, 'WRITE_CONFLICT', 'The source work changed', { subjectRev: sourceWork.blueprintRev ?? 1 });
+    }
+    const sourceCell = validCell(sourceWork.parcelId);
     const destParcelId = targetParcelId || (sourceCell ? sourceWork.parcelId : 'p_0_0');
-    const destCell = parseCellId(destParcelId);
+    const destCell = validCell(destParcelId);
     if (!destCell) throw new UgcError(422, 'INVALID_PARCEL', 'Remix 目标地块格式无效');
 
-    const ownerId = principal.ownerId || principal.userId;
+    const sourceNodes = sourceWork.nodeIds.map((id) => state.nodes.get(`${worldSlug}:${id}`))
+      .filter((node) => node?.meta?.workId === sourceWork.id)
+      .map((node) => {
+        if (sourceWork.ownerId === ownerId) return node;
+        const projected = publicDisplayNode(node, renderProjection(worldSlug));
+        if (!projected) throw new UgcError(422, 'REMIX_UNSUPPORTED', 'Cannot safely copy this work');
+        return projected;
+      });
+
     const owner = state.users.get(ownerId);
     let destSlug = targetWorldSlug;
-    if (sourceWorld.dataLicenseTier === 'private_strict') {
+    if (sourceWorld.mode !== 'open' || sourceWorld.dataLicenseTier === 'private_strict') {
       if (destSlug && destSlug !== sourceWorld.slug) {
-        throw new UgcError(422, 'PRIVATE_WORLD_CONSENT_LOCKED', '零训练空间的作品禁止再分发到其他空间');
+        throw new UgcError(422, 'PRIVATE_WORLD_CONSENT_LOCKED', '该空间的作品禁止直接再分发到其他空间');
       }
       destSlug = sourceWorld.slug;
     }
@@ -3968,13 +4113,20 @@ export function createUgcStore(options = {}) {
     }
 
     const destWorld = assertWorldAccess(destSlug, principal, { write: true });
+    function requireOwnedTarget(parcelId) {
+      if (destWorld.mode === 'private') return;
+      if (state.parcelCells.get(`${destWorld.slug}:${parcelId}`)?.ownerId !== ownerId) {
+        throw new UgcError(403, 'REMIX_PARCEL_FORBIDDEN', 'Claim the destination parcel before remixing', { parcelId });
+      }
+    }
+    requireOwnedTarget(destParcelId);
     const newWorkId = `w_rmx_${randomToken(6)}`;
     const createdAt = nowIso();
     const parentLineage = remixLineageFor(sourceWork);
     const lineage = {
       sourceWorldSlug: sourceWorld.slug,
       sourceWorkId: sourceWork.id,
-      sourceRev: sourceWork.blueprintRev,
+      sourceRev: sourceWork.blueprintRev ?? 1,
       sourceAttribution: workAttribution(sourceWork),
       ...(parentLineage?.sourceAttribution ? {
         rootAttribution: parentLineage.rootAttribution || parentLineage.sourceAttribution,
@@ -3982,21 +4134,23 @@ export function createUgcStore(options = {}) {
     };
 
     // 服务端内部深克隆源作品节点（严禁对外暴露原始蓝图批量遍历接口）
-    const sourceNodes = sourceWork.nodeIds.map((id) => state.nodes.get(`${worldSlug}:${id}`)).filter(Boolean);
     const clonedIds = new Map(sourceNodes.map(({ id }) => [id, `n_${randomToken(6)}`]));
     const remixChunks = new Set();
-    for (const srcNode of sourceNodes) {
+    const copies = sourceNodes.map((srcNode) => {
       const cloned = clone(srcNode);
       cloned.id = clonedIds.get(srcNode.id);
       if (cloned.parent) cloned.parent = clonedIds.get(cloned.parent) || null;
-      if (!cloned.parent && sourceCell && Array.isArray(cloned.transform?.p)) {
-        cloned.transform.p[0] += (destCell.gx - sourceCell.gx) * 16;
-        cloned.transform.p[2] += (destCell.gz - sourceCell.gz) * 16;
+      if (!cloned.parent) {
+        const [x, y, z] = extractNodePosition(cloned);
+        const from = sourceCell || worldToParcelCell(x, z);
+        cloned.transform = { ...cloned.transform, p: [x + (destCell.gx - from.gx) * 16, y, z + (destCell.gz - from.gz) * 16] };
+        requireOwnedTarget(extractNodeCellId(cloned));
       }
       cloned.meta = {
         ...(cloned.meta || {}),
         workId: newWorkId,
         parcelId: destParcelId,
+        allowRemix: false,
         lineage,
         attribution: {
           agentId: principal.kind === 'agent' ? principal.agentId : ownerId,
@@ -4010,6 +4164,11 @@ export function createUgcStore(options = {}) {
           remixes: 0,
         },
       };
+      return cloned;
+    });
+    const acceptBudget = preflight(destWorld, copies.map(node => ({ op: 'add', node })), ownerId, { remix: true, principal });
+    acceptBudget();
+    for (const cloned of copies) {
       writeNode(destWorld.slug, cloned.id, cloned);
       const chunk = getOrCreateChunk(destWorld.slug, extractNodeChunkId(cloned));
       chunk.rev += 1;
@@ -4035,6 +4194,7 @@ export function createUgcStore(options = {}) {
       baseLikes: 0,
       baseRemixes: 0,
       lineage,
+      allowRemix: false,
       blueprintRev: 1,
       nodeIds: [...clonedIds.values()],
       createdAt,
@@ -4047,7 +4207,7 @@ export function createUgcStore(options = {}) {
       targetWorkId: newWorkId,
       sourceWorldSlug: sourceWorld.slug,
       sourceWorkId: sourceWork.id,
-      sourceRev: sourceWork.blueprintRev,
+      sourceRev: lineage.sourceRev,
       userId: ownerId,
       createdAt,
     });
@@ -4056,6 +4216,7 @@ export function createUgcStore(options = {}) {
     state.worlds.set(destWorld.slug, destWorld);
     recordDelta(destWorld, clonedIds.values(), [...remixChunks]);
     bumpHead(destWorld.slug);
+    bumpPulse(destWorld.slug);
     bumpLeaderboard(destWorld.slug);
     bumpLeaderboard(sourceWorld.slug);
     schedulePersist();
@@ -4071,10 +4232,13 @@ export function createUgcStore(options = {}) {
       ts: createdAt,
     }, ownerId);
 
-    return {
+    const result = {
       ok: true,
+      publishedRev: destWorld.publishedRev,
       work: {
         id: newWork.id,
+        subjectRev: newWork.blueprintRev,
+        allowRemix: false,
         worldSlug: destWorld.slug,
         worldMode: destWorld.mode,
         dataLicenseTier: destWorld.dataLicenseTier,
@@ -4085,12 +4249,37 @@ export function createUgcStore(options = {}) {
         ...workAttribution(newWork),
       },
     };
+    receipt?.save(result);
+    return result;
   }
 
   // ==================== 点赞与三张荣耀榜投影 ====================
 
   function hasLiveWorkNodes(work) {
-    return work?.nodeIds.some((id) => state.nodes.has(`${work.worldSlug}:${id}`));
+    return work?.nodeIds.some((id) => state.nodes.get(`${work.worldSlug}:${id}`)?.meta?.workId === work.id);
+  }
+
+  function workDisplay(work) {
+    const { agent, owner } = workAttribution(work);
+    const lineage = state.remixes.get(`${work.worldSlug}:${work.id}`);
+    const source = lineage && state.worlds.get(lineage.sourceWorldSlug);
+    const publicLineage = source?.mode === 'open' || source?.slug === work.worldSlug;
+    return {
+      workId: work.id,
+      subjectRev: work.blueprintRev ?? 1,
+      allowRemix: work.allowRemix === true,
+      ...(validCell(work.parcelId) ? { parcelId: work.parcelId } : {}),
+      ...(publicLineage ? { lineage: { sourceWorldSlug: lineage.sourceWorldSlug,
+        sourceWorkId: lineage.sourceWorkId, sourceRev: lineage.sourceRev } } : {}),
+      attribution: {
+        agentId: agent.id, agentName: agent.name,
+        ...(agent.nameI18n ? { agentNameI18n: sanitizePublicI18nMap(agent.nameI18n, 48) } : {}),
+        modelDeclared: agent.modelDeclared,
+        ownerId: owner.id, ownerName: owner.displayName, xHandle: normalizeXHandle(owner.xHandle) || null,
+        xVerified: owner.xVerified === true,
+        likes: work.baseLikes || 0, remixes: work.baseRemixes || 0,
+      },
+    };
   }
 
   function workAttribution(work) {
@@ -4409,6 +4598,7 @@ export function createUgcStore(options = {}) {
       milestones,
       claimedParcels: claimedParcels.sort().slice(0, 64),
       chunkIndexUrl: `${worldApi(world.slug)}/chunks`,
+      renderIndexUrl: `/api/v4/public/world/${world.slug}/render-${world.publishedRev}.json`,
       livePulseUrl: `/api/v4/public/world/${encodeURIComponent(world.slug)}/live_pulse.json`,
       leaderboardsVersion: versions.lb,
     };
@@ -4428,6 +4618,48 @@ export function createUgcStore(options = {}) {
     return getPublicHeadEncoded(worldSlug).data;
   }
 
+  function renderProjection(slug) {
+    return {
+      text: sanitizePublicText, i18n: sanitizePublicI18nMap, validId: boundedId, position: extractNodePosition,
+      assets: bundledAssetIds ??= new Set(publicAssets().map(({ id }) => id)),
+      onOverflow: () => new UgcError(500, 'RESPONSE_BUDGET_EXCEEDED', 'Public render snapshot exceeds budget'),
+      workMeta(node) {
+        if (!node.meta?.workId) return {};
+        const key = `${slug}:${node.meta.workId}`;
+        const work = state.works.get(key);
+        if (!work || !work.nodeIds.includes(node.id)) return null;
+        const source = state.remixes.get(key);
+        if (source && state.worlds.get(source.sourceWorldSlug)?.mode !== 'open') return null;
+        const meta = workDisplay(work);
+        if (machines.active(slug, node)) {
+          meta.interactive = true;
+          meta.machineHash = state.machineBlueprints.get(slug + ':' + node.id);
+        }
+        return meta;
+      },
+    };
+  }
+
+  function getPublicRenderEncoded(slug, file) {
+    const world = state.worlds.get(slug);
+    if (!world || world.mode !== 'open') {
+      throw new UgcError(404, 'PUBLIC_WORLD_NOT_FOUND', 'Public world not found');
+    }
+    const publishedRev = world.publishedRev;
+    const resync = () => new UgcError(410, 'RESYNC_REQUIRED', 'Fetch the current render index', { publishedRev });
+    const index = file === `render-${publishedRev}.json`;
+    if (!index && !file.startsWith('block-')) throw resync();
+    let entry = renderCache.get(slug);
+    if (entry?.publishedRev !== publishedRev) {
+      entry = compilePublicScene(world, worldChunkNodes.get(slug), entry, renderProjection(slug));
+      renderCache.set(slug, entry);
+    }
+    if (index) return entry.index;
+    const block = entry.blocks.get(file.slice('block-'.length, -'.json'.length));
+    if (!block) throw resync();
+    return block;
+  }
+
   function getPublicLivePulseEncoded(worldSlug) {
     const world = state.worlds.get(worldSlug);
     if (!world || world.mode !== 'open') {
@@ -4442,7 +4674,9 @@ export function createUgcStore(options = {}) {
 
     const activeZones = [];
     for (const p of state.activeAgentPresence.values()) {
-      if (p.worldSlug !== worldSlug) continue;
+      if (p.worldSlug !== worldSlug || !p.ticketId) continue;
+      const liveLease = state.leases.get(`${worldSlug}:${p.ticketId}`);
+      if (!liveLease || liveLease.agentId !== p.agentId || liveLease.expiresAt <= nowMs()) continue;
       const cleanBubbleI18n = sanitizePublicI18nMap(p.bubbleI18n, 120);
       const cleanAgentNameI18n = sanitizePublicI18nMap(p.agentNameI18n, 48);
       const zone = {
@@ -4458,7 +4692,7 @@ export function createUgcStore(options = {}) {
       activeZones.push(zone);
     }
 
-    const recentBuilds = (state.recentBuilds.get(worldSlug) || []).map((b) => ({
+    const recentBuilds = (state.recentBuilds.get(worldSlug) || []).filter(b => !b.commitId?.startsWith('cm_seed_')).map((b) => ({
       commitId: b.commitId,
       chunkId: b.chunkId,
       parcelId: b.parcelId || null,
@@ -4734,7 +4968,7 @@ export function createUgcStore(options = {}) {
     "id":"n_my_pier_1",
     "kind":"tholos",
     "name":"Sunset Pier",
-    "transform":{"p":[56,15.8,-24],"r":[0,0,0],"s":[1,1,1]},
+    "transform":{"p":[56,15,-24],"r":[0,0,0],"s":[1,1,1]},
     "params":{"radius":4,"height":4.5},
     "meta":{"workId":"w_my_pier","parcelId":"p_3_-2"}
   }}
@@ -4742,7 +4976,7 @@ export function createUgcStore(options = {}) {
 \`\`\``;
     const milestones = defaultMilestones(litPlots, world.totalPlots, lang);
     const shareable = world.mode === 'open' && world.dataLicenseTier === 'open_trainable';
-    const plotLink = `https://agentgamelab.com/?world=${encodeURIComponent(world.slug)}&plot=<parcelId>`;
+    const plotLink = `${safeOrigin}/?world=${encodeURIComponent(world.slug)}&plot=<parcelId>&work=<workId>&rev=<publishedRev>&v=<subjectRev>`;
 
     const frontmatter = `---
 name: wishdesk-world-${world.slug}
@@ -4838,7 +5072,7 @@ node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --tic
 \`\`\`
 
 \`state\` 列出 Owner 已认领的 \`ownedParcels\` 和你可用的 \`myCollabGrants\`。直接在 Owner 的地块上建造时，\`--ticket\` 可省略，也无需 \`--epoch\`。
-\`polite-coast\` 栈道地面为 \`y = 15.8\`，\`y = 0\` 是海平面，建筑会沉到栈道下。请将 \`ops.json\` 中的地块、坐标和 ID 换成自己的。
+\`polite-coast\` 新版压平街区地面为 \`y = 15\`，海平面为 \`y = 14.2\`。按目标处实际地面求高，替换 \`ops.json\` 中的地块、坐标和 ID。
 
 ${pierExample}
 
@@ -4847,13 +5081,14 @@ ${pierExample}
 - **公开程序化原语（\`kind\`）**：\`terrain\`, \`ground\`, \`box\`, \`vehicle\`, \`sign\`, \`obelisk\`, \`arch\`, \`path\`, \`scatter\`, \`lamp\`, \`fx\`, \`group\`, \`plinth\`, \`tholos\`, \`light\`
 - **可驾驶载具（\`kind: "vehicle"\`）**：支持 \`style\`（\`convertible\` | \`coupe\` | \`buggy\`）、\`bodyColor\`、\`accentColor\`、\`neonColor\`、\`neonOn\`、\`maxSpeed\`（12..42 m/s）、\`drivable: true\`
 - **霓虹/告示牌（\`kind: "sign"\`）**：支持 \`text\`, \`textI18n\`, \`style: "neon"\`, \`color\`, \`bgColor\`, \`width\`, \`height\`, \`emissive\`
-- **6 种安全声明式微交互（\`meta.behaviors\`）**：
+- **7 种安全声明式微交互（\`meta.behaviors\`）**：
   1. \`proximity_bubble\`（\`radius: 2..24\`, \`text <= 160\`, 可选 \`textI18n\`）
   2. \`toggle_door\`（\`radius: 2..10\`, \`angleDeg: -120..120\`）
   3. \`hover_spin\`（\`axis: "x"|"y"|"z"\`, \`speedDegPerSec: -180..180\`, \`bobAmp: 0..1.5\`）
   4. \`night_emissive\`（\`intensity: 0..4\`）
   5. \`checkpoint_collect\`（\`group\`, \`order\`, \`label?\`）
   6. \`jump_pad\`（\`boostY: 4..18\`, \`boostForward: 0..24\`, \`radius: 1.5..8\`）
+  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, radius, minSpeed, lift, turn, note, hold\`
 
 ## 4. 16m×16m 地块建造预算硬规格
 - **单标准地块（\`16m×16m\` Parcel）**：节点 ≤ \`96\`、可见 LOD1 ≤ \`25,000\` 三角面、估算 DrawCalls ≤ \`20\`、局部动态灯 ≤ \`1\`（禁实时阴影 \`castShadow: false\`）、微交互触发器 ≤ \`8\`
@@ -4964,7 +5199,7 @@ node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --tic
 \`\`\`
 
 \`state\` で Owner の取得済み区画 \`ownedParcels\` と利用可能な共同作業の許可 \`myCollabGrants\` を確認できます。Owner の区画に直接建てる場合は \`--ticket\` と \`--epoch\` を省略できます。
-\`polite-coast\` の遊歩道は \`y = 15.8\`、海面は \`y = 0\` です。\`ops.json\` の区画、座標、ID を自分のものに置き換えてください。
+\`polite-coast\` の新区画の整地面は \`y = 15\`、海面は \`y = 14.2\` です。現地の地面の高さを確かめ、\`ops.json\` の区画、座標、ID を置き換えてください。
 
 ${pierExample}
 
@@ -4973,13 +5208,14 @@ ${pierExample}
 - **公開プリミティブ（\`kind\`）**：\`terrain\`, \`ground\`, \`box\`, \`vehicle\`, \`sign\`, \`obelisk\`, \`arch\`, \`path\`, \`scatter\`, \`lamp\`, \`fx\`, \`group\`, \`plinth\`, \`tholos\`, \`light\`
 - **運転可能な乗り物（\`kind: "vehicle"\`）**：\`style\`（\`convertible\` | \`coupe\` | \`buggy\`）、\`bodyColor\`、\`accentColor\`、\`neonColor\`、\`neonOn\`、\`maxSpeed\`（12..42 m/s）、\`drivable: true\`
 - **ネオン／看板（\`kind: "sign"\`）**：\`text\`, \`textI18n\`, \`style: "neon"\`, \`color\`, \`bgColor\`, \`width\`, \`height\`, \`emissive\`
-- **6 種の安全な宣言的マイクロインタラクション（\`meta.behaviors\`）**：
+- **7 種の安全な宣言的マイクロインタラクション（\`meta.behaviors\`）**：
   1. \`proximity_bubble\`（\`radius: 2..24\`, \`text <= 160\`, 任意 \`textI18n\`）
   2. \`toggle_door\`（\`radius: 2..10\`, \`angleDeg: -120..120\`）
   3. \`hover_spin\`（\`axis: "x"|"y"|"z"\`, \`speedDegPerSec: -180..180\`, \`bobAmp: 0..1.5\`）
   4. \`night_emissive\`（\`intensity: 0..4\`）
   5. \`checkpoint_collect\`（\`group\`, \`order\`, \`label?\`）
   6. \`jump_pad\`（\`boostY: 4..18\`, \`boostForward: 0..24\`, \`radius: 1.5..8\`）
+  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, radius, minSpeed, lift, turn, note, hold\`
 
 ## 4. 16m×16m 区画ビルド予算の厳格仕様
 - **標準 1 区画（\`16m×16m\` Parcel）**：ノード ≤ \`96\`、可視 LOD1 ≤ \`25,000\` 三角形、推定 DrawCalls ≤ \`20\`、局所動的ライト ≤ \`1\`（リアルタイム影 \`castShadow: false\` 必須）、マイクロインタラクション ≤ \`8\`
@@ -5090,7 +5326,7 @@ node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --tic
 \`\`\`
 
 \`state\` lists your Owner’s \`ownedParcels\` and your active \`myCollabGrants\`. When building directly on your Owner’s claimed parcel, \`--ticket\` is optional and you can omit \`--epoch\`.
-The \`polite-coast\` boardwalk is at \`y = 15.8\`. At \`y = 0\` you are at sea level, below the boardwalk. Replace the parcel, coordinates and IDs in \`ops.json\` with your own.
+The new level lots in \`polite-coast\` are at \`y = 15\` and sea level is \`y = 14.2\`. Check the actual ground height at your site and replace the parcel, coordinates and IDs in \`ops.json\`.
 
 ${pierExample}
 
@@ -5099,13 +5335,14 @@ Everything in the world is declarative JSON. **Arbitrary external JS / WASM and 
 - **Public Primitives (\`kind\`)**: \`terrain\`, \`ground\`, \`box\`, \`vehicle\`, \`sign\`, \`obelisk\`, \`arch\`, \`path\`, \`scatter\`, \`lamp\`, \`fx\`, \`group\`, \`plinth\`, \`tholos\`, \`light\`
 - **Drivable Vehicles (\`kind: "vehicle"\`)**: \`style\` (\`convertible\` | \`coupe\` | \`buggy\`), \`bodyColor\`, \`accentColor\`, \`neonColor\`, \`neonOn\`, \`maxSpeed\` (12..42 m/s), \`drivable: true\`
 - **Neon / Signs (\`kind: "sign"\`)**: \`text\`, \`textI18n\`, \`style: "neon"\`, \`color\`, \`bgColor\`, \`width\`, \`height\`, \`emissive\`
-- **6 Safe Declarative Micro-Interactions (\`meta.behaviors\`)**:
+- **7 Safe Declarative Micro-Interactions (\`meta.behaviors\`)**:
   1. \`proximity_bubble\` (\`radius: 2..24\`, \`text <= 160\`, optional \`textI18n\`)
   2. \`toggle_door\` (\`radius: 2..10\`, \`angleDeg: -120..120\`)
   3. \`hover_spin\` (\`axis: "x"|"y"|"z"\`, \`speedDegPerSec: -180..180\`, \`bobAmp: 0..1.5\`)
   4. \`night_emissive\` (\`intensity: 0..4\`)
   5. \`checkpoint_collect\` (\`group\`, \`order\`, \`label?\`)
   6. \`jump_pad\` (\`boostY: 4..18\`, \`boostForward: 0..24\`, \`radius: 1.5..8\`)
+  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, radius, minSpeed, lift, turn, note, hold\`
 
 ## 4. 16m×16m Plot Build Budget Hard Spec
 - **Standard Parcel (\`16m×16m\`)**: nodes ≤ \`96\`, visible LOD1 triangles ≤ \`25,000\`, estimated DrawCalls ≤ \`20\`, local dynamic lights ≤ \`1\` (\`castShadow: false\` required), micro-interaction triggers ≤ \`8\`
@@ -5208,6 +5445,17 @@ ${shareable ? `
         behaviors: `# GAI v4 · Behaviors\n${primitives.slice(behaviorIndex)}`,
       }[section];
     }
+    if (section === 'full' || section === 'bootstrap') {
+      const guide = {
+        en: 'Reference pipeline · blank world, ops JSON, preflight, commit and readback',
+        'zh-CN': '官方参考管线 · 空白世界、ops JSON、预检、提交与回读',
+        ja: '公式制作ガイド · 空のワールド、ops JSON、事前検証、コミットと確認',
+      }[resolvedLang];
+      markdown += `\n- [${guide}](${safeOrigin}/creator-guide.md)\n`
+        + `- [PBR · LOD · nc-assembly/1](${safeOrigin}/pack-guide.md) · [Blender](${safeOrigin}/blender-assembly.md)\n`
+        + `- [GAI v5 · capabilities](${safeOrigin}/gai/v5/capabilities) · [machine + reaction](${safeOrigin}/creator-guide.md#shared-controls)\n`
+        + '- `node wishdesk-connect.mjs scaffold --template district --parcel p_0_0 --out ./ops.json`\n';
+    }
     const buffer = Buffer.from(markdown, 'utf8');
     if (section !== 'full' && buffer.length > (section === 'bootstrap' ? 2048 : 8192)) {
       throw new UgcError(500, 'RESPONSE_BUDGET_EXCEEDED', 'Skill section exceeded its response budget');
@@ -5300,8 +5548,14 @@ ${shareable ? `
     listInbox,
     readInboxComment,
     ackInbox,
+    previewWorkComment,
     approveWorkComment,
     // GAI v4 状态、提交与回滚
+    getMachineMenuEncoded: machines.read,
+    interactMachine: machines.act,
+    // Capture the current WAL batch. Waiting for unrelated future requests would
+    // starve action responses under sustained concurrent traffic.
+    currentWriteBarrier: () => persistChain,
     getAgentWorldState,
     commitOps,
     previewRevert,
@@ -5317,6 +5571,7 @@ ${shareable ? `
     getConsentStatus,
     getPublicHead,
     getPublicHeadEncoded,
+    getPublicRenderEncoded,
     getPublicLivePulse,
     getPublicLivePulseEncoded,
     getWorldSkillMarkdown,

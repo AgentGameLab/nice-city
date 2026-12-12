@@ -168,11 +168,11 @@ test('WAL 增量持久化：全链路写操作与重启回放 100% 状态等价'
           op: 'add',
           node: {
             id: 'n_wal_table_1',
-            kind: 'table',
+            kind: 'asset',
             name: '海风木桌',
             parent: null,
             transform: { p: [36, 15.1, 36], r: [0, 0, 0], s: [1, 1, 1] },
-            params: {},
+            params: { asset: 'kaykit-furniture/table_medium' },
             overrides: {},
           },
         },

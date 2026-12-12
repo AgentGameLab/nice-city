@@ -1,7 +1,51 @@
 // Open UGC 地块交互 HUD：16m×16m 地块建造预算能量条 + 资产双署名与留言板（含 collab_request 一键 Approve）+ 电影级 1200×675 X 炫耀卡导出器 + 单向静默遥测。
 // 性能不变量：预算计算采用 WeakMap 节点网格缓存 + 脏标记/节流跳过 + 零分配复用暂存器；DOM 读数常驻绑定且按脏比较更新，零 innerHTML 重建。
+import { workLink } from './work-link.js';
 import { onLangChange, t, resolveText } from './i18n.js';
-import { safeFetchJson } from './request.js';
+import { safeFetchJson, whileSubmitting } from './request.js';
+import { canonicalJson, validateOpsBatchPayload } from '../../tools/wishdesk-contract.mjs';
+
+const MAX_PROPOSAL_BYTES = 256 * 1024;
+
+export function parseGuestbookProposal(source, workId) {
+  try {
+    const bytes = new TextEncoder().encode(source).length;
+    if (bytes > MAX_PROPOSAL_BYTES) return null;
+    const draft = JSON.parse(source);
+    if (!draft?.ops?.length || Object.keys(draft).length !== 1 || !validateOpsBatchPayload(draft, bytes).ok) return null;
+    for (const op of draft.ops) {
+      const id = op.op === 'add' ? op.node?.id : op.id ?? op.nodeId;
+      if (typeof id !== 'string' || !id.trim()) return null;
+      if (op.op === 'add') {
+        if (!op.node.kind || op.node.meta?.workId !== workId) return null;
+      } else if (op.op === 'update' || op.op === 'patch') {
+        const patch = op.patch || op.value;
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length
+            || (patch.meta?.workId != null && patch.meta.workId !== workId)) return null;
+      } else if (op.op !== 'delete' && op.op !== 'remove') return null;
+    }
+    return draft;
+  } catch {
+    return null;
+  }
+}
+
+// A grant is visible to both parties. Only the original human applicant may submit it here.
+export function canApplyGuestbookProposal(c, work, slug, me) {
+  return Boolean(me?.authenticated === true && me.principalKind === 'human' && me.user?.id
+    && c?.kind === 'collab_request' && c.id && c.status === 'approved' && c.hasPreview === true
+    && c.authorKind === 'human' && c.authorId === me.user.id && c.canApprove === false
+    && c.worldSlug === slug && c.workId === work?.workId && work?.ownerId && c.approvedByOwnerId === work.ownerId
+    && c.authorId !== work.ownerId && Number.isInteger(work.subjectRev) && c.baseSubjectRev === work.subjectRev
+    && c.used === false && c.collabGrantId && Date.parse(c.grantExpiresAt) > Date.now()
+    && /^[a-f\d]{64}$/.test(c.proposedDiffHash));
+}
+
+export async function matchesGuestbookProposal(draft, hash) {
+  const bytes = new TextEncoder().encode(canonicalJson(draft));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') === hash;
+}
 
 const PARCEL_SIZE = 16;
 const SLOW_RESYNC_MS = 2400;
@@ -76,15 +120,12 @@ function safeXHandle(handle) {
   return /^[a-zA-Z0-9_]{1,20}$/.test(clean) ? clean : '';
 }
 
-function plotDeepLink(worldSlug, parcelId) {
-  return `https://agentgamelab.com/?world=${encodeURIComponent(worldSlug)}&plot=${encodeURIComponent(parcelId)}`;
-}
 
 export function plotXIntent(worldSlug, parcelId, work = null) {
   const text = work
     ? t('share.tweetText', { ...work, parcel: parcelId })
     : t('share.claimTweetText', { parcel: parcelId });
-  const params = new URLSearchParams({ text: text.replace(/[#＃]/gu, ''), url: plotDeepLink(worldSlug, parcelId) });
+  const params = new URLSearchParams({ text: text.replace(/[#＃]/gu, ''), url: workLink(worldSlug, parcelId, work) });
   return `https://x.com/intent/tweet?${params}`;
 }
 
@@ -193,7 +234,7 @@ function getCachedGroupGeometryBudget(rec) {
     let drawCalls = 0;
     let localLights = 0;
     grp.traverse((o) => {
-      if (!o || o.visible === false) return;
+      if (!o || (o.visible === false && !o.userData?.poolActive)) return;
       if (o.isMesh && o.geometry) {
         drawCalls += 1;
         const g = o.geometry;
@@ -317,6 +358,10 @@ export function mountPlotHud({
   getBetaCode = () => '',
   getClaimedParcels = () => [],
   onFlyToParcel = () => {},
+  getRevision = () => 0,
+  getGround = () => null,
+  onConnect = () => {},
+  onVisit = () => {},
 } = {}) {
   const host = mountEl || document.body;
   const base = String(apiBase || '/api/v4').replace(/\/+$/, '');
@@ -329,7 +374,10 @@ export function mountPlotHud({
   let guestbookOpen = false;
   let activeWork = null;
   let commentKind = 'comment'; // 'comment' | 'thanks' | 'collab_request'
-  const commentsByWork = new Map();
+  let comments = [];
+  let guestbookMe = null;
+  let selectedApproval = null;
+  let guestbookEpoch = 0;
   const likedWorks = new Set();
   const serverLikesByWork = new Map(); // workId -> authoritative count
   let shareState = { open: false, dataUrl: '', work: null };
@@ -365,6 +413,10 @@ export function mountPlotHud({
         <button type="button" class="ugc-btn ugc-btn-sm" data-el="budget-toggle" aria-expanded="false" hidden>
           <span data-el="budget-toggle-label"></span>
         </button>
+      </div>
+      <div class="nc-visit-actions" data-el="visits">
+        <button type="button" data-el="visit"></button>
+        <button type="button" data-el="connect"></button>
       </div>
       <div class="nc-landmark-actions">
         <button type="button" class="nc-social-btn ugc-tabular" data-el="lm-like-btn" aria-pressed="false">
@@ -424,8 +476,16 @@ export function mountPlotHud({
           <button type="button" class="ugc-kind-btn" data-kind="thanks" aria-pressed="false"></button>
           <button type="button" class="ugc-kind-btn" data-kind="collab_request" aria-pressed="false"></button>
         </div>
-        <input class="ugc-input" disabled hidden name="hash" aria-label="Proposed diff SHA-256" placeholder="Proposed diff SHA-256" pattern="[a-fA-F0-9]{64}" required>
         <textarea class="ugc-textarea" name="text" required maxlength="320"></textarea>
+        <fieldset class="ugc-proposal-input" hidden disabled>
+          <div class="ugc-card-actions">
+            <button type="button" class="ugc-btn ugc-btn-sm" data-el="gb-file"></button>
+            <input name="proposalFile" type="file" accept=".json,application/json" hidden>
+            <label class="ugc-budget-note" for="ugc-proposal-json"></label>
+          </div>
+          <textarea class="ugc-textarea" id="ugc-proposal-json" name="proposal" spellcheck="false"
+            rows="3" required placeholder='{"ops":[…]}'></textarea>
+        </fieldset>
         <div class="ugc-card-actions" style="justify-content:space-between;">
           <span class="ugc-budget-note" data-el="gb-sec-note"></span>
           <button type="submit" class="ugc-btn ugc-btn-primary ugc-btn-sm" data-el="gb-submit"></button>
@@ -440,6 +500,9 @@ export function mountPlotHud({
   host.appendChild(root);
 
   const $budgetDock = root.querySelector('[data-el="budget-dock"]');
+  const $visits = root.querySelector('[data-el="visits"]');
+  const $visit = root.querySelector('[data-el="visit"]');
+  const $connect = root.querySelector('[data-el="connect"]');
   const $lmTitle = root.querySelector('[data-el="lm-title"]');
   const $lmSub = root.querySelector('[data-el="lm-sub"]');
   const $lmLikeBtn = root.querySelector('[data-el="lm-like-btn"]');
@@ -475,6 +538,10 @@ export function mountPlotHud({
   const $gbKindThanks = $gbForm.querySelector('[data-kind="thanks"]');
   const $gbKindCollab = $gbForm.querySelector('[data-kind="collab_request"]');
   const $gbTextarea = $gbForm.querySelector('textarea');
+  const $draftFields = $gbForm.querySelector('.ugc-proposal-input');
+  const $draftFile = $gbForm.querySelector('[name="proposalFile"]');
+  const $draft = $gbForm.querySelector('[name="proposal"]');
+  const $chooseDraft = $gbForm.querySelector('[data-el="gb-file"]');
   const $gbSecNote = root.querySelector('[data-el="gb-sec-note"]');
   const $gbSubmit = root.querySelector('[data-el="gb-submit"]');
   const $shareModal = root.querySelector('[data-el="share-modal"]');
@@ -537,13 +604,26 @@ export function mountPlotHud({
     }
   }
 
+  let focusedPart = null;
   function listAttributedWorks() {
     const out = [];
     const seen = new Set();
     if (runtime?.nodes && typeof runtime.nodes.entries === 'function') {
-      for (const [id, rec] of runtime.nodes.entries()) {
-        const workId = rec?.json?.meta?.workId;
+      const preferred = focusedPart && runtime.nodes.get(focusedPart);
+      const entries = new Map();
+      for (const [id, rec] of runtime.nodes) {
+        const n = rec.json, work = n?.meta?.workId;
+        if (!work) continue;
+        if (n.meta.approach || (!entries.has(work) && n.kind === 'vehicle' && n.params?.drivable !== false)) {
+          entries.set(work, { rec, id });
+        }
+      }
+      for (const [key, item] of runtime.nodes.entries()) {
+        const workId = item?.json?.meta?.workId;
         if (!workId || seen.has(workId)) continue;
+        const usePreferred = preferred?.json?.meta?.workId === workId;
+        const rec = usePreferred ? preferred : entries.get(workId)?.rec || item;
+        const id = usePreferred ? focusedPart : entries.get(workId)?.id || key;
         const attr = rec?.json?.meta?.attribution || {};
         seen.add(workId);
         readNodeWorldPosInto(rec, _posScratch);
@@ -552,6 +632,10 @@ export function mountPlotHud({
         const titleI18n = rec.json.meta?.titleI18n || rec.json.meta?.i18n?.title || null;
         out.push({
           nodeId: id,
+          drive: rec.json.kind === 'vehicle' && rec.json.params?.drivable !== false,
+          subjectRev: rec.json.meta?.subjectRev,
+          publishedRev: getRevision(),
+          allowRemix: rec.json.meta?.allowRemix === true,
           workId: rec.json.meta?.workId || id,
           rawTitle: rec.json.name || '',
           titleI18n,
@@ -562,8 +646,9 @@ export function mountPlotHud({
           agentNameI18n: attr.agentNameI18n || null,
           modelDeclared: attr.modelDeclared || '',
           ownerName: attr.ownerName || attr.ownerId || 'Creator',
+          ownerId: attr.ownerId,
           xHandle: safeXHandle(attr.xHandle),
-          likes: Number(attr.likes) || 0,
+          likes: 0,
           remixes: Number(attr.remixes) || 0,
         });
       }
@@ -577,7 +662,8 @@ export function mountPlotHud({
       const matched = allWorks.find((w) => w.workId === activeWork.workId);
       if (matched) return matched;
     }
-    return allWorks.find((w) => w.workId === 'w_sunset_ramen')
+    return allWorks.find((w) => w.drive)
+      || allWorks.find((w) => w.workId === 'w_sunset_ramen')
       || allWorks.find((w) => w.workId === 'w_hall_of_fame')
       || allWorks[0];
   }
@@ -593,7 +679,11 @@ export function mountPlotHud({
     activeWork = w;
     $budgetToggle.hidden = playModeName !== 'build';
     if ($quickPlotStrip) $quickPlotStrip.hidden = playModeName !== 'build';
-    $openShareBtn.hidden = !canShare();
+    $visits.hidden = playModeName !== 'build' || !w;
+    $budgetDock.hidden = guestbookOpen || playModeName !== 'build';
+    $visit.textContent = t(w?.drive ? 'visit.drive' : 'visit.walk');
+    $connect.textContent = t('visit.connect');
+    $openShareBtn.hidden = !canShare() || !w;
     if ($openShareBtn.hidden) closeShareCard();
     renderClaimShare();
     $lmLikeBtn.parentElement.hidden = !w;
@@ -608,6 +698,7 @@ export function mountPlotHud({
       ? `<a class="ugc-x-anchor" href="https://x.com/${escapeHtml(w.xHandle)}" target="_blank" rel="noopener noreferrer">@${escapeHtml(w.xHandle)}</a>`
       : `<span>${escapeHtml(w.ownerName)}</span>`;
     $lmSub.innerHTML = `<span>${escapeHtml(t('card.builtBy', { agent }))}</span><span>·</span>${handleHtml}`;
+    if (w.subjectRev) $lmSub.append?.(' · v' + w.subjectRev);
     $lmLikeBtn.setAttribute('aria-pressed', String(likedWorks.has(w.workId)));
     $lmLikeCount.textContent = String(getWorkLikesCount(w));
   }
@@ -822,17 +913,32 @@ export function mountPlotHud({
     return refreshBudget(true);
   }
 
+  function resetGuestbook() {
+    guestbookEpoch++;
+    comments = [];
+    guestbookMe = null;
+    $gbTextarea.value = '';
+    setGuestbookMode('comment');
+  }
+
+  function commentsUrl(work) {
+    return `${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(work.workId)}/comments`;
+  }
+
   async function loadCommentsForWork(work) {
-    if (!work?.workId) return;
-    const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(work.workId)}/comments?all=1`);
-    if (res.ok && res.data) {
-      const list = Array.isArray(res.data) ? res.data : (res.data.comments || res.data.items || []);
-      commentsByWork.set(work.workId, list);
-    } else {
-      emitToast(t('gb.title'), res.errorMessage || 'Unable to load comments', 'bad');
-      commentsByWork.set(work.workId, []);
-    }
-    if (guestbookOpen) renderGuestbookBody();
+    if (!guestbookOpen || !work?.workId) return;
+    const epoch = ++guestbookEpoch;
+    const [res, auth] = await Promise.all([
+      safeFetchJson(commentsUrl(work) + '?all=1', { cache: 'no-store' }),
+      isAuthenticated() && safeFetchJson(`${base}/auth/me`, { cache: 'no-store' }),
+    ]);
+    if (epoch !== guestbookEpoch || work.workId !== activeWork?.workId) return;
+    guestbookMe = auth?.ok ? auth.data : null;
+    comments = res.ok ? res.data?.items || res.data?.comments || res.data || [] : [];
+    if (!Array.isArray(comments)) comments = [];
+    if (!res.ok) emitToast(t('gb.title'), res.errorMessage || 'Unable to load comments', 'bad');
+    renderGuestbookBody();
+    return epoch;
   }
 
   function renderGuestbookBody() {
@@ -844,7 +950,9 @@ export function mountPlotHud({
     const wTitle = workDisplayTitle(w);
     const isLiked = likedWorks.has(w.workId);
     const displayLikes = getWorkLikesCount(w);
-    const comments = commentsByWork.get(w.workId) || [];
+    if (selectedApproval && !canApplyGuestbookProposal(selectedApproval, w, activeSlug, guestbookMe)) {
+      setGuestbookMode('comment');
+    }
 
     const pickerHtml = allWorks.length > 1 ? `
       <div class="ugc-work-picker" role="group" aria-label="${escapeHtml(t('gb.pickerAria'))}">
@@ -864,12 +972,19 @@ export function mountPlotHud({
       ? comments.map((c) => {
         const isCollab = c.kind === 'collab_request';
         const status = c.status || 'open';
-        const statusLabel = status === 'approved'
-          ? t('gb.statusApproved')
+        const statusLabel = status === 'revoked' ? t('visit.revoked') : status === 'approved'
+          ? t(c.used ? 'gb.applied' : Date.parse(c.grantExpiresAt) <= Date.now() ? 'gb.expired' : 'gb.statusApproved')
           : (status === 'rejected' ? t('gb.statusRejected') : t('gb.statusOpen'));
-        const approveBtn = isCollab && c.canApprove && status === 'open'
-          ? `<button type="button" class="ugc-btn ugc-btn-ok ugc-btn-sm" data-gbact="approve-collab" data-comment-id="${escapeHtml(c.id)}">${iconSvg('check', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('gb.approveCollab'))}</span></button>`
-          : '';
+        const action = (act, label) => `<button type="button" class="ugc-btn ugc-btn-sm" data-gbact="${act}" data-comment-id="${escapeHtml(c.id)}">${escapeHtml(t(label))}</button>`;
+        let approveBtn = '';
+        if (isCollab && c.canApprove && status === 'open') {
+          approveBtn = (c.hasPreview ? action('preview-collab', 'visit.preview') : escapeHtml(t('visit.hash')))
+            + action('reject-collab', 'visit.reject');
+        } else if (isCollab && c.canApprove && status === 'approved' && !c.used) {
+          approveBtn = action('revoke-collab', 'visit.revoke');
+        } else if (canApplyGuestbookProposal(c, w, activeSlug, guestbookMe)) {
+          approveBtn = action('apply-collab', 'gb.openApproval');
+        }
         const bodyText = resolveText(c.textI18n || c.text || c.body || '');
         return `
           <li class="ugc-comment-item" data-kind="${escapeHtml(c.kind || 'comment')}">
@@ -881,7 +996,7 @@ export function mountPlotHud({
             ${isCollab ? `
               <div class="ugc-comment-foot">
                 <span class="ugc-collab-status" data-status="${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
-                <code style="overflow-wrap:anywhere">${escapeHtml(c.proposedDiffHash || '')}</code>
+                <code>${escapeHtml(c.proposedDiffHash || '')}</code>
                 ${approveBtn}
               </div>
             ` : ''}
@@ -906,7 +1021,7 @@ export function mountPlotHud({
             ${iconSvg('heart', 'ugc-ic ugc-ic-sm')}
             <span class="ugc-tabular">${displayLikes}</span>
           </button>
-          <button type="button" class="ugc-btn ugc-btn-sm" data-gbact="remix-work">
+          <button type="button" class="ugc-btn ugc-btn-sm" data-gbact="remix-work" ${w.allowRemix ? '' : 'hidden'}>
             ${iconSvg('remix', 'ugc-ic ugc-ic-sm')}
             <span>${escapeHtml(t('gb.remixBtn'))}</span>
           </button>
@@ -925,6 +1040,7 @@ export function mountPlotHud({
   }
 
   function openWork(nodeOrWorkId = null) {
+    resetGuestbook();
     const allWorks = listAttributedWorks();
     let matched = null;
     if (typeof nodeOrWorkId === 'string') {
@@ -966,6 +1082,7 @@ export function mountPlotHud({
 
   function closeGuestbook() {
     if (!guestbookOpen) return;
+    resetGuestbook();
     guestbookOpen = false;
     $guestbook.hidden = true;
     $budgetDock.hidden = false;
@@ -974,14 +1091,16 @@ export function mountPlotHud({
   }
 
   function setActiveWork(nodeOrWorkId) {
-    if (!nodeOrWorkId) return;
+    if (!nodeOrWorkId || activeWork?.nodeId === nodeOrWorkId || activeWork?.workId === nodeOrWorkId) return;
+    if (runtime?.nodes?.get(nodeOrWorkId)?.json?.meta?.workId) focusedPart = nodeOrWorkId;
     const allWorks = listAttributedWorks();
     const matched = allWorks.find((w) => w.workId === nodeOrWorkId || w.nodeId === nodeOrWorkId);
-    if (matched && matched.workId !== activeWork?.workId) {
+    if (matched && (matched.workId !== activeWork?.workId || matched.nodeId !== activeWork?.nodeId)) {
       activeWork = matched;
       renderLandmarkCard();
       syncLikeStatus(activeWork);
       if (guestbookOpen) {
+        resetGuestbook();
         renderGuestbookBody();
         loadCommentsForWork(activeWork);
       }
@@ -1095,7 +1214,7 @@ export function mountPlotHud({
     ctx.fillStyle = '#fae0a8';
     ctx.fillText(truncateText(ctx, creditLine, 780), 48, H - 68);
 
-    const deepLink = plotDeepLink(activeSlug, work.parcelId);
+    const deepLink = workLink(activeSlug, work.parcelId, work);
     ctx.font = '500 14px ui-monospace, Consolas, monospace';
     ctx.fillStyle = '#b8b1a3';
     ctx.fillText(deepLink, 48, H - 40);
@@ -1151,7 +1270,8 @@ export function mountPlotHud({
   function openShareCard(workOverride = null, { recordTelemetry = true } = {}) {
     if (!canShare()) return;
     const allWorks = listAttributedWorks();
-    const work = workOverride || activeWork || allWorks[0];
+    const chosen = workOverride || activeWork;
+    const work = chosen ? allWorks.find(w => w.workId === chosen.workId) : allWorks[0];
     if (!work) return emitToast(t('nav.sharePostcard'), t('gb.unnamedWork'), 'info');
     const displayTitle = workDisplayTitle(work);
     const { dataUrl, deepLink } = composeShareCardDataUrl(work);
@@ -1171,6 +1291,7 @@ export function mountPlotHud({
 
     const modelText = work.modelDeclared ? ` (${work.modelDeclared})` : '';
     const intentUrl = plotXIntent(activeSlug, work.parcelId, {
+      workId: work.workId, nodeId: work.nodeId, subjectRev: work.subjectRev, publishedRev: work.publishedRev,
       title: displayTitle,
       agent: workAgentName(work),
       model: modelText,
@@ -1187,6 +1308,10 @@ export function mountPlotHud({
       <div class="ugc-share-preview-wrap">
         <img class="ugc-share-preview-img" src="${dataUrl}" alt="${escapeHtml(t('share.imgAlt', { title: displayTitle }))}">
       </div>
+      <div class="nc-share-link">
+        <input readonly value="${escapeHtml(deepLink)}" aria-label="${escapeHtml(t('visit.copy'))}" />
+        <button type="button" class="ugc-btn ugc-btn-primary" data-sact="copy">${escapeHtml(t('visit.copy'))}</button>
+      </div>
       <div class="ugc-share-actions">
         <button type="button" class="ugc-btn ugc-btn-sm" data-sact="recapture">${escapeHtml(t('share.recapture'))}</button>
         <div class="ugc-share-actions-right">
@@ -1194,7 +1319,7 @@ export function mountPlotHud({
             ${iconSvg('download', 'ugc-ic ugc-ic-sm')}
             <span>${escapeHtml(t('share.download'))}</span>
           </button>
-          <a class="ugc-btn ugc-btn-primary" href="${escapeHtml(intentUrl)}" target="_blank" rel="noopener noreferrer">
+          <a class="ugc-btn" href="${escapeHtml(intentUrl)}" target="_blank" rel="noopener noreferrer">
             ${iconSvg('share', 'ugc-ic ugc-ic-sm')}
             <span>${escapeHtml(t('share.postX'))}</span>
           </a>
@@ -1403,15 +1528,17 @@ export function mountPlotHud({
     const body = String($plotWishInput?.value || '').trim();
     if (!body || $plotWishSubmit.disabled) return;
     const parcelId = budgetScratch.parcelId;
-    const gx = Number.isFinite(lastGx) ? lastGx : 0;
+    const gx = Number.isFinite(lastGx) ? lastGx : 0; // snapped only when there is no pointer target
     const gz = Number.isFinite(lastGz) ? lastGz : 0;
+    const [x, z] = explicitFocus ? [focusPos.x, focusPos.z] : [gx * PARCEL_SIZE + 8, gz * PARCEL_SIZE + 8];
+    const y = explicitFocus ? focusPos.y : (getGround(x, z) ?? 0);
     $plotWishSubmit.disabled = true;
     const res = await safeFetchJson(`${base}/gai/v4/worlds/${encodeURIComponent(activeSlug)}/wishes`, {
       method: 'POST',
       body: JSON.stringify({
         parcelId,
         body,
-        target: { point: [gx * PARCEL_SIZE + 8, 15.8, gz * PARCEL_SIZE + 8] },
+        target: { point: [x, y, z] },
       }),
     });
     $plotWishSubmit.disabled = false;
@@ -1445,6 +1572,10 @@ export function mountPlotHud({
       location.reload();
     } finally { button.disabled = false; }
   });
+  $visit.addEventListener('click', () => {
+    if (activeWork) onVisit(activeWork.nodeId);
+  });
+  $connect.addEventListener('click', () => onConnect());
   $openShareBtn.addEventListener('click', () => openShareCard(activeWork));
   $openGuestbookBtn.addEventListener('click', () => openWork(activeWork));
   $lmLikeBtn.addEventListener('click', () => toggleLikeForWork(activeWork || getFeaturedWork()));
@@ -1466,7 +1597,7 @@ export function mountPlotHud({
       const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(activeWork.workId)}/remix`, {
         method: 'POST',
         headers,
-        body: '{}',
+        body: JSON.stringify({ sourceRev: activeWork.subjectRev, requestId: globalThis.crypto.randomUUID() }),
       });
       if (!res.ok) {
         if (res.status === 401 || res.errorCode === 'UNAUTHORIZED') {
@@ -1490,11 +1621,25 @@ export function mountPlotHud({
       }
     } else if (act === 'share-work') {
       openShareCard(activeWork);
-    } else if (act === 'approve-collab') {
+    } else if (act === 'apply-collab') {
+      if (!isAuthenticated()) return onRequireAuth();
+      const approval = comments.find(c => c.id === btn.dataset.commentId);
+      if (!canApplyGuestbookProposal(approval, activeWork, activeSlug, guestbookMe)) {
+        await loadCommentsForWork(activeWork);
+        return emitToast(t('gb.title'), t('gb.invalidApproval'), 'bad');
+      }
+      setGuestbookMode('apply', approval);
+      $draft.focus();
+    } else if (act === 'preview-collab') {
+      const url = new URL('/', location.origin);
+      url.searchParams.set('world', activeSlug);
+      url.searchParams.set('proposal', btn.dataset.commentId);
+      location.assign(url);
+    } else if (act === 'reject-collab' || act === 'revoke-collab') {
       const commentId = btn.dataset.commentId;
       const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/comments/${encodeURIComponent(commentId)}/approve`, {
         method: 'POST',
-        body: JSON.stringify({ decision: 'approved' }),
+        body: JSON.stringify({ decision: act === 'reject-collab' ? 'rejected' : 'revoked' }),
       });
       if (!res.ok) {
         if (res.status === 401) {
@@ -1508,64 +1653,142 @@ export function mountPlotHud({
         return;
       }
       await loadCommentsForWork(activeWork);
-      emitToast(t('gb.toastCollabApprovedTitle'), t('gb.toastCollabApprovedBody'), 'done');
+      emitToast(t('gb.title'), t(act === 'reject-collab' ? 'gb.statusRejected' : 'visit.revoked'), 'done');
     }
   });
 
-  $gbForm.addEventListener('click', (e) => {
-    const kindBtn = e.target.closest('[data-kind]');
-    if (!kindBtn) return;
-    commentKind = ['comment', 'thanks', 'collab_request'].includes(kindBtn.dataset.kind)
-      ? kindBtn.dataset.kind
-      : 'comment';
-    for (const b of $gbForm.querySelectorAll('[data-kind]')) {
+  function refreshGuestbookForm() {
+    const applying = Boolean(selectedApproval);
+    const requesting = commentKind === 'collab_request';
+    for (const b of [$gbKindComment, $gbKindThanks, $gbKindCollab]) {
       b.setAttribute('aria-pressed', String(b.dataset.kind === commentKind));
     }
-    $gbForm.elements.hash.hidden = $gbForm.elements.hash.disabled = commentKind !== 'collab_request';
-    if ($gbTextarea) {
-      $gbTextarea.placeholder = commentKind === 'collab_request'
-        ? t('gb.placeholderCollab')
-        : t('gb.placeholderComment');
-    }
+    $gbTextarea.disabled = $gbTextarea.hidden = applying;
+    $gbTextarea.placeholder = t(requesting ? 'gb.placeholderCollab' : 'gb.placeholderComment');
+    $draftFields.disabled = $draftFields.hidden = !requesting && !applying;
+    $chooseDraft.textContent = t('gb.chooseFile');
+    $draftFields.querySelector('label').textContent = t('gb.pasteJson');
+    $gbSecNote.textContent = applying
+      ? t('gb.reuseDraft', { hash: selectedApproval.proposedDiffHash.slice(0, 12) })
+      : t(requesting ? 'gb.keepDraft' : 'gb.securityNote');
+    $gbSubmit.textContent = t(applying ? 'gb.apply' : requesting ? 'gb.submitCollab' : 'gb.submitBtn');
+  }
+
+  function setGuestbookMode(kind, approval = null) {
+    commentKind = kind;
+    selectedApproval = approval;
+    $draftFile.value = '';
+    $draft.value = '';
+    $draft.readOnly = false;
+    refreshGuestbookForm();
+  }
+
+  $gbForm.addEventListener('click', (e) => {
+    const kind = e.target.closest('[data-kind]')?.dataset.kind;
+    if (kind !== commentKind && ['comment', 'thanks', 'collab_request'].includes(kind)) setGuestbookMode(kind);
   });
 
-  $gbForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!activeWork || $gbSubmit.disabled) return;
-    if (!isAuthenticated()) return onRequireAuth();
-    const text = String($gbTextarea?.value || '').trim();
-    if (!text) return $gbTextarea.focus();
-
-    const payload = { kind: commentKind, body: text };
-    if (commentKind === 'collab_request') payload.proposedDiffHash = $gbForm.elements.hash.value;
-    $gbSubmit.disabled = true;
-    const res = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/works/${encodeURIComponent(activeWork.workId)}/comments`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    $gbSubmit.disabled = false;
-    if (!res.ok) {
-      if (res.status === 401 || res.errorCode === 'UNAUTHORIZED') {
-        onRequireAuth();
-        emitToast(t('auth.loginRequiredTitle'), t('auth.loginRequiredBody'), 'info');
-      } else {
-        emitToast(t('gb.title'), res.errorMessage || 'Could not post note.', 'bad', 4200);
+  $chooseDraft.addEventListener('click', () => $draftFile.click());
+  $draftFile.addEventListener('change', async () => {
+    const file = $draftFile.files[0];
+    if (!file) return;
+    $draft.value = '';
+    $draft.readOnly = true;
+    try {
+      const source = file.size <= MAX_PROPOSAL_BYTES ? await file.text() : '';
+      if ($draftFile.files[0] !== file) return;
+      if (!source) return emitToast(t('gb.title'), t('gb.invalidDraft'), 'bad');
+      $draft.value = source;
+    } catch {
+      if ($draftFile.files[0] === file) emitToast(t('gb.title'), t('gb.invalidDraft'), 'bad');
+    } finally {
+      if ($draftFile.files[0] === file) {
+        $draftFile.value = '';
+        $draft.readOnly = false;
+        $draft.focus();
       }
-      return;
     }
-
-    $gbTextarea.value = '';
-    $gbForm.elements.hash.value = '';
-    await loadCommentsForWork(activeWork);
-    try { onSocialAction('comment'); } catch {}
-    emitToast(
-      commentKind === 'collab_request' ? t('gb.toastCollabSent') : t('gb.toastNoteSent'),
-      t('gb.toastNoteSentBody', { title: workDisplayTitle(activeWork), agent: workAgentName(activeWork) }),
-      'done',
-    );
   });
 
-  $shareModal.addEventListener('click', (e) => {
+  $gbForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!activeWork || $gbSubmit.disabled || $draft.readOnly) return;
+    if (!isAuthenticated()) return onRequireAuth();
+    const work = activeWork;
+    const kind = commentKind;
+    const approval = selectedApproval;
+    const text = $gbTextarea.value.trim();
+    if (!approval && !text) return $gbTextarea.focus();
+    const source = $draft.value;
+    const draft = approval || kind === 'collab_request' ? parseGuestbookProposal(source, work.workId) : null;
+    if ((approval || kind === 'collab_request') && !draft) {
+      $draft.focus();
+      return emitToast(t('gb.title'), t('gb.invalidDraft'), 'bad');
+    }
+
+    return whileSubmitting($gbForm, async () => {
+      let epoch = guestbookEpoch;
+      const current = () => guestbookOpen && epoch === guestbookEpoch && work.workId === activeWork?.workId
+        && kind === commentKind && approval === selectedApproval && source === $draft.value;
+      let url = commentsUrl(work);
+      let payload = { kind, body: text };
+      if (approval) {
+        const matches = await matchesGuestbookProposal(draft, approval.proposedDiffHash).catch(() => false);
+        if (!current()) return;
+        if (!matches) return emitToast(t('gb.title'), t('gb.draftMismatch'), 'bad');
+        // Re-read the signed-in human and the visible approval after the explicit submit.
+        epoch = await loadCommentsForWork(work);
+        const latest = comments.find(c => c.id === approval.id);
+        if (!epoch || !current() || !canApplyGuestbookProposal(latest, activeWork, activeSlug, guestbookMe)
+            || latest.collabGrantId !== approval.collabGrantId || latest.proposedDiffHash !== approval.proposedDiffHash) {
+          if (epoch && selectedApproval === approval) setGuestbookMode('comment');
+          return emitToast(t('gb.title'), t('gb.invalidApproval'), 'bad');
+        }
+        url = `${base}/gai/v4/worlds/${encodeURIComponent(activeSlug)}/commits?compact=1`;
+        payload = { requestId: 'guestbook-' + approval.id, ops: draft.ops, collabGrantId: latest.collabGrantId };
+      } else if (draft) {
+        if (guestbookMe?.principalKind !== 'human' || !guestbookMe.user?.id) return onRequireAuth();
+        payload.proposedDiff = draft;
+        url += '?compact=1';
+      }
+      const body = JSON.stringify(payload);
+      if (draft && new TextEncoder().encode(body).length > MAX_PROPOSAL_BYTES) {
+        return emitToast(t('gb.title'), t('gb.invalidDraft'), 'bad');
+      }
+      const res = await safeFetchJson(url, { method: 'POST', body });
+      if (!res.ok) {
+        if (res.status === 401 || res.errorCode === 'UNAUTHORIZED') {
+          onRequireAuth();
+          emitToast(t('auth.loginRequiredTitle'), t('auth.loginRequiredBody'), 'info');
+        } else {
+          emitToast(t('gb.title'), res.errorMessage || t('gb.sendFailed'), 'bad', 4200);
+        }
+        if (approval && current()) {
+          setGuestbookMode('comment');
+          await loadCommentsForWork(work);
+        }
+        return;
+      }
+      if (current()) {
+        $gbTextarea.value = '';
+        setGuestbookMode('comment');
+        await loadCommentsForWork(work);
+      }
+      if (approval) {
+        emitToast(t('gb.applied'), workDisplayTitle(work), 'done');
+        await globalThis.artDesk?.syncPublicWorld?.();
+        return;
+      }
+      try { onSocialAction('comment'); } catch {}
+      emitToast(
+        t(draft ? 'gb.toastCollabSent' : 'gb.toastNoteSent'),
+        t('gb.toastNoteSentBody', { title: workDisplayTitle(work), agent: workAgentName(work) }),
+        'done',
+      );
+    });
+  });
+
+  $shareModal.addEventListener('click', async (e) => {
     if (e.target === $shareModal) {
       closeShareCard();
       return;
@@ -1574,6 +1797,14 @@ export function mountPlotHud({
     if (!btn) return;
     const act = btn.dataset.sact;
     if (act === 'close') closeShareCard();
+    else if (act === 'copy' && canShare() && shareState.open) {
+      try {
+        await navigator.clipboard.writeText(shareState.deepLink);
+        btn.textContent = t('visit.copied');
+      } catch {
+        $shareCard.querySelector('.nc-share-link input').select();
+      }
+    }
     else if (act === 'recapture') openShareCard(shareState.work);
     else if (act === 'download' && shareState.dataUrl) {
       const a = document.createElement('a');
@@ -1616,11 +1847,7 @@ export function mountPlotHud({
     if ($gbKindThanks) $gbKindThanks.textContent = t('card.thanksKind');
     $gbKindCollab.textContent = t('gb.kindCollab');
     $gbTextarea.setAttribute('aria-label', t('gb.title'));
-    $gbTextarea.placeholder = commentKind === 'collab_request'
-      ? t('gb.placeholderCollab')
-      : t('gb.placeholderComment');
-    $gbSecNote.textContent = t('gb.securityNote');
-    $gbSubmit.textContent = t('gb.submitBtn');
+    refreshGuestbookForm();
 
     lastWorstLevel = '';
     renderLandmarkCard();
@@ -1654,11 +1881,26 @@ export function mountPlotHud({
 
   return {
     el: root,
+    getFocus() {
+      const focus = { publishedRev: getRevision() };
+      if (activeWork) {
+        const { workId, nodeId, subjectRev, parcelId } = activeWork;
+        Object.assign(focus, { workId, nodeId, subjectRev, parcelId });
+        if (canShare()) focus.url = workLink(activeSlug, parcelId, activeWork);
+      }
+      if (explicitFocus) {
+        focus.point = [focusPos.x, focusPos.y, focusPos.z];
+        focus.targetParcel = budgetScratch.parcelId;
+      }
+      return focus;
+    },
     updateFocus,
     markBudgetDirty,
     refreshBudget,
     refreshOwnedParcels,
     refreshLandmark: () => {
+      if (shareState.open) closeShareCard();
+      if (guestbookOpen && !listAttributedWorks().some(w => w.workId === activeWork?.workId)) closeGuestbook();
       renderLandmarkCard();
       syncLikeStatus(activeWork);
     },
@@ -1679,7 +1921,11 @@ export function mountPlotHud({
       serverLikesByWork.clear();
       renderLandmarkCard();
       syncLikeStatus(activeWork);
-      if (guestbookOpen) renderGuestbookBody();
+      resetGuestbook();
+      if (guestbookOpen) {
+        renderGuestbookBody();
+        loadCommentsForWork(activeWork);
+      }
     },
     openWork,
     setActiveWork,
@@ -1693,7 +1939,6 @@ export function mountPlotHud({
       activeSlug = String(nextSlug);
       clearClaimSession();
       refreshOwnedParcels();
-      commentsByWork.clear();
       likedWorks.clear();
       serverLikesByWork.clear();
       activeWork = null;

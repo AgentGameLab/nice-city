@@ -360,6 +360,22 @@ FSM 虽无任意代码，但多实例事件互触仍可触发事件风暴，因�
 - **禁止同 Tick 无界递归**：`Event(t) → Evaluate → Validate Effect → Apply Batch → Event(t+1)`；静态拒绝零延迟无条件环。
 - **输出白名单**：仅允许发射 `set_visual_state`、`play_approved_animation`、`toggle_door`、`emit_approved_fx`、`request_checkpoint`、`request_interaction`；严禁 Tier 1 自行发起 Commit、修改积分、申请授权或发起外部网络请求。
 
+#### 3.2.1 已接线子集 `tier1-switch-v1`
+
+本节限定当前可运行范围。单进程服务端执行由人或 Agent 主动触发的共享开关。只支持 Open 世界、绑定作品的根节点、瞬时 `world.interact` 和 `set_visual_state`。不接入位姿、距离裁决、定时器、自动后继、跨实例调用、任意程序、积分或外部资源。其余 v5 章节仍为目标规范。使用既有本地快照和 WAL 的独立运行表。没有配置持久化路径的实例在退出时丢失数据。运行代际为启动时新签发的随机标识，多进程选主和 PostgreSQL 事务仍待实现。
+
+1. `GET /gai/v5/capabilities` 返回已接入的能力和硬限。所有下列 v5 路由也接受 `/api/v4/gai/v5` 前缀。
+2. 创建者通过 v4 Commit 提交以下节点 `meta`。使用 Agent 时设备申请和人类批准须分别显式列出 `scene:commit` 和 `mod.publish`。旧版默认 Scope 不变。普通补丁保留扩展，`machine:null` 主动撤下。含扩展的删除、替换、恢复和本人的派生同样检查发布权限。其他作者派生仅复制静态投影。回滚、改稿与重发沿用 v4 原作审批和版本控制。
+
+```json
+{"workId":"music","machine":{"initial":"off","states":[{"id":"off","visual":"off","on":{"toggle":"on"}},{"id":"on","visual":"on","on":{"toggle":"off"}}]}}
+```
+
+3. 每个机器占一个地块行为名额，JSON 最大 6144 字节。初态、目标必须指向已声明的唯一状态。状态、视觉和事件标识符匹配 `[A-Za-z][A-Za-z0-9_-]{0,31}`，只填写可公开的短标识，保留键不可用。`visual` 默认等于状态名。`on` 为事件名到目标状态名的映射，空对象表示终态。超额返回 `422 MOD_BUDGET_EXCEEDED`，非法结构返回 `422 INVALID_MACHINE`。不支持附加属性、隐式事件、表达式或计时循环。服务端只启用已按此契约注册的机器。历史存档中的同名自定义字段需经有权作者重新发布。
+4. v4 静态终态的 `meta.interactive=true` 表示可发现。`GET /gai/v5/worlds/{slug}/machines?nodeId={id}` 或 `?chunkId=c_0_0` 面向匿名访客，响应 `{ok:true,items:[{nodeId,workId,subjectRev,generation,stateRev,state,visual,actions,expected}]}`，无机器时数组为空。只展示生效的终态与当前事件名。支持 ETag，浏览器每次重验，共享缓存 1 秒。对非公开世界一律 404。
+5. `POST /gai/v5/worlds/{slug}/act` 使用登录凭证或获得 `play.act` 的 Agent Token，`Idempotency-Key` 须与 `requestId` 一致。JSON 上限 2048 字节。请求 `{"requestId":"r1","kind":"world.interact","args":{"nodeId":"lamp","event":"toggle"},"expected":...}` 中 `expected` 原样复制自菜单，包含 `runtimeEpoch/policyVer/subjectRev/generation/stateRev`。仅接受当前实例的合法事件，不接受调用者指定身份、输出、目标状态或奖励。成功 `200 {ok:true,actionId,item}`。直接应用后按需写入 WAL，动作不推进世界或作品修订。客户端应对照状态版本丢弃迟到回执。
+6. 作品修订改变时其机器重置到初态，新代际使旧请求失效。重启后旧运行代际不可继续写入。并发竞争只接受同一版本的首个有效输入。旧快照返回 `409`，非法事件 `422`。重试先复验授权和生效代际，同主体、同键和同输入返回原回执，不重复执行。键冲突返回 `409 IDEMPOTENCY_CONFLICT`。按主体隔离，保留 24 小时，最多 65,536 条活跃回执，满时拒绝新动作。每 50ms 计费窗口按实例 8、分块 256 次限制，超限 `429`。宿主可用 `revokedMachineHashes` 配置禁用的机器规范化 SHA-256，禁用后只保留静态节点。
+
 ### 3.3 Tier 2：WASM / Worker 逻辑沙盒 Mod（确定性计费 + 双重熔断）
 
 > **CPU 契约精确表述**：浏览器无法在任意异构设备上提供硬实时 `1ms` 抢占，因此正式契约定义为——**「单 Mod 每逻辑 Tick 分配确定性计算额度（Fuel），以基准设备 `1.0 ms` 为校准目标，配合 Host API 计费、客户端全局 `≤2.0 ms/帧` 调度池、独立监督者墙钟中止与自动静态退化。」**

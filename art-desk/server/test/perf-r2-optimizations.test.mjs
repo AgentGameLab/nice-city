@@ -47,7 +47,7 @@ test('方案 E：万节点 world->chunk 有序引用索引单页查询 < 0.1ms �
   const batchSize = 50;
   for (let b = 0; b < totalNodes / batchSize; b++) {
     const cx = b % 10;
-    const cz = Math.floor(b / 20);
+    const cz = Math.floor(b / 10);
     const ops = [];
     for (let j = 0; j < batchSize; j++) {
       const idx = b * batchSize + j;
@@ -55,10 +55,10 @@ test('方案 E：万节点 world->chunk 有序引用索引单页查询 < 0.1ms �
         op: 'add',
         node: {
           id: `n_idx_${idx}`,
-          kind: 'table',
+          kind: 'group',
           name: `T${idx}`,
           parent: null,
-          transform: { p: [cx * 32 + 4, 15.1, cz * 32 + 4], r: [0, 0, 0], s: [1, 1, 1] },
+          transform: { p: [cx * 64 + 40, 15.1, cz * 64 + 40], r: [0, 0, 0], s: [1, 1, 1] },
           params: {},
           overrides: {},
         },
@@ -141,8 +141,8 @@ test('方案 I：chunks/manifest 与 chunks/delta HTTP 契约、权限隔离、�
       requestId: 'req_delta_1',
       summary: 'add two',
       ops: [
-        { op: 'add', node: { id: 'n_d1', kind: 'table', name: 'D1', parent: null, transform: { p: [4, 15.1, 4], r: [0, 0, 0], s: [1, 1, 1] }, params: {}, overrides: {} } },
-        { op: 'add', node: { id: 'n_d2', kind: 'chair', name: 'D2', parent: null, transform: { p: [5, 15.1, 4], r: [0, 0, 0], s: [1, 1, 1] }, params: {}, overrides: {} } },
+        { op: 'add', node: { id: 'n_d1', kind: 'box', name: 'D1', parent: null, transform: { p: [40, 15.1, 40], r: [0, 0, 0], s: [1, 1, 1] }, params: {}, overrides: {} } },
+        { op: 'add', node: { id: 'n_d2', kind: 'box', name: 'D2', parent: null, transform: { p: [41, 15.1, 40], r: [0, 0, 0], s: [1, 1, 1] }, params: {}, overrides: {} } },
       ],
     });
     store.commitOps({

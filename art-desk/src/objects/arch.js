@@ -25,7 +25,28 @@ export function build(params, { THREE } = {}) {
   root.name = `arch-${data.preset}`;
   const nightWindowMats = [];
 
+  // Keep the deck and counter separate for picking. Posts, walls and roof
+  // stripes all share one draw, with colour and tilt stored per part.
+  const frame = data.parts.filter(p => !p.surface && !p.nightAuto && p.role !== 'roof-pitched');
+  if (frame.length) {
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.82 });
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, frame.length);
+    const part = new THREE.Object3D();
+    const color = new THREE.Color();
+    frame.forEach(({ box, tiltX, color: tint }, i) => {
+      part.position.fromArray(box);
+      part.scale.fromArray(box, 3);
+      part.rotation.x = tiltX || 0;
+      part.updateMatrix();
+      mesh.setMatrixAt(i, part.matrix);
+      mesh.setColorAt(i, color.set(tint));
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.name = 'arch-frame';
+    root.add(mesh);
+  }
   for (const part of data.parts) {
+    if (frame.includes(part)) continue;
     const [x, y, z, w, h, d] = part.box;
     const geo = part.role === 'roof-pitched'
       ? buildPitchedRoofGeo(THREE, w, h, d)

@@ -1,13 +1,14 @@
-// Public guests only receive the curated static scene. Chunk detail remains authenticated.
-async function json(url, request) {
-  const response = await request(url, { credentials: 'same-origin', cache: 'no-cache', signal: AbortSignal.timeout(10000) });
+import { BUILTIN_PUBLIC_KINDS, CHUNK_SIZE_M } from '../../tools/wishdesk-contract.mjs';
+
+async function json(url, request, credentials = 'same-origin') {
+  const response = await request(url, { credentials, cache: 'no-cache', signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`Scene unavailable (HTTP ${response.status})`);
   return response.json();
 }
 
 export async function loadWorldHead(worldSlug, request = fetch) {
   const slug = encodeURIComponent(String(worldSlug || 'polite-coast'));
-  return json(`/api/v4/public/world/${slug}/head.json`, request);
+  return json(`/api/v4/public/world/${slug}/head.json`, request, 'omit');
 }
 
 export function isDeepEqual(a, b) {
@@ -143,12 +144,253 @@ async function pages(url, request, visit) {
   } while (cursor);
 }
 
-export async function loadWorldScene(world, authenticated, request = fetch) {
+// Only complete, successfully verified renders are reusable. Index by scene
+// instance so changing worlds or replacing a scene cannot inherit old blocks.
+const renders = new WeakMap();
+const MAX_BYTES = 256 * 1024;
+
+function usePublicRender(world, authenticated) {
+  const mode = world.visibility || world.mode;
+  if (!authenticated && mode && mode !== 'open') throw new Error('World access required');
+  return (mode === 'open' || !authenticated) && Number.isSafeInteger(world.publishedRev) && world.publishedRev > 1;
+}
+
+async function publicFile(url, request, hash) {
+  const response = await request(url, {
+    credentials: 'omit', cache: 'default', redirect: 'error', signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) {
+    const error = new Error(`World snapshot unavailable (HTTP ${response.status})`);
+    if (response.status === 410) error.newRev = (await response.json())?.error?.details?.publishedRev;
+    throw error;
+  }
+  if (Number(response.headers?.get('content-length')) > MAX_BYTES) throw new Error('Snapshot exceeds budget');
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength > MAX_BYTES) throw new Error('Snapshot exceeds budget');
+  if (hash) {
+    if (globalThis.crypto?.subtle) {
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const actual = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+      if (actual !== hash) throw new Error('Render block hash mismatch');
+    } else if (response.headers.get('etag') !== `"${hash}"`) {
+      throw new Error('Render block validator missing');
+    }
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+function unpack(item) {
+  if (!Array.isArray(item) || item.length !== 10) throw new Error('Invalid render item');
+  const [id, kind, name, parent, p, r, s, params, overrides, meta] = item;
+  if (!id || typeof id !== 'string' || !/^[a-z]+$/.test(kind)
+    || ![p, r, s].every((v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) {
+    throw new Error('Invalid render node');
+  }
+  return { id, kind, name, parent, transform: { p, r, s }, params, overrides, meta };
+}
+
+// A chunk can have several pages. Components are undirected: a child near
+// the camera needs its parent, and a visible parent needs all its children.
+// Without this server guarantee no subset of the v1 index is safe to show.
+function windowChunks(index, focus) {
+  const info = index.window;
+  if (!focus || info == null) return null;
+  const { chunkSize, global, groups } = info;
+  if (chunkSize !== CHUNK_SIZE_M || !Array.isArray(global) || !Array.isArray(groups)) {
+    throw new Error('Invalid render window');
+  }
+  const positions = new Map();
+  const links = new Map();
+  const active = new Set(global);
+  for (const { chunkId } of index.chunks) {
+    if (positions.has(chunkId)) continue;
+    const [cx, cz] = chunkId.slice(2).split('_').map(Number);
+    if (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cz) || chunkId !== `c_${cx}_${cz}`) {
+      throw new Error('Invalid render chunk coordinate');
+    }
+    const dx = Math.abs(cx - focus.cx), dz = Math.abs(cz - focus.cz);
+    if (Math.max(dx, dz) <= focus.radius) active.add(chunkId);
+    // Ties at a boundary always go to the floor-divided containing cell.
+    positions.set(chunkId, dx + dz === 0 ? -1 : Math.hypot(
+      Math.max(0, Math.abs(focus.x / chunkSize - cx - 0.5) - 0.5),
+      Math.max(0, Math.abs(focus.z / chunkSize - cz - 0.5) - 0.5)));
+    links.set(chunkId, []);
+  }
+  if (global.some(id => !links.has(id))) throw new Error('Unknown global render chunk');
+  for (const group of groups) {
+    if (!Array.isArray(group) || group.length < 2 || group.some(id => !links.has(id))) {
+      throw new Error('Invalid render component');
+    }
+    // Link through a single member instead of materialising a clique.
+    for (let i = 1; i < group.length; i++) {
+      links.get(group[0]).push(group[i]);
+      links.get(group[i]).push(group[0]);
+    }
+  }
+  for (const id of active) for (const peer of links.get(id)) active.add(peer);
+  return { active, positions };
+}
+
+function hasAllParents(nodes) {
+  const checked = new Set();
+  for (const node of nodes.values()) {
+    if (node.parent == null || checked.has(node.id)) continue;
+    let cursor = node;
+    const path = new Set();
+    while (cursor && !checked.has(cursor.id)) {
+      if (path.has(cursor.id)) throw new Error('Cyclic render hierarchy');
+      path.add(cursor.id);
+      if (cursor.parent == null) break;
+      cursor = nodes.get(cursor.parent);
+      if (!cursor) return false;
+    }
+    for (const id of path) checked.add(id);
+  }
+  return true;
+}
+
+async function publicRender(slug, publishedRev, previous, request, focus = null) {
+  if (!/^[a-z0-9][a-z0-9-]{1,48}$/.test(slug)) throw new Error('Invalid world slug');
+  const base = `/api/v4/public/world/${slug}/`;
+  const index = focus && previous?.index?.publishedRev === publishedRev
+    ? previous.index : await publicFile(`${base}render-${publishedRev}.json`, request);
+  if (index?.format !== 1 || index.slug !== slug || index.publishedRev !== publishedRev || !Array.isArray(index.chunks)) {
+    throw new Error('Invalid render index');
+  }
+  const hashes = new Set();
+  for (const ref of index.chunks) {
+    if (typeof ref?.hash !== 'string' || typeof ref.chunkId !== 'string'
+      || !/^[a-f0-9]{64}$/.test(ref.hash) || !/^c_-?\d{1,16}_-?\d{1,16}$/.test(ref.chunkId) || hashes.has(ref.hash)) {
+      throw new Error('Invalid render block reference');
+    }
+    hashes.add(ref.hash);
+  }
+  const selection = windowChunks(index, focus);
+  const blocks = new Map();
+  const pending = [];
+  for (const { hash, chunkId } of index.chunks) {
+    if (selection && !selection.active.has(chunkId)) continue;
+    const cached = previous?.blocks.get(hash);
+    blocks.set(hash, cached);
+    if (!cached || cached.chunkId !== chunkId) pending.push({ hash, chunkId });
+  }
+  // Keep assembly order stable regardless of request order or latency.
+  if (selection) pending.sort((a, b) => selection.positions.get(a.chunkId) - selection.positions.get(b.chunkId));
+  // Four concurrent requests. After the initial burst leave headroom for the
+  // pulse and other public traffic under the per-IP 30 requests/s limit.
+  for (let i = 0; i < pending.length; i += 4) {
+    if (i >= 16) await new Promise((resolve) => setTimeout(resolve, 200));
+    await Promise.all(pending.slice(i, i + 4).map(async ({ hash, chunkId }) => {
+      const block = await publicFile(`${base}block-${hash}.json`, request, hash);
+      if (block?.format !== 1 || block.slug !== slug || block.chunkId !== chunkId
+        || !Array.isArray(block.items) || block.items.length > 512
+        || (focus && !block.items.length)) throw new Error('Invalid render block');
+      blocks.set(hash, { chunkId, nodes: block.items.map(unpack) });
+    }));
+  }
+  const nodes = new Map();
+  for (const block of blocks.values()) {
+    for (const node of block.nodes) {
+      if (nodes.has(node.id)) throw new Error('Duplicate public node');
+      if (focus) {
+        const [x, , z] = node.transform.p;
+        if (block.chunkId !== `c_${Math.floor(x / CHUNK_SIZE_M)}_${Math.floor(z / CHUNK_SIZE_M)}`
+          || typeof node.name !== 'string' || !(node.kind === 'asset' || BUILTIN_PUBLIC_KINDS.includes(node.kind))
+          || (node.parent !== null && (typeof node.parent !== 'string' || !node.parent))
+          || ![node.params, node.overrides, node.meta].every(o => o && typeof o === 'object' && !Array.isArray(o))) {
+          throw new Error('Invalid window node');
+        }
+      }
+      nodes.set(node.id, node);
+    }
+  }
+  const partial = blocks.size !== hashes.size;
+  if (focus && !hasAllParents(nodes)) {
+    if (!partial) throw new Error('Missing render parent');
+    // A legacy or incomplete component hint must never expose detached nodes.
+    // Reuse verified pages and complete this exact index before returning.
+    return publicRender(slug, publishedRev, { blocks, index: { ...index, window: undefined } }, request, focus);
+  }
+  if (selection) {
+    // Cache a bounded trail for backtracking, outside the active node set.
+    // An older revision can only contribute hashes listed by this index.
+    let spare = 32;
+    for (const [hash, block] of previous?.blocks || []) {
+      if (!hashes.has(hash) || blocks.has(hash)) continue;
+      blocks.set(hash, block);
+      if (--spare === 0) break;
+    }
+  }
+  return { blocks, nodes, publishedRev, index, partial };
+}
+
+async function loadPublishedScene(world, request, prevScene, focus = null) {
+  const previous = prevScene?.id === world.slug ? renders.get(prevScene) : null;
+  async function load() {
+    try {
+      return await publicRender(world.slug, world.publishedRev, previous, request, focus);
+    } catch (error) {
+      // A publish between reading the index and a block invalidates that
+      // index. Retry the entire newer version once, never merge generations.
+      if (!Number.isSafeInteger(error.newRev) || error.newRev <= world.publishedRev) throw error;
+      return publicRender(world.slug, error.newRev, previous, request, focus);
+    }
+  }
+  const [base, render] = await Promise.all([previous?.base || loadBase(world, request), load()]);
+  const keepGround = world.slug !== 'polite-coast' && !render.nodes.has('n_ground');
+  const scene = { ...base, publishedRev: render.publishedRev,
+    nodes: [...(keepGround ? base.nodes : []), ...render.nodes.values()] };
+  renders.set(scene, { base, blocks: render.blocks, index: render.index, partial: render.partial, focus });
+  return scene;
+}
+
+/** Public read-only SDK. Pass the last successfully applied scene. Coordinates
+ * are metres; radius is an inclusive square of 64 m cells. Use the same delta
+ * application path as loadWorldDelta, including same-revision removals. */
+export async function loadWorldWindow(world, { x, z, radius = 2, prevScene = null } = {}, request = fetch) {
+  const cx = Math.floor(x / CHUNK_SIZE_M), cz = Math.floor(z / CHUNK_SIZE_M);
+  if (![x, z].every(Number.isFinite) || ![cx, cz, radius].every(Number.isSafeInteger) || radius < 0) {
+    throw new RangeError('Invalid world window');
+  }
+  if (!world || !Number.isSafeInteger(world.publishedRev) || world.publishedRev < 1) {
+    throw new Error('Invalid published revision');
+  }
+  usePublicRender(world, false); // reject private and team worlds before any request
+  const prior = prevScene?.id === world.slug ? renders.get(prevScene) : null;
+  const publishedRev = Math.max(world.publishedRev, prior?.index?.publishedRev ?? 0);
+  if (prior?.focus && prior.index.publishedRev === publishedRev && prior.focus.cx === cx
+      && prior.focus.cz === cz && prior.focus.radius === radius) {
+    return { mode: 'noop', rev: publishedRev, partial: prior.partial, scene: prevScene, upsertNodes: [], removeIds: [] };
+  }
+  const scene = await loadPublishedScene({ ...world, publishedRev }, request, prior ? prevScene : null,
+    { x, z, cx, cz, radius });
+  const rev = scene.publishedRev;
+  const partial = renders.get(scene).partial;
+  if (!prior) return { mode: 'full', rev, partial, scene, upsertNodes: [], removeIds: [] };
+  const { addedIds, updatedIds, removedIds } = diffSceneNodes(prevScene, scene);
+  const changed = new Set([...addedIds, ...updatedIds]);
+  if (!changed.size && !removedIds.length && prevScene.publishedRev === rev && prior.partial === partial) {
+    return { mode: 'noop', rev, partial, scene: prevScene, upsertNodes: [], removeIds: [] };
+  }
+  return { mode: 'delta', rev, partial, scene, upsertNodes: scene.nodes.filter(n => changed.has(n.id)), removeIds: removedIds };
+}
+
+async function loadBase(world, request) {
   const flagship = world.slug === 'polite-coast';
-  const scene = await json(flagship ? '/art-desk/scenes/polite-coast.json' : '/art-desk/bases/lot.json', request);
+  const scene = await json(flagship ? '/art-desk/scenes/polite-coast.json' : '/art-desk/bases/lot.json', request, 'omit');
   scene.id = world.slug;
   scene.name = world.name;
   if (!flagship) scene.nodes = scene.nodes.filter((node) => node.kind === 'ground');
+  else for (const node of scene.nodes) {
+    if (node.meta?.workId) node.meta = { ...node.meta, subjectRev: 1, allowRemix: true };
+  }
+  return scene;
+}
+
+export async function loadWorldScene(world, authenticated, request = fetch) {
+  if (usePublicRender(world, authenticated)) return loadPublishedScene(world, request);
+  const flagship = world.slug === 'polite-coast';
+  const scene = await loadBase(world, request);
   if (!authenticated || (flagship && world.publishedRev === 1)) return scene;
 
   const url = '/api/v4/gai/v4/worlds/' + encodeURIComponent(world.slug) + '/chunks';
@@ -173,6 +415,18 @@ export async function loadWorldScene(world, authenticated, request = fetch) {
 export async function loadWorldDelta(world, authenticated, { sinceRev = 0, prevScene = null } = {}, request = fetch) {
   const slug = encodeURIComponent(String(world?.slug || 'polite-coast'));
   const flagship = world?.slug === 'polite-coast';
+  if (usePublicRender(world, authenticated)) {
+    const canDiff = prevScene?.id === world.slug && Number.isSafeInteger(sinceRev) && sinceRev > 0;
+    if (canDiff && sinceRev >= world.publishedRev && !renders.get(prevScene)?.partial) {
+      return { mode: 'noop', rev: sinceRev, scene: prevScene, upsertNodes: [], removeIds: [] };
+    }
+    const scene = await loadPublishedScene(world, request, canDiff ? prevScene : null);
+    const rev = scene.publishedRev;
+    if (!canDiff) return { mode: 'full', rev, scene, upsertNodes: [], removeIds: [] };
+    const { addedIds, updatedIds, removedIds } = diffSceneNodes(prevScene, scene);
+    const changed = new Set([...addedIds, ...updatedIds]);
+    return { mode: 'delta', rev, scene, upsertNodes: scene.nodes.filter((n) => changed.has(n.id)), removeIds: removedIds };
+  }
   if (!authenticated || !prevScene || !Number.isFinite(sinceRev) || sinceRev <= 0 || (flagship && (world?.publishedRev || 1) === 1)) {
     const scene = await loadWorldScene(world, authenticated, request);
     return { mode: 'full', rev: world?.publishedRev || 1, scene, upsertNodes: [], removeIds: [] };

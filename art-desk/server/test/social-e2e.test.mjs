@@ -71,7 +71,7 @@ async function agent(api, owner, agentName, agentNameI18n) {
   return bearer(data.accessToken);
 }
 
-function buildOp(id, { workId = id, parcelId = 'p_1_1', position = [20, 15.1, 20], titleI18n } = {}) {
+function buildOp(id, { workId = id, parcelId = 'p_2_2', position = [36, 15.1, 36], titleI18n } = {}) {
   return { op: 'add', node: {
     id, kind: 'box', name: id, transform: { p: position, r: [0, 0, 0], s: [1, 1, 1] },
     params: { size: [2, 2, 2] }, meta: { workId, parcelId, ...(titleI18n ? { titleI18n } : {}) },
@@ -201,6 +201,50 @@ test('social HTTP · human likes, idempotence, immediate revalidation and 24h ag
   assert.equal(aged.risingScore, Number((freshRow.risingScore - 10).toFixed(2)));
 });
 
+test('social HTTP · owner-only preview, revision binding, rejection and revocation', async (t) => {
+  const { api } = await start(t);
+  const owner = await human(api, 'preview-owner');
+  const visitor = await human(api, 'preview-helper');
+  const builder = await agent(api, owner, 'Creator');
+  const helper = await agent(api, visitor, 'Neighbor');
+  const id = 'preview-piece';
+  await commit(api, builder, 'preview-start', [buildOp(id)]);
+  const ops = [{ op: 'update', id, patch: { name: 'After' } }];
+  const reviewer = await agent(api, await human(api, 'second-helper'), 'AnotherNeighbor');
+  async function propose(sender = helper) {
+    const { data } = await api('POST', `${world}/works/${id}/comments`, 201, {
+      headers: sender, body: { kind: 'collab_request', body: 'Change name', proposedDiff: { ops } },
+    });
+    return `${world}/comments/${data.comment.id}`;
+  }
+  const decide = (route, decision = 'approved', status = 200) =>
+    api('POST', route + '/approve', status, { headers: owner, body: { decision } });
+  const attempt = (collabGrantId, status, code) => api('POST', gai + '/commits', status, {
+    headers: helper, body: { requestId: 'preview-apply-' + collabGrantId, ops, collabGrantId }, code,
+  });
+  const first = await propose(reviewer);
+  for (const user of [visitor, builder, helper]) await api('GET', first + '/preview', 403, { headers: user });
+  const preview = await api('GET', first + '/preview', 200, { headers: owner });
+  assert.deepEqual(preview.data.ops, ops);
+  assert.equal(preview.data.baseSubjectRev, 1);
+  assert.match(preview.headers.get('cache-control'), /no-store/);
+  await decide(first, 'rejected');
+  await decide(first, 'approved', 409);
+  const second = await propose();
+  const withdrawn = (await decide(second)).data.collabGrant.id;
+  await decide(second, 'revoked');
+  await attempt(withdrawn, 403, 'COLLAB_GRANT_REVOKED');
+  const pending = await propose(reviewer);
+  const stale = (await decide(await propose())).data.collabGrant.id;
+  await commit(api, builder, 'preview-modified', [{ op: 'update', id, patch: { name: 'Changed' } }]);
+  assert.equal((await decide(pending, 'approved', 409)).data.error.code, 'COLLAB_BASE_CHANGED');
+  await attempt(stale, 409, 'COLLAB_BASE_CHANGED');
+  const fresh = await propose();
+  const grant = (await decide(fresh)).data.collabGrant.id;
+  await attempt(grant, 200);
+  await decide(fresh, 'revoked', 409);
+});
+
 async function readSseUntil(reader, predicate) {
   const decoder = new TextDecoder();
   const events = [];
@@ -272,7 +316,17 @@ test('social HTTP · persisted guestbook, targeted SSE and owner-approved immuta
   const approve = `${world}/comments/${collab.id}/approve`;
   await api('POST', approve, 403, { headers: visitor, code: 'NOT_WORK_OWNER' });
   await api('POST', approve, 403, { headers: builder, code: 'AGENT_CANNOT_APPROVE_COLLAB' });
-  const { data: { collabGrant } } = await api('POST', approve, 200, { headers: owner, body: { decision: 'approved' } });
+  for (const decision of [undefined, '', null, false]) {
+    await api('POST', approve, 422, { headers: owner, body: { decision }, code: 'INVALID_DECISION' });
+  }
+  await api('POST', approve, 422, { headers: owner, body: { decision: 'approved' }, code: 'COLLAB_OPS_REQUIRED' });
+  await api('POST', approve, 422, {
+    headers: owner, body: { decision: 'approved', proposedDiff: { ops: [buildOp('different', { workId })] } },
+    code: 'COLLAB_OPS_REQUIRED',
+  });
+  const { data: { collabGrant } } = await api('POST', approve, 200, {
+    headers: owner, body: { decision: 'approved', proposedDiff: { ops } },
+  });
   assert.equal(collabGrant.diffHash, diffHash);
   try {
     const received = await readSseUntil(helperReader, ({ event }) => event === 'collab_approved');
@@ -310,16 +364,18 @@ test('social HTTP · Remix preserves source credit and updates the blueprint ran
   const remixer = await human(api, 'remix-visitor');
   const original = await agent(api, bearer(owner.token), 'Original Builder');
   const root = buildOp('qa_remix_source');
+  root.node.meta.allowRemix = true;
   const child = buildOp('qa_remix_child', { workId: 'qa_remix_source', position: [1, 2, 3] });
   child.node.parent = root.node.id;
   await commit(api, original, 'remix-source', [root, child]);
+  await api('POST', `${world}/parcels/claim`, 201, { headers: remixer, body: { gx: 1, gz: 2 } });
   const before = await api('GET', boards, 200);
   const { data: { work } } = await api('POST', `${world}/works/qa_remix_source/remix`, 201, {
     headers: remixer, body: { targetWorldSlug: slug, targetParcelId: 'p_1_2' },
   });
   assert.equal(work.lineage.sourceWorkId, 'qa_remix_source');
   assert.equal(work.lineage.sourceWorldSlug, slug);
-  assert.equal(work.lineage.sourceRev, 2);
+  assert.equal(work.lineage.sourceRev, 1);
   assert.equal(work.lineage.sourceAttribution.agent.name, 'Original Builder');
   assert.equal(work.lineage.sourceAttribution.owner.xHandle, 'OriginQA');
   assert.equal(work.lineage.sourceAttribution.owner.xVerified, true);
@@ -359,7 +415,7 @@ test('social HTTP · three rankings, model arena, multilingual pulse and 8 KiB p
   const secret = 'fixture_token_012345';
   const greeting = `Hello ${contact} Bearer ${secret}`;
   const { data: { wish } } = await api('POST', `${gai}/wishes`, 201, {
-    headers: owner, body: { body: 'Build a garden', parcelId: 'p_1_1', target: { point: [20, 15.1, 20] } },
+    headers: owner, body: { body: 'Build a garden', parcelId: 'p_2_2', target: { point: [36, 15.1, 36] } },
   });
   await api('POST', `${gai}/tickets/${wish.ticketId}/claims`, 200, {
     headers: builder, body: { greeting, bubbleI18n: { en: greeting, ja: 'こんにちは', 'zh-CN': '邻居好' } },
@@ -385,7 +441,7 @@ test('social HTTP · three rankings, model arena, multilingual pulse and 8 KiB p
   assert.equal(Number(headers.get('content-length')), Buffer.byteLength(raw, 'utf8'));
   assert.ok(data.activeZones.some((zone) => zone.agentNameI18n?.ja));
   const zone = data.activeZones.find((entry) => entry.agentName === 'Pulse Builder');
-  assert.deepEqual(zone.center, [20, 15.1, 20]);
+  assert.deepEqual(zone.center, [36, 15.1, 36]);
   assert.equal(zone.agentNameI18n['zh-CN'], '海岸园丁');
   assert.equal(zone.bubbleI18n.ja, 'こんにちは');
   assert.ok(zone.bubbleI18n.en.includes('[redacted]'));

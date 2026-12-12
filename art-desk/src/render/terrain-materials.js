@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, float, vec2, vec3, texture,
-  positionWorld, positionLocal, normalWorld, attribute, cameraPosition,
+  positionWorld, positionLocal, normalWorld, attribute, cameraPosition, cameraViewMatrix,
   smoothstep, mix, clamp, dot, pow, max, min, sin, exp, abs, fract, normalize, reflect,
 } from 'three/tsl';
 import { getProceduralTextureSet } from './textures.js';
@@ -60,14 +60,16 @@ function buildPadSurfaceNode(wp, padSurfaceId, nMacro, nMicro, u) {
   const mortarX = smoothstep(0.0, 0.06, gx).mul(smoothstep(0.0, 0.06, float(1.0).sub(gx)));
   const mortarZ = smoothstep(0.0, 0.06, gz).mul(smoothstep(0.0, 0.06, float(1.0).sub(gz)));
   const tileMask = mortarX.mul(mortarZ);
-  const stoneBase = vec3(0.68, 0.65, 0.59).mul(float(0.86).add(nMicro.mul(0.24)));
-  const stoneCol = mix(vec3(0.38, 0.37, 0.34), stoneBase, tileMask);
+  const stoneBase = vec3(0.48, 0.37, 0.29).mul(float(0.80).add(nMicro.mul(0.34)));
+  const stoneCol = mix(vec3(0.23, 0.18, 0.17), stoneBase, tileMask);
 
   // 2: warm cedar wood boardwalk planks
-  const plank = fract(wp.x.mul(2.4));
+  const plank = fract(wp.x.mul(3.6));
   const seam = smoothstep(0.0, 0.08, plank).mul(smoothstep(0.0, 0.08, float(1.0).sub(plank)));
   const woodGrain = float(0.88).add(nMacro.mul(0.18)).add(sin(wp.z.mul(3.5).add(nMicro.mul(4.0))).mul(0.04));
-  const woodCol = mix(vec3(0.24, 0.16, 0.10), vec3(0.56, 0.39, 0.24).mul(woodGrain), seam);
+  const stagger = fract(wp.z.mul(0.28).add(sin(wp.x.mul(3.6).floor().mul(2.38))));
+  const end = smoothstep(0.0, 0.009, stagger);
+  const woodCol = mix(vec3(0.115, 0.07, 0.05), vec3(0.425, 0.24, 0.155).mul(woodGrain), seam.mul(end));
 
   // 3: crisp pea gravel
   const gravelCol = vec3(0.58, 0.56, 0.52).mul(float(0.76).add(nMicro.mul(0.46)));
@@ -256,11 +258,28 @@ export function createWaterMaterial(u, detailTier = 'high') {
   const { noiseTex } = getProceduralTextureSet(512);
 
   const mat = new THREE.MeshStandardNodeMaterial({
-    roughness: detail === 'low' ? 0.16 : 0.08,
-    metalness: detail === 'low' ? 0.12 : 0.18,
+    roughness: detail === 'low' ? 0.24 : 0.21,
+    metalness: 0.035,
+    envMapIntensity: 0.42,
     transparent: true,
     opacity: 0.90,
   });
+
+  // Keep Fresnel and direct specular on the same animated wave field. The
+  // secondary swell remains visible at grazing angles when fine noise mips out.
+  const t = u.uTime;
+  const wind = float(0.65).add(WEATHER_UNIFORMS.uWindStrength);
+  const uv1 = positionWorld.xz.mul(vec2(0.044, 0.095)).add(vec2(t.mul(0.012), t.mul(0.018)));
+  const uv2 = positionWorld.xz.mul(vec2(0.084, 0.036)).sub(vec2(t.mul(0.009), t.mul(0.014)));
+  const n1 = texture(noiseTex, uv1);
+  const n2 = texture(noiseTex, uv2);
+  const swell = sin(positionWorld.z.mul(3.1).add(positionWorld.x.mul(0.55)).sub(t.mul(1.8)).add(n2.x.mul(3.7)));
+  const wNorm = normalize(vec3(
+    n2.y.sub(0.5).mul(0.38).add(n1.w.sub(0.5).mul(0.28)).mul(wind),
+    float(1),
+    n1.y.sub(0.5).mul(0.32).add(swell.mul(0.058)).mul(wind),
+  ));
+  if (detail !== 'low') mat.normalNode = wNorm.transformDirection(cameraViewMatrix);
 
   mat.colorNode = Fn(() => {
     const wp = positionWorld;
@@ -280,25 +299,13 @@ export function createWaterMaterial(u, detailTier = 'high') {
       const shoreFoam = float(1.0).sub(smoothstep(0.05, 0.75, depth)).mul(0.45);
       const reflDir = reflect(u.uSunDir.negate(), vec3(0.0, 1.0, 0.0));
       const glint = pow(max(dot(viewDir, reflDir), 0.0), float(48.0)).mul(0.9).mul(float(0.6).add(wave.mul(0.4)));
-      return mix(waterCol, u.uSkyReflect, fresnel.mul(0.62))
+      return mix(waterCol, u.uSkyReflect, fresnel.mul(0.33))
         .add(u.uSunColor.mul(glint))
         .add(vec3(shoreFoam, shoreFoam, shoreFoam));
     }
 
     // Medium & High tiers: animated dual-layer wave normals + Fresnel + shore foam + sparkling sun glint
-    const t = u.uTime;
-    const uv1 = wp.xz.mul(0.026).add(vec2(t.mul(0.024), t.mul(0.011)));
-    const uv2 = wp.xz.mul(0.058).sub(vec2(t.mul(0.017), t.mul(0.022)));
-    const n1 = texture(noiseTex, uv1);
-    const n2 = texture(noiseTex, uv2);
     const ripple = n1.x.mul(0.55).add(n2.y.mul(0.45));
-
-    const amp = detail === 'high' ? 0.30 : 0.22;
-    const wNorm = normalize(vec3(
-      n1.y.sub(0.5).add(n2.x.sub(0.5)).mul(amp),
-      float(1.0),
-      n1.z.sub(0.5).sub(n2.z.sub(0.5)).mul(amp),
-    ));
 
     const ndv = clamp(dot(wNorm, viewDir), 0.0, 1.0);
     const fresnel = pow(float(1.0).sub(ndv), float(4.0));
@@ -311,11 +318,11 @@ export function createWaterMaterial(u, detailTier = 'high') {
 
     // Sparkling GGX-style sun specular glint across ripples
     const reflDir = reflect(u.uSunDir.negate(), wNorm);
-    const specPow = detail === 'high' ? 96.0 : 64.0;
+    const specPow = detail === 'high' ? 240.0 : 152.0;
     const sunSpec = pow(max(dot(viewDir, reflDir), 0.0), float(specPow)).mul(detail === 'high' ? 2.4 : 1.5);
 
     const tinted = waterCol.mul(float(0.92).add(ripple.mul(0.16)));
-    return mix(tinted, u.uSkyReflect, fresnel.mul(0.70))
+    return mix(tinted, u.uSkyReflect, fresnel.mul(0.25))
       .add(u.uSunColor.mul(sunSpec))
       .add(vec3(0.94, 0.97, 1.0).mul(shoreFoam.add(crestFoam)));
   })();

@@ -71,10 +71,10 @@ export function builtinShape(kind, params = {}) {
 // ============================================================================
 export const PATH_PARAMS = [
   { key: 'style', label: '样式', type: 'select', default: 'stone', options: [
-    ['stone', '石板路'], ['wood', '木栈道'], ['fence', '篱笆'], ['string_lights', '暖光灯串'],
+    ['stone', '石板路'], ['wood', '木栈道'], ['fence', '篱笆'], ['string_lights', '暖光灯串'], ['asphalt', '沥青路'],
   ] },
   { key: 'points', label: '路径点', type: 'points', hidden: true, default: [[-5, 0], [0, 0.8], [5, 0]] },
-  { key: 'width', label: '宽度（米）', type: 'number', min: 0.2, max: 6, step: 0.1, default: 1.4 },
+  { key: 'width', label: '宽度（米）', type: 'number', min: 0.2, max: 16, step: 0.1, default: 1.4 },
   { key: 'spacing', label: '间距（米）', type: 'number', min: 0.25, max: 4, step: 0.05, default: 0.9 },
   { key: 'height', label: '高度（米）', type: 'number', min: 0.04, max: 6, step: 0.05, default: 1.0 },
   { key: 'postEvery', label: '立柱间隔', type: 'number', min: 1, max: 12, step: 1, default: 3 },
@@ -93,7 +93,7 @@ function normalizePoints(pts) {
 export function pathShape(params = {}) {
   const p = defaultsOf(PATH_PARAMS, params);
   const pts = normalizePoints(p.points);
-  const halfW = Math.max(0.2, p.width * 0.5);
+  const halfW = Math.max(0.2, pathWidth(p) * 0.5);
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const [x, z] of pts) {
     if (x < minX) minX = x;
@@ -106,6 +106,44 @@ export function pathShape(params = {}) {
   const min = [minX - halfW, 0, minZ - halfW];
   const max = [maxX + halfW, h, maxZ + halfW];
   return { min, max, box: { min, max }, surfaces: [], solid: p.style === 'fence' };
+}
+
+function pathWidth({ width, style }) {
+  return Number.isFinite(width) ? Math.min(style === 'asphalt' ? 16 : 6, Math.max(0.2, width)) : 1.4;
+}
+
+// A continuous ribbon, including shared end tangents for closed loops. Metre UVs
+// keep lane markings the same width on long roads and on short corners.
+export function roadRibbon({ samples, width }) {
+  const half = pathWidth({ style: 'asphalt', width }) / 2;
+  const last = samples.length - 1;
+  const loop = samples[0].x === samples[last].x && samples[0].z === samples[last].z;
+  // Spread the turn over roughly one road width on either side. With a
+  // one-sample tangent a right-angle bend folds the inside lane back on itself.
+  let totalLength = 0;
+  for (let i = 1; i <= last; i++) {
+    totalLength += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].z - samples[i - 1].z);
+  }
+  const horizon = totalLength ? Math.ceil(half * 2 * last / totalLength) : 1;
+  const positions = [], uvs = [], indices = [];
+  let distance = 0;
+  for (let i = 0; i <= last; i++) {
+    const span = Math.max(1, Math.min(horizon, loop ? Math.floor(last / 4) : Math.min(i, last - i)));
+    const a = samples[i - span] || samples[loop ? i + last - span : 0];
+    const b = samples[i];
+    const c = samples[i + span] || samples[loop ? i + span - last : last];
+    const length = Math.hypot(c.z - a.z, c.x - a.x);
+    const dx = length ? (c.z - a.z) / length : Math.cos(b.yaw);
+    const dz = length ? (a.x - c.x) / length : -Math.sin(b.yaw);
+    if (i) distance += Math.hypot(b.x - samples[i - 1].x, b.z - samples[i - 1].z);
+    for (const edge of [-half, half]) {
+      positions.push(b.x + dx * edge, b.y + 0.02, b.z + dz * edge);
+      uvs.push(edge, distance);
+    }
+    const k = i * 2;
+    if (i) indices.push(k - 2, k, k - 1, k, k + 1, k - 1);
+  }
+  return { positions, uvs, indices, half };
 }
 
 export function pathExpand(params = {}, seed = null, ctx = {}) {
@@ -173,7 +211,7 @@ export function pathExpand(params = {}, seed = null, ctx = {}) {
 
   return {
     style: p.style,
-    width: p.width,
+    width: pathWidth(p),
     height: p.style === 'string_lights' ? Math.max(2.2, p.height) : p.height,
     color: p.color,
     emit: p.emit,

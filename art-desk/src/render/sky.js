@@ -18,11 +18,11 @@ const lerpC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
 
 // 24h atmospheric palette (calibrated for AgX tone mapping)
 const HORIZON_DAY = C('#b8d4ec');
-const HORIZON_SET = C('#f09d62');
+const HORIZON_SET = C('#ff9362');
 const HORIZON_NIGHT = C('#12223d');
 const HORIZON_GREY = C('#939da8');
 const ZENITH_DAY = C('#2762b8');
-const ZENITH_SET = C('#294578');
+const ZENITH_SET = C('#363075');
 const ZENITH_NIGHT = C('#060d1f');
 const SUN_NOON = C('#fff5e6');
 const SUN_LOW = C('#ffaa5c');
@@ -103,20 +103,27 @@ export function computeAtmosphere(env = {}) {
     const a = ((env.time - 6) / 12) * Math.PI;
     const elev = Math.sin(a);
     const rawSun = new THREE.Vector3(Math.cos(a), elev * 0.95, 0.35).normalize();
+    // A scene can orient its sunset along an authored horizontal bearing.
+    // Preserve the old ephemeris if no azimuth was authored. Elevation still
+    // comes from the clock, shared by direct light, IBL and water.
+    if (env.sun?.dir && Math.hypot(sunDir.x, sunDir.z) > 1e-6) {
+      const turn = Math.atan2(sunDir.x, sunDir.z) - Math.atan2(-1, 0.35);
+      rawSun.applyAxisAngle(new THREE.Vector3(0, 1, 0), turn);
+    }
     const day = sstep(-0.22, 0.30, elev);
     dusk = sstep(0.42, 0.0, Math.abs(elev)) * sstep(-0.28, 0.02, elev);
     night = 1 - sstep(-0.28, 0.04, elev);
     sunVis = sstep(-0.08, 0.08, elev);
 
-    horizon = lerpC(lerpC(HORIZON_NIGHT, HORIZON_DAY, day), HORIZON_SET, dusk * 0.82);
-    zenith = lerpC(lerpC(ZENITH_NIGHT, ZENITH_DAY, day), ZENITH_SET, dusk * 0.55);
+    horizon = lerpC(lerpC(HORIZON_NIGHT, HORIZON_DAY, day), HORIZON_SET, dusk);
+    zenith = lerpC(lerpC(ZENITH_NIGHT, ZENITH_DAY, day), ZENITH_SET, dusk * 0.88);
 
     if (elev > -0.10) {
       sunDir = rawSun.y < 0.08 ? rawSun.clone().setY(0.08).normalize() : rawSun;
       sunColor = lerpC(SUN_LOW, SUN_NOON, sstep(0.05, 0.52, elev));
       sunIntensity = Math.max(2.7 * sstep(-0.10, 0.24, elev), 1.45 * dusk) + 0.55 * night;
     } else {
-      moonDir = new THREE.Vector3(-rawSun.x, 0.62, -0.22).normalize();
+      moonDir = new THREE.Vector3(-rawSun.x, 0.62, -rawSun.z).normalize();
       sunDir = moonDir.clone();
       sunColor = MOON_COL.clone();
       sunIntensity = 0.85;
@@ -196,17 +203,19 @@ function createSkyNodeMaterial(u, noiseTex, { forIbl = false } = {}) {
     const midSky = mix(u.zenith, u.horizon, float(0.48));
     let col = mix(u.zenith, midSky, tMid);
     col = mix(col, u.horizon, tHor);
+    const sunset = mix(u.horizon, vec3(0.68, 0.19, 0.24), smoothstep(0.0, 0.22, h));
+    col = mix(col, mix(sunset, u.zenith, smoothstep(0.14, 0.54, h)), u.dusk.mul(float(1).sub(u.overcast)));
 
     // Warm sunward Rayleigh/Mie horizon glow
     const mu = max(dot(dir, u.sunDir), 0.0);
-    const sunGlowTint = mix(u.sunColor, vec3(1.05, 0.72, 0.42), u.dusk);
+    const sunGlowTint = mix(u.sunColor, vec3(1.65, 0.61, 0.20), u.dusk);
     const horWarm = pow(mu, float(2.6)).mul(tHor).mul(float(0.45).add(u.dusk.mul(0.55))).mul(u.sunVis);
     col = mix(col, sunGlowTint, clamp(horWarm, 0.0, 0.78));
 
     // Mie aureole + solar disc (clamped lower in IBL bake to avoid fireflies)
     const broadGlow = sunGlowTint.mul(pow(mu, float(7.0)).mul(0.24).mul(u.sunVis));
     const tightGlow = sunGlowTint.mul(pow(mu, float(56.0)).mul(forIbl ? 0.35 : 0.72).mul(u.sunVis));
-    const sunDisk = u.sunColor.mul(smoothstep(0.9982, 0.9995, mu).mul(forIbl ? 1.4 : 3.2).mul(u.sunVis));
+    const sunDisk = vec3(1.0, 0.83, 0.55).mul(smoothstep(0.99947, 0.99961, mu).mul(forIbl ? 1.4 : 9.0).mul(u.sunVis));
     col = col.add(broadGlow).add(tightGlow).add(sunDisk);
 
     // Night moon disc & soft halo
@@ -245,7 +254,7 @@ function createSkyNodeMaterial(u, noiseTex, { forIbl = false } = {}) {
       const nSun = texture(noiseTex, uvSun).w;
       const lit = mix(float(0.75), clamp(float(1.0).sub(nSun.sub(n1).mul(2.3)), 0.25, 1.12), u.cloudDetail);
 
-      const dayCloudTop = mix(vec3(0.95, 0.96, 0.98), vec3(1.12, 0.86, 0.62), u.dusk);
+      const dayCloudTop = mix(vec3(0.95, 0.96, 0.98), vec3(1.07, 0.46, 0.35), u.dusk);
       const nightCloudTop = vec3(0.16, 0.22, 0.34);
       const cloudTop = mix(dayCloudTop, nightCloudTop, u.night);
       const cloudBot = mix(mix(vec3(0.50, 0.56, 0.66), vec3(0.48, 0.36, 0.38), u.dusk), vec3(0.07, 0.10, 0.17), u.night);
@@ -334,7 +343,8 @@ export function createSkySystem(scene, renderer) {
 
   function bakeIblNow(atmo, pmremSize) {
     const timeBucket = atmo.timed ? Math.round(atmo.time * 4) : -1;
-    const key = `${timeBucket}|${atmo.weather}|${pmremSize}|${atmo.horizon.getHexString()}|${atmo.ground.getHexString()}`;
+    const azimuth = Math.round(Math.atan2(atmo.sunDir.x, atmo.sunDir.z) * 32);
+    const key = `${timeBucket}|${azimuth}|${atmo.weather}|${pmremSize}|${atmo.horizon.getHexString()}|${atmo.ground.getHexString()}`;
     if (key === activeIblKey && scene.environment) return;
 
     const cached = iblCache.get(key);

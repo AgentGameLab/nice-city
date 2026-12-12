@@ -213,7 +213,10 @@ async function readFrame(reader, decoder, carry) {
 test('GAI state preserves grants and counts when long previews compete for space', async (t) => {
   const { json, tokens, request } = await filledCity(t, (fixture) => {
     const workId = 'w'.repeat(96);
-    fixture.works.push([key(workId), { ...fixture.works[1][1], id: workId }]);
+    // Keep the work registry and the nodes' actual owner binding in sync.
+    const work = fixture.works[1][1];
+    for (const [, node] of fixture.nodes) if (node.meta.workId === work.id) node.meta.workId = workId;
+    fixture.works[1] = [key(workId), { ...work, id: workId }];
     for (const [, grant] of fixture.collabGrants) grant.workId = workId;
     for (const [i, [, comment]] of fixture.workComments.slice(0, 6).entries()) {
       Object.assign(comment, { workId, authorId: 'a'.repeat(95) + i, kind: 'collab_request' });
@@ -303,6 +306,8 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
       const text = await skill.text();
       assert.ok(Buffer.byteLength(text) <= 2048);
       assert.match(text, /watch --once/);
+      assert.match(text, /\/creator-guide\.md/);
+      assert.match(text, /scaffold --template district/);
       assert.match(text, /curl -fsSL \S+\/wishdesk-connect\.mjs -o wishdesk-connect\.mjs/);
       for (const section of ['etiquette', 'primitives', 'behaviors', 'recovery', 'full']) {
         const response = await request(`${gai}/skill.md?section=${section}&lang=${lang}`);
@@ -315,13 +320,14 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
         assert.ok(Buffer.byteLength(content) <= 16_384);
         const commands = content.split('## 2.')[1].split('## 3.')[0];
         assert.doesNotMatch(commands, /node art-desk\//);
-        for (const term of ['curl -fsSL', 'node wishdesk-connect.mjs', 'ownedParcels', 'myCollabGrants', 'y = 15.8', 'ops.json']) {
+        assert.match(content, /\/creator-guide\.md/);
+        for (const term of ['curl -fsSL', 'node wishdesk-connect.mjs', 'ownedParcels', 'myCollabGrants', 'y = 15`', 'y = 14.2', 'ops.json']) {
           assert.ok(commands.includes(term), `${lang} missing ${term}`);
         }
         const sample = commands.split('```json\n')[1].split('```')[0].trim();
         assert.equal(sample.split('\n').length, 10);
         const ops = JSON.parse(sample);
-        assert.deepEqual(ops[0].node.transform.p, [56, 15.8, -24]);
+        assert.deepEqual(ops[0].node.transform.p, [56, 15, -24]);
       }
     }
   });
@@ -386,7 +392,7 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
     await skill.arrayBuffer();
     const body = {
       requestId: 'budget-commit', ops: Array.from({ length: 48 }, (_, i) => ({ op: 'add', node: {
-        id: `commit_node_${i}`, kind: 'box', name: '灯\"\\🌆'.repeat(80), transform: { p: [4, 17, 4] },
+        id: `commit_node_${i}`, kind: 'box', name: '灯\"\\🌆'.repeat(80), transform: { p: [200 + (i % 4) * 16, 17, 4] },
       } })),
     };
     const compact = { 'x-gai-compact': '1' };
