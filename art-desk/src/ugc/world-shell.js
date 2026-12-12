@@ -910,10 +910,10 @@ export function mountWorldShell({
 
     const devXHtml = devXFormOpen && !authState.providers.xOAuth && authState.providers.demoLogin ? `
       <form class="nc-dev-x-box" data-wform="dev-x-login">
-        <div class="nc-dev-x-note">${escapeHtml(t('welcome.devXNote'))}</div>
+        <label for="nc-preview-name" class="nc-dev-x-note">${socialText('demo')}</label>
         <div class="nc-dev-x-row">
-          <input class="ugc-input" name="xHandle" required maxlength="24" placeholder="${escapeHtml(t('welcome.devXPlaceholder'))}">
-          <button type="submit" class="ugc-btn ugc-btn-primary ugc-btn-sm">${escapeHtml(t('welcome.devXSubmit'))}</button>
+          <input class="ugc-input" id="nc-preview-name" name="xHandle" required maxlength="20" pattern="[A-Za-z0-9_]{1,20}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="fern">
+          <button type="submit" class="ugc-btn ugc-btn-primary ugc-btn-sm">${socialText('login')}</button>
         </div>
       </form>
     ` : '';
@@ -1719,7 +1719,7 @@ export function mountWorldShell({
   async function handleDevXLogin(rawHandle) {
     const handle = safeXHandle(rawHandle);
     if (!handle) {
-      emitToast(t('auth.signInX'), t('welcome.devXPlaceholder'), 'info');
+      emitToast(socialText('demo'), 'fern', 'info');
       return;
     }
     const resumeWardrobeTab = pendingWardrobeTab;

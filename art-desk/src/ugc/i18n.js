@@ -355,9 +355,6 @@ const MESSAGES = {
     'welcome.guestBtn': 'Explore as Guest',
     'welcome.betaTeaser': 'Private Studio & Team Rooms · Private Beta',
     'welcome.haveInvite': 'Have an invite code?',
-    'welcome.devXNote': 'Local preview sign-in (production uses live X OAuth 2.0 PKCE)',
-    'welcome.devXPlaceholder': 'Your X handle, e.g. @alex_dev',
-    'welcome.devXSubmit': 'Sign in as @handle',
     'welcome.xNotConfigured': 'Live X OAuth is awaiting production app keys.',
 
     'auth.signInX': 'Sign in with X',
@@ -785,9 +782,6 @@ const MESSAGES = {
     'welcome.guestBtn': '先作为游客逛逛',
     'welcome.betaTeaser': '私密空间 & 团队协作室 · 内测中',
     'welcome.haveInvite': '我有内测码',
-    'welcome.devXNote': '本地预览登录（线上配置 X_CLIENT_ID 后直连 X 官方 OAuth 2.0）',
-    'welcome.devXPlaceholder': '输入你的 X 账号，例如 @alex_dev',
-    'welcome.devXSubmit': '以 @handle 登录体验',
     'welcome.xNotConfigured': '线上 X OAuth 正在等待配置应用密钥。',
 
     'auth.signInX': '用 X 登录',
@@ -1216,9 +1210,6 @@ const MESSAGES = {
     'welcome.guestBtn': 'ゲストとして探検する',
     'welcome.betaTeaser': 'プライベートスタジオ & チームルーム · Private Beta',
     'welcome.haveInvite': '招待コードをお持ちですか？',
-    'welcome.devXNote': 'ローカルプレビュー用サインイン（本番は X OAuth 2.0 PKCE 直結）',
-    'welcome.devXPlaceholder': 'X ハンドルを入力（例：@alex_dev）',
-    'welcome.devXSubmit': '@handle でプレビュー入室',
     'welcome.xNotConfigured': '本番用 X OAuth キーの設定待ちです。',
 
     'auth.signInX': 'X でログイン',
