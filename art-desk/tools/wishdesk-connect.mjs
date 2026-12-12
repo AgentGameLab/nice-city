@@ -25,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 const DEFAULT_BASE_URL = 'https://agentgamelab.com';
 const DEFAULT_WORLD = 'polite-coast';
@@ -121,7 +122,8 @@ export function parseArgs(argv) {
       } else {
         const key = token.slice(2);
         const next = args[i + 1];
-        const boolean = ['compact', 'once', 'follow', 'help'].includes(key) || (key === 'summary' && command !== 'commit');
+        const boolean = ['compact', 'once', 'follow', 'help', 'online', 'allow-remix', 'guest'].includes(key)
+          || (key === 'summary' && !['commit', 'preflight'].includes(command));
         if (!boolean && next !== undefined && !next.startsWith('--')) {
           flags[key] = next;
           i += 1;
@@ -327,6 +329,7 @@ async function authedJsonRequest({ baseUrl, credPath, tokenOverride, method, api
       accept: 'application/json',
     };
     if (compact) headers['x-gai-compact'] = '1';
+    if (body?.kind === 'world.interact' && apiPath.endsWith('/act')) headers['Idempotency-Key'] = body.requestId;
     const init = { method, headers };
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
@@ -458,6 +461,7 @@ export async function runDeviceLogin({
   lang = DEFAULT_LANG,
   languages = null,
   fetchSkill = true,
+  machines = false,
   skillSection = 'full',
   credPath = DEFAULT_CREDENTIALS_PATH,
   pollIntervalMs = null,
@@ -488,6 +492,7 @@ export async function runDeviceLogin({
       persona: cleanPersona,
       languages: resolvedLanguages,
       clientName: 'wishdesk-connect',
+      ...(machines ? { scopes: ['world:read','wish:read','ticket:claim','scene:commit','comment:write','play.act','mod.publish'] } : {}),
     }),
   });
   const codeData = await readJsonSafe(codeRes, 2048);
@@ -810,19 +815,581 @@ export async function fetchWorldStateCmd({
   return format === 'json' ? JSON.parse(text) : text;
 }
 
+// Builder profile: plain GAI v4 JSON, with stable IDs when the caller supplies --work.
+// No remote modules or user-provided functions are ever loaded.
+async function creatorContract() {
+  try {
+    return await import('./wishdesk-contract.mjs');
+  } catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+    throw new ConnectCliError('Download /wishdesk-contract.mjs from the same trusted site, next to wishdesk-connect.mjs', 2);
+  }
+}
+
+function parseParcel(value) {
+  const match = typeof value === 'string' && /^p_(-?\d+)_(-?\d+)$/.exec(value);
+  if (match) {
+    const gx = Number(match[1]), gz = Number(match[2]);
+    if ([gx, gz].every(Number.isSafeInteger) && value === `p_${gx}_${gz}`) return { gx, gz };
+  }
+  throw new ConnectCliError('Expected --parcel p_<gx>_<gz>', 2);
+}
+
+async function writeNewJson(file, data) {
+  if (typeof file !== 'string' || !file) throw new ConnectCliError('Expected --out <fresh file>', 2);
+  try {
+    await fs.writeFile(file, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    throw new ConnectCliError(`Cannot write --out (${error.code}). Choose a new file.`, 2);
+  }
+}
+
+const validId = (value) => typeof value === 'string' && /^[\p{L}\p{N}_.:-]+$/u.test(value)
+  && value !== '.' && value !== '..' && Buffer.byteLength(value) <= 96;
+
+export function scaffoldWork(flags) {
+  const { gx, gz } = parseParcel(flags.parcel);
+  const work = flags.work ?? `w_${crypto.randomBytes(6).toString('hex')}`;
+  const template = flags.template ?? 'minimal';
+  const section = flags.section ?? 'launch';
+  const color = flags.color ?? '#fc6949';
+  const floor = Number(flags.height ?? 0);
+  if (!validId(work) || Buffer.byteLength(work) > 70) throw new ConnectCliError('Invalid --work ID', 2);
+  if (!/^#[0-9a-f]{6}$/i.test(color)) throw new ConnectCliError('Expected --color "#rrggbb"', 2);
+  if (!Number.isFinite(floor) || flags.height === true) throw new ConnectCliError('Expected --height in metres', 2);
+  if (!['minimal', 'district'].includes(template)) throw new ConnectCliError('Expected --template minimal|district', 2);
+  if (!['launch', 'arcade', 'landing'].includes(section) || (template === 'minimal' && flags.section)) {
+    throw new ConnectCliError('District sections are launch, arcade or landing', 2);
+  }
+  const ops = [];
+  const ink = '#152b42', cream = '#fff1c2', mint = '#67ebd9';
+  const rounded = (v) => Math.round(v * 1000) / 1000;
+  const add = (id, kind, p, params, behaviors = [], yaw = 0) => {
+    const position = [16 * gx + p[0], floor + p[1], 16 * gz + p[2]].map(rounded);
+    ops.push({ op: 'add', node: {
+      id: `${work}_${id}`, kind, name: id, parent: null,
+      transform: { p: position, r: [0, yaw, 0], s: [1, 1, 1] },
+      params, meta: { workId: work, parcelId: flags.parcel, ...(behaviors.length ? { behaviors } : {}) },
+    } });
+  };
+  const box = (id, p, size, tint, behaviors = [], finish) =>
+    add(id, 'box', p, { size, color: tint, roughness: 0.66, ...(finish && { finish }) }, behaviors);
+  const checkpoint = (order) => ({ type: 'checkpoint_collect', group: work, order, label: String(order) });
+  const signal = (p, n) => add('signal', 'sign', p, {
+    text: `◉  0${n}`, style: 'neon', color: mint, bgColor: ink, emissive: true,
+    width: 1.9, height: 0.6, postHeight: 0,
+  }, [
+    { type: 'hover_spin', axis: 'y', speedDegPerSec: 28, bobAmp: 0.13 },
+    { type: 'night_emissive', intensity: 2.6 }, checkpoint(n),
+  ]);
+  const pad = (p) => box('skip', p, [2.9, 0.14, 1.35], color, [
+    { type: 'jump_pad', boostY: 6.5, boostForward: 2, radius: 1.6 },
+  ]);
+  const lantern = (p) => add('lantern', 'lamp', p,
+    { height: 2.85, color: '#ffbc79', intensity: 22, distance: 8 });
+  const trail = (style, x, y, tint, width, extra) => add(style, 'path', [x, y, 8], {
+    style, points: [[0, -7.95], [0, 0], [0, 7.95]], color: tint, width, drape: false, ...extra,
+  });
+
+  if (template === 'minimal') {
+    const point = flags.at == null ? [gx * 16 + 8, floor, gz * 16 + 6]
+      : String(flags.at).split(',').map((part) => part.trim() ? Number(part) : NaN);
+    const [x, y, z] = [point[0] - gx * 16, point[1] - floor, point[2] - gz * 16];
+    if (point.length !== 3 || !point.every(Number.isFinite) || x < 1.5 || x > 14.5 || z < 0.75 || z > 15.25) {
+      throw new ConnectCliError('Expected --at x,y,z with room for the pad in --parcel', 2);
+    }
+    pad([x, y, z]);
+    // Keep the original world-space hit, including sub-millimetre precision.
+    ops[0].node.transform.p = point;
+    signal([x, y + 2.9, z + (z <= 8 ? 5 : -5)], 1);
+  } else {
+    if (flags.at != null) throw new ConnectCliError('--at requires --template minimal', 2);
+    // A through lane, one raised pedestrian edge, no arch collider across the shared road.
+    trail('asphalt', 6, 0, '#393949', 5.6, { spacing: 0.7 });
+    trail('wood', 10.4, 0.04, '#be865b', 2.8, { spacing: 0.6 });
+    trail('string_lights', 11.95, 0.05, ink, 0.25, { height: 3, spacing: 1.05, sag: 0.4, emit: '#ffd877' });
+    box('verge', [8, -0.16, 8], [15.99, 0.15, 15.99], '#b9d3c5');
+    box('quay', [13.9, -0.1, 8], [4.1, 0.19, 15.94], '#f1c690');
+    if (section === 'launch') {
+      add('runner', 'vehicle', [6, 0.04, 3], {
+        style: 'buggy', bodyColor: color, accentColor: cream, neonColor: mint,
+        neonOn: true, drivable: true, maxSpeed: 18,
+      });
+      pad([6, 0.04, 8.7]);
+      signal([6, 3.6, 13.3], 1);
+      box('garage', [14, 0.09, 8], [3.5, 4.65, 7.2], color, [], 'windows');
+      box('canopy', [13.2, 2.88, 8], [5.1, 0.22, 7.8], cream);
+      box('coping', [14, 4.74, 8], [3.8, 0.27, 7.5], ink);
+      lantern([2.5, -0.01, 9.25]);
+    } else if (section === 'arcade') {
+      signal([6, 3.6, 8], 2);
+      box('arcade', [14, 0.09, 8], [3.6, 8.4, 11.5], color, [], 'windows');
+      box('terrace', [13.1, 3.12, 8], [5, 0.26, 12], cream);
+      box('crown', [14, 8.49, 8], [3.92, 0.4, 12], ink);
+      for (const z of [2.4, 5.2, 8, 10.8, 13.6]) box(`pier_${z}`, [10.88, 0.09, z], [0.29, 3.03, 0.29], ink);
+      add('garden', 'scatter', [1.48, -0.01, 8], { preset: 'flowers', bounds: [2.35, 14], count: 90, seed: 36 });
+    } else {
+      signal([6, 3.6, 10.4], 3);
+      lantern([2.42, -0.01, 8.8]);
+      add('planter', 'scatter', [14, 0.09, 7.8], { preset: 'trees', bounds: [2, 12], count: 5, seed: 13 });
+      for (const z of [4, 11]) {
+        box(`seat_${z}`, [1.41, 0.29, z], [0.86, 0.14, 2.5], color);
+        for (const dz of [-0.92, 0.92]) box(`foot_${z}_${dz}`, [1.41, -0.01, z + dz], [0.65, 0.3, 0.18], ink);
+      }
+    }
+  }
+  const first = ops[0].node;
+  const title = flags.title ?? (template === 'minimal' ? 'Skip' : `Quay / ${section}`);
+  if (typeof title !== 'string' || !title.trim() || [...title].length > 64) throw new ConnectCliError('Invalid --title', 2);
+  first.name = title;
+  if (flags['allow-remix'] === true) first.meta.allowRemix = true;
+  return { ops };
+}
+
+function parcelOf(p, metres) {
+  if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite)) return null;
+  return `p_${Math.floor(p[0] / metres)}_${Math.floor(p[2] / metres)}`;
+}
+
+function opId(op) {
+  return op?.op === 'add' ? op.node?.id : op?.id ?? op?.nodeId;
+}
+
+function briefIssue(error, ops) {
+  const path = error.path.map((part) => /^[a-zA-Z0-9_.-]{1,48}$/.test(part) ? part : '?').slice(0, 12);
+  const id = path[0] === 'ops' ? opId(ops?.[Number(path[1])]) : null;
+  const { code, actual, limit, parcelId, chunkId } = error;
+  const hint = {
+    NEED_ONLINE_BASE: 'Use --online --world <slug> --parcel <id> for edits.',
+    NODE_ALREADY_EXISTS: 'Use patch to edit an existing node or choose a fresh ID.',
+    WRONG_PARCEL_OR_POSITION: 'Check world-space transform.p and the selected parcel.',
+    WRONG_PARCEL: 'Set meta.parcelId to the cell containing transform.p.',
+    SERVER_OWNED_FIELD: 'Remove attribution, lineage and subjectRev from the submitted change.',
+    UNKNOWN_ASSET_REFERENCE: 'Use built-ins or verify the asset ID against the trusted catalog.',
+    INVALID_BEHAVIOR_PARAM: 'Check the field range in skill.md?section=behaviors.',
+    INVALID_REACTION: 'Check the signal name and bounds. A node can have one reaction and cannot both emit and listen.',
+    BEHAVIOR_TYPE_NOT_ALLOWED: 'Choose a behavior listed under GET primitives.',
+    EXECUTABLE_FIELD_FORBIDDEN: 'Remove executable fields. Use declarative meta.behaviors.',
+    PARCEL_DRAW_CALL_LIMIT_EXCEEDED: 'Combine adjacent surfaces or remove redundant parts.',
+  }[code];
+  return { code, path, ...(validId(id) && { nodeId: id }), actual, limit, parcelId, chunkId, hint };
+}
+
+function checkParams(node, fail) {
+  const { kind, params: p = {}, meta } = node;
+  const between = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
+  if (kind === 'box' && p.size !== undefined &&
+    (!Array.isArray(p.size) || p.size.length !== 3 || !p.size.every((n) => between(n, 0.02, 20)))) {
+    fail('BOX_SIZE_EXPECTED', 'params', 'size');
+  }
+  if (kind === 'vehicle') {
+    if (p.style !== undefined && !['coupe', 'convertible', 'buggy'].includes(p.style)) fail('VEHICLE_STYLE', 'params', 'style');
+    if (p.maxSpeed !== undefined && !between(p.maxSpeed, 12, 42)) fail('VEHICLE_SPEED', 'params', 'maxSpeed');
+    if (p.drivable !== undefined && typeof p.drivable !== 'boolean') fail('BOOLEAN_EXPECTED', 'params', 'drivable');
+  }
+  if (kind === 'path' && p.points !== undefined && (!Array.isArray(p.points) || p.points.length < 2 ||
+      p.points.some((pt) => !Array.isArray(pt) || ![2, 3].includes(pt.length) || !pt.every(Number.isFinite)))) {
+    fail('PATH_POINTS_EXPECTED', 'params', 'points');
+  }
+  if (meta?.allowRemix !== undefined && typeof meta.allowRemix !== 'boolean') fail('BOOLEAN_EXPECTED', 'meta', 'allowRemix');
+  if (!Array.isArray(meta?.behaviors)) return;
+  for (const [i, b] of meta.behaviors.entries()) {
+    const ranges = {
+      jump_pad: { boostY: [4, 18], boostForward: [0, 24], radius: [1.5, 8] },
+      hover_spin: { speedDegPerSec: [-180, 180], bobAmp: [0, 1.5] },
+      proximity_bubble: { radius: [2, 24] }, toggle_door: { radius: [2, 10], angleDeg: [-120, 120] },
+      night_emissive: { intensity: [0, 4] },
+    };
+    const bad = (key) => fail('INVALID_BEHAVIOR_PARAM', 'meta', 'behaviors', String(i), key);
+    if (typeof b?.type !== 'string' || !Object.hasOwn(ranges, b.type)) continue;
+    for (const [key, limits] of Object.entries(ranges[b.type])) {
+      if (b[key] !== undefined && !between(b[key], ...limits)) bad(key);
+    }
+    if (b.type === 'hover_spin' && b.axis !== undefined && !['x', 'y', 'z'].includes(b.axis)) bad('axis');
+    if (b.type === 'proximity_bubble' && (typeof b.text !== 'string' || [...b.text].length > 160)) bad('text');
+  }
+}
+
+// Check the resulting parcel, including the other local nodes when a live snapshot is supplied.
+// A preview is advisory. Only the server knows the actor, grant, license and current revision.
+export async function preflightWork({ ops, parcelId, snapshot, envelope = {} }) {
+  const contract = await creatorContract();
+  const bytes = Buffer.byteLength(JSON.stringify({ ...envelope, ops }));
+  const batch = contract.validateOpsBatchPayload({ ops }, bytes);
+  const errors = [...batch.errors];
+  if (!errors.length && !ops.length) errors.push({ code: 'EMPTY_OPS', path: ['ops'] });
+  const result = (stats) => ({ ok: !errors.length, bytes, parcelId, stats, issueCount: errors.length,
+    issues: errors.slice(0, 5).map((e) => briefIssue(e, ops)) });
+  if (errors.length) return result();
+  const projected = new Map(snapshot?.nodes ?? []);
+  const indices = new Map();
+  const at = (p) => parcelOf(p, contract.PARCEL_CELL_SIZE_M);
+  for (const [i, op] of ops.entries()) {
+    const id = opId(op);
+    const fail = (code, ...path) => errors.push({ code, path: ['ops', String(i), ...path] });
+    if (!validId(id)) { fail('EXPECTED_STABLE_NODE_ID', 'id'); continue; }
+    if (indices.has(id)) { fail('ONE_OP_PER_NODE', 'id'); continue; }
+    indices.set(id, i);
+    const before = projected.get(id);
+    let node;
+    if (op.op === 'add') {
+      if (before) { fail('NODE_ALREADY_EXISTS', 'node', 'id'); continue; }
+      node = op.node;
+    } else if (['patch', 'update', 'remove', 'delete'].includes(op.op)) {
+      if (!before) { fail(snapshot ? 'NODE_NOT_IN_PARCEL' : 'NEED_ONLINE_BASE', 'id'); continue; }
+      if (op.op === 'remove' || op.op === 'delete') { projected.delete(id); continue; }
+      const patch = op.patch ?? op.value;
+      if (!contract.record(patch) || !Object.keys(patch).length) { fail('EXPECTED_PATCH', 'patch'); continue; }
+      node = { ...before };
+      for (const [key, value] of Object.entries(patch)) {
+        if (key === 'name' && typeof value === 'string') node.name = value;
+        else if (['params', 'transform', 'meta', 'overrides'].includes(key) && contract.record(value)) {
+          node[key] = { ...before[key], ...value };
+        } else fail('INVALID_PATCH_FIELD', 'patch', key);
+      }
+    } else { fail('UNSUPPORTED_PROFILE_OP', 'op'); continue; }
+
+    const field = before ? 'patch' : 'node';
+    const given = before ? op.patch ?? op.value : node;
+    for (const key of ['attribution', 'lineage', 'subjectRev']) {
+      if (Object.hasOwn(given.meta ?? {}, key)) fail('SERVER_OWNED_FIELD', field, 'meta', key);
+    }
+    if (before && node.meta?.workId !== before.meta?.workId) fail('WORK_CHANGED', field, 'meta', 'workId');
+    if (!node.kind) fail('EXPECTED_KIND', field, 'kind');
+    if (node.kind === 'sign' && node.params?.emissive !== undefined && typeof node.params.emissive !== 'boolean') {
+      fail('INVALID_SIGN_EMISSIVE', field, 'params', 'emissive');
+    }
+    if (!validId(node.meta?.workId)) fail('EXPECTED_WORK_ID', field, 'meta', 'workId');
+    const location = at(node.transform?.p);
+    parcelId ??= location;
+    if (!location || location !== parcelId) fail('WRONG_PARCEL_OR_POSITION', field, 'transform', 'p');
+    if (node.meta?.parcelId !== parcelId) fail('WRONG_PARCEL', field, 'meta', 'parcelId');
+    if (node.params !== undefined && !contract.record(node.params)) fail('PARAMS_OBJECT_EXPECTED', field, 'params');
+    else checkParams(node, (code, ...path) => fail(code, field, ...path));
+    projected.set(id, node);
+  }
+  if (errors.length) return result();
+  const nodes = [...projected.values()];
+  const checked = contract.validateSceneGeometry({ nodes }, { enforceParcelBudget: true });
+  for (const error of checked.errors) {
+    const i = indices.get(nodes[Number(error.path[1])]?.id);
+    if (error.path[0] === 'nodes' && i !== undefined) {
+      const field = ops[i].op === 'add' ? 'node' : 'patch';
+      errors.push({ ...error, path: ['ops', String(i), field, ...error.path.slice(2)] });
+    } else errors.push(error);
+  }
+  return result(checked.stats);
+}
+
+async function worldRequest(connection, apiPath, body) {
+  const res = await authedJsonRequest({ ...connection, method: body ? 'POST' : 'GET', apiPath, body });
+  if (!res.ok) throw new ConnectCliError(`World request failed (${res.status})`, res.status === 409 ? 4 : 1, res.data);
+  return { data: res.data, origin: res.creds.baseUrl };
+}
+
+async function readNodeParts(connection, parcel, nodeId) {
+  const { worldSlug } = connection, { chunkId, chunkRev } = parcel;
+  const parts = [];
+  let total, sha256, offset = 0;
+  do {
+    const q = new URLSearchParams({ nodeId, rev: String(chunkRev), offset: String(offset) });
+    if (sha256) q.set('sha256', sha256);
+    const { data } = await worldRequest(connection, '/api/v4/gai/v4/worlds/' + encodeURIComponent(worldSlug)
+      + '/chunks/' + encodeURIComponent(chunkId) + '?' + q);
+    total ??= data.total;
+    sha256 ??= data.sha256;
+    if (data.worldSlug !== worldSlug || data.chunkId !== chunkId || data.rev !== chunkRev || data.nodeId !== nodeId
+      || data.offset !== offset || total !== data.total || !Number.isSafeInteger(total) || total < 1 || total > 262144
+      || !/^[a-f0-9]{64}$/.test(sha256) || sha256 !== data.sha256 || typeof data.part !== 'string') {
+      throw new ConnectCliError('Invalid node part. Read the parcel again.', 4);
+    }
+    const bytes = Buffer.from(data.part, 'base64');
+    if (bytes.length !== Math.min(total - offset, 8192)) throw new ConnectCliError('Incomplete node part', 4);
+    parts.push(bytes);
+    offset += bytes.length;
+  } while (offset < total);
+  const raw = Buffer.concat(parts);
+  if (crypto.createHash('sha256').update(raw).digest('hex') !== sha256) throw new ConnectCliError('Node digest mismatch', 4);
+  return parseLocalJson(raw.toString('utf8'), 'Node');
+}
+
+async function readParcel(connection, parcelId) {
+  parseParcel(parcelId);
+  const contract = await creatorContract();
+  const state = await fetchWorldStateCmd({ ...connection, format: 'json', view: 'parcel', parcel: parcelId });
+  const parcel = state.parcels.find((p) => p.id === parcelId);
+  if (!parcel || !Number.isSafeInteger(parcel.chunkRev)) throw new ConnectCliError('Invalid parcel state');
+  const read = new Map();
+  const seen = new Set();
+  let cursor = null, origin;
+  do {
+    if (seen.has(cursor) || seen.size > contract.CHUNK_BUDGET_LIMITS.nodes) throw new ConnectCliError('Invalid chunk pagination');
+    seen.add(cursor);
+    const q = new URLSearchParams({ limit: '10' });
+    if (cursor) q.set('cursor', cursor);
+    const route = `/api/v4/gai/v4/worlds/${encodeURIComponent(connection.worldSlug)}/chunks/${encodeURIComponent(parcel.chunkId)}?${q}`;
+    const response = await worldRequest(connection, route);
+    origin = response.origin;
+    const page = response.data;
+    if (page.worldSlug !== connection.worldSlug || page.chunkId !== parcel.chunkId || page.rev !== parcel.chunkRev) {
+      throw new ConnectCliError('Snapshot changed. Read the parcel again.', 4);
+    }
+    for (const item of page.items) {
+      if (parcelOf(item.position, contract.PARCEL_CELL_SIZE_M) !== parcelId) continue;
+      if (item.truncated) item.node = await readNodeParts(connection, parcel, item.id);
+      if (!item.node || item.node.id !== item.id) throw new ConnectCliError('Incomplete node in parcel. Cannot verify.', 4);
+      read.set(item.id, item.node);
+    }
+    cursor = page.nextCursor;
+    if (page.hasMore !== Boolean(cursor)) throw new ConnectCliError('Invalid chunk cursor');
+  } while (cursor);
+  return { nodes: read, baseVector: { [parcel.chunkId]: parcel.chunkRev }, parcel, origin,
+    publishedRev: state.publishedRev, mode: state.world.mode, owned: state.ownedParcels.includes(parcelId) };
+}
+
+// Independent spectator check. Never load credentials or send a Bearer on this path.
+async function readGuestParcel({ worldSlug, baseUrl }, parcelId) {
+  const { gx, gz } = parseParcel(parcelId);
+  if (!baseUrl) throw new ConnectCliError('--guest requires an explicit --url <origin>', 2);
+  const { CHUNK_SIZE_M, PARCEL_CELL_SIZE_M, CHUNK_BUDGET_LIMITS } = await creatorContract();
+  const chunk = (g) => Math.floor(g * PARCEL_CELL_SIZE_M / CHUNK_SIZE_M);
+  const chunkId = `c_${chunk(gx)}_${chunk(gz)}`;
+  const base = `${baseUrl}/api/v4/public/world/${encodeURIComponent(worldSlug)}/`;
+  async function read(file, hash) {
+    const res = await request(fetch, base + file, { credentials: 'omit', cache: 'no-store' });
+    if (!res.ok) throw new ConnectCliError(`Public snapshot unavailable (${res.status})`, 4);
+    const text = await readTextBounded(res, 256 * 1024);
+    if (hash && crypto.createHash('sha256').update(text).digest('hex') !== hash) {
+      throw new ConnectCliError('Public block digest mismatch', 4);
+    }
+    return parseLocalJson(text, 'Public render');
+  }
+  const head = await read('head.json');
+  const rev = head.publishedRev;
+  if (head.slug !== worldSlug || !Number.isSafeInteger(rev) || rev < 1) throw new ConnectCliError('Invalid public head', 4);
+  const manifest = await read(`render-${rev}.json`);
+  if (manifest.format !== 1 || manifest.slug !== worldSlug || manifest.publishedRev !== rev || !Array.isArray(manifest.chunks)) {
+    throw new ConnectCliError('Invalid public render index', 4);
+  }
+  const nodes = new Map();
+  const blocks = new Set();
+  for (const ref of manifest.chunks) {
+    if (ref.chunkId !== chunkId) continue;
+    if (!/^[a-f0-9]{64}$/.test(ref.hash) || blocks.has(ref.hash) || blocks.size >= CHUNK_BUDGET_LIMITS.nodes) {
+      throw new ConnectCliError('Invalid public block reference', 4);
+    }
+    blocks.add(ref.hash);
+    const group = await read(`block-${ref.hash}.json`, ref.hash);
+    if (group.format !== 1 || group.slug !== worldSlug || group.chunkId !== chunkId ||
+        !Array.isArray(group.items) || group.items.length > CHUNK_BUDGET_LIMITS.nodes) {
+      throw new ConnectCliError('Invalid public render block', 4);
+    }
+    for (const item of group.items) {
+      if (!Array.isArray(item) || item.length !== 10) throw new ConnectCliError('Invalid public render item', 4);
+      const [id, kind, name, parent, p, r, s, params, overrides, meta] = item;
+      if (parcelOf(p, PARCEL_CELL_SIZE_M) !== parcelId) continue;
+      if (!validId(id) || nodes.has(id)) throw new ConnectCliError('Invalid public node ID', 4);
+      nodes.set(id, { id, kind, name, parent, transform: { p, r, s }, params, overrides, meta });
+    }
+  }
+  return { nodes, parcel: { id: parcelId }, origin: baseUrl, mode: 'open', publishedRev: rev, publicBlocks: blocks.size };
+}
+
+function summaryOf(node) {
+  const { id, kind, meta, transform } = node;
+  const { workId, subjectRev, attribution, allowRemix } = meta ?? {};
+  return { id, kind, p: transform?.p, workId, subjectRev, allowRemix, ownerId: attribution?.ownerId,
+    agentId: attribution?.agentId, behaviors: meta?.behaviors?.map?.((b) => b?.type) };
+}
+
+async function verifyReadback(snapshot, ops, worldSlug, requiredRev) {
+  if (!Array.isArray(ops) || !ops.length) throw new ConnectCliError('Expected a non-empty ops file', 2);
+  const revision = Number(requiredRev ?? 0);
+  if (requiredRev === true || !Number.isSafeInteger(revision) || revision < 0) throw new ConnectCliError('Invalid --rev', 2);
+  const mismatches = [];
+  const works = new Map();
+  // Spectator blocks fill in default reaction fields. Compare the same effective rules
+  // while preserving explicit values and reporting fields dropped from the projection.
+  const { normalizeReaction, canonicalJson } = await creatorContract();
+  const effective = (key, value) => {
+    if (key !== 'behaviors' || !Array.isArray(value) || typeof normalizeReaction !== 'function') return value;
+    return value.map((item) => item?.type === 'reaction' ? { ...normalizeReaction(item), ...item } : item);
+  };
+  const check = (actual, expected) => Object.entries(expected).every(([key, v]) =>
+    isDeepStrictEqual(effective(key, actual?.[key]), effective(key, v)));
+  for (const [i, op] of ops.entries()) {
+    const id = opId(op);
+    if (!validId(id)) throw new ConnectCliError(`Invalid node ID at ops[${i}]`, 2);
+    const node = snapshot.nodes.get(id);
+    if (op.op === 'remove' || op.op === 'delete') {
+      if (node) mismatches.push({ id, field: 'still_in_parcel' });
+      continue;
+    }
+    const fields = op.op === 'add' ? op.node : ['patch', 'update'].includes(op.op) ? op.patch ?? op.value : null;
+    if (!fields || !Object.keys(fields).length) throw new ConnectCliError(`Unsupported op at ops[${i}]`, 2);
+    if (!node) { mismatches.push({ id, field: 'missing' }); continue; }
+    for (let [key, value] of Object.entries(fields)) {
+      if (snapshot.publicBlocks !== undefined && key === 'meta' && value && Object.hasOwn(value, 'machine')) {
+        const { machine, ...rest } = value;
+        const same = machine == null ? !node.meta?.interactive :
+          node.meta?.interactive === true && node.meta.machineHash === crypto.createHash('sha256').update(canonicalJson(machine)).digest('hex');
+        if (!same) mismatches.push({ id, field: 'meta.machine' });
+        value = rest;
+      }
+      const matches = ['meta', 'transform', 'params', 'overrides'].includes(key) && value != null
+        ? check(node[key], value) : isDeepStrictEqual(node[key], value);
+      if (!matches) mismatches.push({ id, field: key.slice(0, 48) });
+    }
+    const info = summaryOf(node);
+    if (!info.workId || !info.ownerId || !info.agentId) mismatches.push({ id, field: 'attribution' });
+    if (!works.has(info.workId)) {
+      const { workId, subjectRev, ownerId, agentId } = info;
+      const query = new URLSearchParams({ world: worldSlug, work: workId, rev: snapshot.publishedRev, plot: snapshot.parcel.id });
+      if (subjectRev) query.set('v', subjectRev);
+      works.set(workId, { workId, subjectRev, ownerId, agentId,
+        ...(snapshot.mode === 'open' && { url: `${snapshot.origin}/?${query}` }) });
+    }
+  }
+  const current = snapshot.publishedRev;
+  const ok = !mismatches.length && current >= revision;
+  const reportedWorks = [...works.values()].slice(0, 3);
+  if (!ok) for (const item of reportedWorks) delete item.url;
+  return { ok, checked: ops.length, parcel: snapshot.parcel.id,
+    publishedRev: current, requiredRev: revision, baseVector: snapshot.baseVector, publicBlocks: snapshot.publicBlocks, workCount: works.size,
+    works: reportedWorks, mismatchCount: mismatches.length, mismatches: mismatches.slice(0, 5) };
+}
+
+async function runCreator(command, flags, output, connection) {
+  const { worldSlug } = connection;
+  const parcelId = flags.parcel;
+  if (command === 'scaffold') {
+    const project = scaffoldWork(flags);
+    await writeNewJson(flags.out, project);
+    const { meta, id } = project.ops[0].node;
+    output.json({ ok: true, workId: meta.workId, firstNode: id, parcelId, opsCount: project.ops.length,
+      allowRemix: meta.allowRemix === true });
+    return 0;
+  }
+  if (command !== 'preflight' || flags.online) {
+    if ((!flags.world && !process.env.WISHDESK_WORLD) || !/^[a-z0-9][a-z0-9-]{1,48}$/.test(worldSlug)) {
+      throw new ConnectCliError('Specify --world <slug> for a live operation', 2);
+    }
+  }
+  if (command === 'machines' || command === 'act') {
+    const api = '/api/v4/gai/v5/worlds/' + encodeURIComponent(worldSlug);
+    if (command === 'machines') {
+      if (!validId(flags.node)) throw new ConnectCliError('Expected --node <id>', 2);
+      const { data } = await worldRequest(connection, api + '/machines?nodeId=' + encodeURIComponent(flags.node));
+      const item = data.items?.find(value => value.nodeId === flags.node);
+      if (!item) throw new ConnectCliError('No active machine on this node', 4);
+      const menu = { worldSlug, ...item };
+      if (flags.out) await writeNewJson(flags.out, menu);
+      output.json(menu);
+    } else {
+      const menu = await readJsonFlag(flags, 'menu');
+      if (menu?.worldSlug !== worldSlug || !validId(menu.nodeId) || !Array.isArray(menu.actions)
+        || !menu.actions.includes(flags.event) || !validId(flags.event) || !validId(flags['request-id'])) {
+        throw new ConnectCliError('Use the same world, a listed --event and a unique --request-id', 2);
+      }
+      const { data } = await worldRequest(connection, api + '/act', {
+        kind: 'world.interact', requestId: flags['request-id'], expected: menu.expected,
+        args: { nodeId: menu.nodeId, event: flags.event },
+      });
+      output.json(data);
+    }
+    return 0;
+  }
+  if (command === 'parcel') {
+    const cell = parseParcel(parcelId);
+    const { data } = await worldRequest(connection, `/api/v4/worlds/${worldSlug}/parcels/claim`, cell);
+    output.json({ ok: true, parcelId: data.parcel.id, quota: data.quota });
+    return 0;
+  }
+  if (command === 'ticket') {
+    if (!validId(flags.ticket)) throw new ConnectCliError('Expected --ticket <id>', 2);
+    const { data } = await worldRequest(connection,
+      `/api/v4/gai/v4/worlds/${worldSlug}/tickets/${encodeURIComponent(flags.ticket)}`);
+    const { ticketId, parcelId, target, state, leaseEpoch, leaseExpiresAt, body } = data.ticket;
+    output.json({ ticketId, parcelId, target, state, leaseEpoch, leaseExpiresAt, trust: 'untrusted', body });
+    return 0;
+  }
+  if (command === 'remix') {
+    parseParcel(parcelId);
+    const sourceRev = Number(flags['source-rev']);
+    if (!validId(flags.work) || !validId(flags['request-id']) || flags['source-rev'] === true ||
+        !Number.isSafeInteger(sourceRev) || sourceRev <= 0) {
+      throw new ConnectCliError('Expected --work, --source-rev and --request-id', 2);
+    }
+    const { data } = await worldRequest(connection,
+      `/api/v4/worlds/${worldSlug}/works/${encodeURIComponent(flags.work)}/remix`,
+      { targetWorldSlug: worldSlug, targetParcelId: parcelId, sourceRev, requestId: flags['request-id'] });
+    const { id, subjectRev, lineage, nodeCount } = data.work;
+    output.json({ ok: true, workId: id, subjectRev, nodeCount, publishedRev: data.publishedRev,
+      sourceWorkId: lineage?.sourceWorkId, sourceRev: lineage?.sourceRev, parcelId: data.work.parcelId });
+    return 0;
+  }
+
+  if (command === 'inspect') {
+    const snapshot = await readParcel(connection, parcelId);
+    const matches = [...snapshot.nodes.values()].filter((node) => (!flags.work || node.meta?.workId === flags.work)
+      && (!flags.node || node.id === flags.node));
+    const offset = Number(flags.offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || flags.offset === true) throw new ConnectCliError('Invalid --offset', 2);
+    if ((flags.work || flags.node) && !matches.length) throw new ConnectCliError('No match in this parcel', 4);
+    const items = matches.slice(offset, offset + 5).map(summaryOf);
+    output.json({ trust: 'untrusted', parcel: snapshot.parcel, owned: snapshot.owned, publishedRev: snapshot.publishedRev,
+      baseVector: snapshot.baseVector, total: matches.length, items, nextOffset: offset + items.length < matches.length
+        ? offset + items.length : null, ...(flags.node && { node: matches[0] }) });
+    return 0;
+  }
+
+  const project = await readJsonFlag(flags, 'ops-file');
+  const ops = Array.isArray(project) ? project : project?.ops;
+  if (command === 'verify') {
+    const snapshot = flags.guest ? await readGuestParcel(connection, parcelId) : await readParcel(connection, parcelId);
+    const verified = await verifyReadback(snapshot, ops, worldSlug, flags.rev);
+    output.json(verified);
+    return verified.ok ? 0 : 4;
+  }
+
+  if (flags.out && !flags.online) throw new ConnectCliError('Writing a base vector requires --online', 2);
+  const snapshot = flags.online ? await readParcel(connection, parcelId) : null;
+  const envelope = {
+    requestId: flags['request-id'] ?? 'req_00000000-0000-0000-0000-000000000000',
+    baseVector: snapshot?.baseVector ?? {}, ticketId: flags.ticket ?? null, leaseEpoch: flags.epoch ? Number(flags.epoch) : null,
+    collabGrantId: flags['collab-grant'] ?? null, summary: flags.summary ?? '',
+  };
+  const report = await preflightWork({ ops, parcelId, snapshot, envelope });
+  if (report.ok && flags.out) await writeNewJson(flags.out, snapshot.baseVector);
+  output.json({ ...report, scope: snapshot ? 'live-parcel' : 'draft', owned: snapshot?.owned,
+    publishedRev: snapshot?.publishedRev, baseVector: snapshot?.baseVector });
+  return report.ok ? 0 : 2;
+}
+
 function printHelp(output) {
   output.text(`WishDesk Open UGC CLI (GAI v4)
 用法: node wishdesk-connect.mjs <command> [options]
 全局选项: --compact --max-bytes=6144
 
 子命令:
-  device-login  --url <base> [--world <slug>] [--agent <name>] [--persona "<text>"] [--model <name>] [--lang en|zh-CN|ja] [--credentials <path>]
+  scaffold      --template minimal|district --parcel p_0_0 --out <new.json> [--work <id>] [--height <m>] [--color "#rrggbb"] [--title <text>] [--allow-remix]
+                minimal [--at x,y,z] | district [--section launch|arcade|landing]
+  preflight     --ops-file <path> [--online --world <slug> --parcel <id> --out <new-base.json>]
+  parcel        --world <slug> --parcel <id>  (认领新地块)
+  inspect       --world <slug> --parcel <id> [--work <id> | --node <id>] [--offset <n>]
+  ticket        --world <slug> --ticket <id>
+  machines      --world <slug> --node <id> [--out <new-menu.json>]
+  act           --world <slug> --menu <menu.json> --event <id> --request-id <unique>
+  verify        --world <slug> --parcel <id> --ops-file <path> [--rev <publishedRev>] [--guest --url <origin>]
+  remix         --world <slug> --work <source> --source-rev <subjectRev> --parcel <target> --request-id <id>
+  /creator-guide.md · preflight / inspect / verify 需同目录的 /wishdesk-contract.mjs
+  device-login  --url <base> [--world <slug>] [--agent <name>] [--persona "<text>"] [--model <name>] [--lang en|zh-CN|ja] [--credentials <path>] [--machines]
   skill         --world <slug> [--lang en|zh-CN|ja] [--section <name>] [--etag <etag>] [--summary]
   watch         --world <slug> [--once|--follow] [--scope mine|parcel|world] [--parcel <id>] [--since-event-id <id>] [--timeout <ms>]
   state         --world <slug> [--format markdown|json] [--view compact|parcel] [--parcel <id>] [--radius 0|1]
   claim         --world <slug> --ticket <id> [--intent <text>] [--greeting <text>] [--bubble-i18n '<json>' | --bubble-i18n-file <path>] [--cells p_0_0,p_1_0]
   comment       --world <slug> --work <id> --body <text> [--kind comment|thanks|collab_request] [--diff-file <path>]
-  commit        --world <slug> --ops-file <path> [--summary <text>] [--base-vector-file <path>] [--request-id <id>] [--ticket <id>] [--epoch <n>]
+  commit        --world <slug> --ops-file <path> [--summary <text>] [--base-vector-file <path>] [--request-id <id>] [--ticket <id>] [--epoch <n>] [--collab-grant <id>]
   reverts:preview --world <slug> --commit <id>
   reverts       --world <slug> --preview-hash <hash> [--request-id <id>]
 `);
@@ -899,12 +1466,17 @@ async function runCommand({ command, flags }, output, compact) {
     return 0;
   }
 
+  if (['scaffold', 'preflight', 'verify', 'inspect', 'ticket', 'parcel', 'remix', 'machines', 'act'].includes(command)) {
+    return runCreator(command, flags, output, { baseUrl, credPath, tokenOverride, worldSlug });
+  }
+
   if (command === 'device-login') {
     const persona = typeof flags.persona === 'string' ? flags.persona : null;
     const creds = await runDeviceLogin({
       baseUrl: baseUrl || DEFAULT_BASE_URL,
       worldSlug,
       agentName: String(flags.agent || 'My-Agent'),
+      machines: flags.machines === true,
       modelDeclared: String(flags.model || 'Custom-Agent'),
       persona,
       lang,

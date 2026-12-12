@@ -66,7 +66,9 @@ test('web v4 · public cache, beta, authenticated scene, consent and device scop
   });
   assert.ok(scene.nodes.some(node => node.meta?.workId === work.id));
   const comments = '/worlds/my-studio/works/' + work.id + '/comments';
-  await post(comments, { kind: 'collab_request', body: 'Change roof', proposedDiffHash: 'a'.repeat(64) }, 201);
+  const roof = scene.nodes.find(node => node.meta?.workId === work.id);
+  const proposedDiff = { ops: [{ op: 'patch', id: roof.id, patch: { name: 'Studio roof' } }] };
+  await post(comments, { kind: 'collab_request', body: 'Change roof', proposedDiff }, 201);
   const thread = await (await fetch(root + comments + '?all=1', { headers: { cookie } })).json();
   assert.equal(thread.items[0].canApprove, true);
   await post('/worlds/my-studio/comments/' + thread.items[0].id + '/approve', { decision: 'approved' });

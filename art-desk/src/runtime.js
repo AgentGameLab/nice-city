@@ -369,10 +369,15 @@ export class SceneRuntime {
   }
 
   // 每帧推进有动画的物件（骨骼/关键帧动画、GPU 特效、以及轻量 overrides.motion）
-  tick(dt) {
+  tick(dt, camera = null) {
     this.elapsed += dt;
+    let upgraded = false;
     for (const rec of this.nodes.values()) {
       rec.content?.userData.tick?.(dt);
+      // At most one assembly rebake per frame, including camera cuts.
+      if (camera && !upgraded && rec.content?.userData.updateDetail) {
+        upgraded = rec.content.userData.updateDetail(camera);
+      }
       if (rec.motion) applyMotion(rec, this.elapsed);
     }
   }

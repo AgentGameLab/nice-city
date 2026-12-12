@@ -2,6 +2,8 @@
 // Single-row minimal topbar + Blurred-Sunset Arrival & X OAuth 2.0 PKCE Welcome Card +
 // Polite 5-Star meter + Private Beta Teaser/Waitlist/Invite gate + Plaza & Glory Drawer +
 // 20s Agent Device Flow modal with Step 0 persona & authoritative Clickwrap consent.
+import { worldPrompt } from './work-link.js';
+import { mountLiveMap, mapLabels } from './live-map.js';
 import { getLang, setLang, onLangChange, t, resolveText } from './i18n.js';
 import { safeFetchJson, whileSubmitting } from './request.js';
 
@@ -214,6 +216,7 @@ function normalizeWorld(raw) {
   return {
     slug,
     ownerId: raw.ownerId,
+    publishedRev: raw.publishedRev ?? raw.published_rev ?? 1,
     name: displayWorldName(raw.nameI18n || raw.titleI18n || raw.name || raw.title, slug),
     visibility,
     dataLicenseTier: raw.dataLicenseTier || raw.data_license_tier || (visibility === 'open' ? 'open_trainable' : 'private_process_telemetry'),
@@ -260,10 +263,12 @@ export function mountWorldShell({
   onModeSelect = () => {},
   onMoreAction = () => {},
   onOpenPostcard = () => {},
+  getFocus = () => null,
   onAuthChange = () => {},
   onWardrobeToggle = () => {},
   onWardrobeChange = () => {},
   onMinimapFocus = () => {},
+  getMapScene = () => null,
   onLayerOpen = () => {},
   onToast = () => {},
 } = {}) {
@@ -441,6 +446,7 @@ export function mountWorldShell({
     agentName: savedProfile.agentName,
     persona: savedProfile.persona,
     consentAccepted: false,
+    machines: false,
     consentRecordId: '',
   };
 
@@ -508,29 +514,8 @@ export function mountWorldShell({
       </div>
     </div>
 
-    <button type="button" class="nc-minimap" data-el="minimap" aria-label="Coastal minimap · Click to focus" title="Nice City Minimap · Click to focus">
-      <svg class="nc-minimap-svg" viewBox="0 0 120 120" aria-hidden="true">
-        <defs>
-          <linearGradient id="nc-sea-grad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#226e8c"/>
-            <stop offset="100%" stop-color="#133d57"/>
-          </linearGradient>
-          <linearGradient id="nc-sand-grad" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stop-color="#e5c89b"/>
-            <stop offset="100%" stop-color="#c9a574"/>
-          </linearGradient>
-        </defs>
-        <circle cx="60" cy="60" r="58" fill="#232c3d"/>
-        <path d="M 74 2 C 56 32, 54 68, 78 118 L 120 118 L 120 2 Z" fill="url(#nc-sand-grad)"/>
-        <path d="M 86 2 C 68 34, 66 68, 90 118 L 120 118 L 120 2 Z" fill="url(#nc-sea-grad)"/>
-        <path d="M 52 4 C 38 40, 40 76, 56 116" fill="none" stroke="#536079" stroke-width="8" stroke-linecap="round"/>
-        <path d="M 52 4 C 38 40, 40 76, 56 116" fill="none" stroke="#d5dce8" stroke-width="1.2" stroke-dasharray="4 5"/>
-        <circle class="nc-mm-dot nc-mm-cyan" cx="46" cy="34" r="3.4"/>
-        <circle class="nc-mm-dot nc-mm-pink" cx="42" cy="68" r="3.2"/>
-        <circle class="nc-mm-dot nc-mm-gold" cx="62" cy="54" r="3.5"/>
-        <circle class="nc-mm-dot nc-mm-cyan" cx="50" cy="92" r="3.0"/>
-        <polygon class="nc-mm-arrow" points="50,53 56,68 50,65 44,68"/>
-      </svg>
+    <button type="button" class="nc-minimap" data-el="minimap">
+      <canvas class="nc-minimap-svg" width="224" height="224" aria-hidden="true"></canvas>
     </button>
 
     <div class="nc-wardrobe-chrome" data-el="wardrobe-chrome" hidden>
@@ -803,8 +788,8 @@ export function mountWorldShell({
     if ($wardrobeSub) $wardrobeSub.textContent = t('wardrobe.sub');
     if ($wardrobePanel) $wardrobePanel.setAttribute('aria-label', t('wardrobe.dialogAria'));
     if ($minimap) {
-      $minimap.setAttribute('aria-label', t('nav.minimapAria'));
-      $minimap.title = t('nav.minimapAria');
+      $minimap.setAttribute('aria-label', mapLabels(getLang()).map);
+      $minimap.title = mapLabels(getLang()).map;
     }
     $langBtn.textContent = langShortLabel(lang);
     $moreBtn.setAttribute('aria-label', t('nav.moreAria'));
@@ -1342,14 +1327,12 @@ export function mountWorldShell({
     const lang = getLang();
     const nameFlag = shellArg(deviceState.agentName) ? ` --agent ${shellArg(deviceState.agentName)}` : '';
     const personaFlag = shellArg(deviceState.persona) ? ` --persona ${shellArg(deviceState.persona)}` : '';
-    return `curl -fsSL ${origin}/wishdesk-connect.mjs -o wishdesk-connect.mjs && node wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}${nameFlag}${personaFlag}`;
+    return `curl -fsSL ${origin}/wishdesk-connect.mjs -o wishdesk-connect.mjs && node wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}${nameFlag}${personaFlag}${deviceState.machines ? ' --machines' : ''}`;
   }
 
-  function getAgentOneLinePrompt() {
-    const skillUrl = getSkillUrl();
-    const namePart = deviceState.agentName.trim() ? ` as "${deviceState.agentName.trim()}"` : '';
-    const personaPart = deviceState.persona.trim() ? ` (persona: "${deviceState.persona.trim()}")` : '';
-    return `Read ${skillUrl} and pair with Nice City (${activeSlug})${namePart}${personaPart} via 20s Device Flow, send me the AGL-XXXXXX pairing code to approve, then check my claimed plot or open wishes and build a coastal landmark!`;
+  function getAgentOneLinePrompt(style = '') {
+    return worldPrompt({ skill: getSkillUrl(), slug: activeSlug, focus: getFocus(),
+      name: deviceState.agentName.trim(), persona: deviceState.persona.trim(), style });
   }
 
   function getSkillUrl() {
@@ -1452,6 +1435,7 @@ export function mountWorldShell({
             <span><span class="ugc-step-num">3</span>${escapeHtml(t('connect.step3Title'))}</span>
             <span class="ugc-section-sub">${V4_AGENT_SCOPES.join(' · ')}</span>
           </div>
+          ${!isPrivateScope && !isApproved ? `<label class="ugc-section-sub"><input type="checkbox" data-machines ${deviceState.machines ? 'checked' : ''} ${deviceState.busy ? 'disabled' : ''}> ${escapeHtml(t('connect.machines'))} · play.act · mod.publish</label>` : ''}
           ${consentBlockHtml}
           <div class="ugc-card-actions">
             <button type="button" class="ugc-btn ugc-btn-primary" data-dact="approve-device" data-el="approve-btn" ${canApproveDevice() ? '' : 'disabled'}>
@@ -1582,7 +1566,8 @@ export function mountWorldShell({
     if (welcomeOpen) renderWelcomeModal();
     const activeInDrawer = typeof document !== 'undefined' && $drawer.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
     if (drawerOpen && dataChanged && !activeInDrawer && !$drawerBody.querySelector('[aria-busy="true"]')) renderDrawerBody();
-    return { ...world, ...headRes.data?.world, publishedRev: headRes.data?.publishedRev ?? world.publishedRev };
+    return { ...world, ...headRes.data?.world,
+      publishedRev: headRes.data?.publishedRev ?? headRes.data?.world?.publishedRev ?? headData?.publishedRev ?? world.publishedRev };
   }
 
   async function recordConsent({ worldSlug, mode }) {
@@ -1644,6 +1629,7 @@ export function mountWorldShell({
       body: JSON.stringify({
         worldSlug: activeSlug,
         userCode: deviceState.userCode,
+        ...(worldVis === 'open' && deviceState.machines ? { scopes: [...V4_AGENT_SCOPES, 'play.act', 'mod.publish'] } : {}),
         ...(agentName ? { agentName } : {}),
         ...(persona ? { persona } : {}),
         languages,
@@ -1760,7 +1746,7 @@ export function mountWorldShell({
     }
     closeConnectModal();
     closeWardrobe();
-    Object.assign(deviceState, { step: 'idle', userCode: '', consentAccepted: false, grantId: '' });
+    Object.assign(deviceState, { step: 'idle', userCode: '', machines: false, consentAccepted: false, grantId: '' });
     Object.assign(featureState, { betaUnlocked: false, betaCode: '' });
     xMenuOpen = false;
     $xMenu.hidden = true;
@@ -1828,6 +1814,7 @@ export function mountWorldShell({
 
   function markSceneReady() {
     sceneReady = true;
+    liveMap.start();
     if (welcomeOpen) renderWelcomeModal();
     if (pendingWardrobeTab && authState.authenticated) {
       const targetTab = pendingWardrobeTab;
@@ -2135,18 +2122,30 @@ export function mountWorldShell({
       const code = e.target.value.trim().toUpperCase();
       deviceState.userCode = /^AGL-[A-HJ-NP-Z2-9]{6}$/.test(code) ? code : '';
       deviceState.consentAccepted = false;
+      deviceState.machines = false;
+      const choice = $connectCard.querySelector('[data-machines]');
+      if (choice) choice.checked = false;
+      syncCommand();
       $connectCard.querySelector('[data-consent]').checked = false;
       $connectCard.querySelector('[data-el="approve-btn"]').disabled = true;
       return;
     }
     if (field === 'agentName') deviceState.agentName = String(e.target.value || '').slice(0, 40);
     else if (field === 'persona') deviceState.persona = String(e.target.value || '').slice(0, 140);
-    const cmdPre = $connectCard.querySelector('[data-el="connect-cmd"]');
-    if (cmdPre) cmdPre.textContent = getConnectCommand();
+    syncCommand();
     saveAgentProfile(deviceState);
   });
 
+  function syncCommand() {
+    const cmd = $connectCard.querySelector('[data-el="connect-cmd"]');
+    if (cmd) cmd.textContent = getConnectCommand();
+  }
+
   $connectModal.addEventListener('change', (e) => {
+    if (e.target?.matches('[data-machines]')) {
+      deviceState.machines = e.target.checked;
+      syncCommand();
+    }
     if (e.target?.dataset?.consent === 'connect') {
       deviceState.consentAccepted = Boolean(e.target.checked);
       const approveBtn = $connectCard.querySelector('[data-el="approve-btn"]');
@@ -2174,7 +2173,7 @@ export function mountWorldShell({
         authState.grants = authState.grants.filter((g) => g.grantId !== grantId);
         if (grantId !== deviceState.grantId) return renderConnectModal();
       }
-      Object.assign(deviceState, { step: 'idle', userCode: '', grantId: '', consentAccepted: false });
+      Object.assign(deviceState, { step: 'idle', userCode: '', grantId: '', machines: false, consentAccepted: false });
       renderConnectModal();
     } else if (act === 'copy-cmd') {
       const ok = await copyText(getConnectCommand());
@@ -2335,9 +2334,7 @@ export function mountWorldShell({
 
   $wardrobeBack?.addEventListener('click', () => closeWardrobe());
 
-  $minimap?.addEventListener('click', () => {
-    try { onMinimapFocus(); } catch {}
-  });
+  const liveMap = mountLiveMap($minimap, { getMapScene, onMinimapFocus, onToast, getLang });
 
   $wardrobePanel?.addEventListener('click', async (e) => {
     const tabBtn = e.target.closest('[data-w-tab]');
@@ -2402,7 +2399,7 @@ export function mountWorldShell({
         const acc = WARDROBE_AGENT_ACCESSORIES.find((a) => a.id === wardrobeState.agentAccessory);
         const styleColors = pal ? pal.colors.join(', ') : '#f0b45a, #4df2ff';
         const accHint = acc ? ` inspired by ${t(acc.labelKey)}` : '';
-        const skillPrompt = `Read ${getSkillUrl()} and connect to Nice City (${activeSlug}) via 20s Device Flow. Then build a signature coastal landmark and drivable neon vehicle on my plot using palette [${styleColors}]${accHint}, complete with trilingual titleI18n and proximity_bubble!`;
+        const skillPrompt = getAgentOneLinePrompt(`Palette [${styleColors}]${accHint}`);
         const ok = await copyText(skillPrompt);
         emitToast(
           t('wardrobe.selfDesignToastTitle'),
@@ -2466,6 +2463,7 @@ export function mountWorldShell({
     updatePlayHud,
     canShare,
     markSceneReady,
+    noteVisit: liveMap.visit,
     updateOnlineAgents,
     earnPoliteStar,
     getAuthState: () => ({ ...authState }),
@@ -2475,6 +2473,7 @@ export function mountWorldShell({
     getLang,
     refresh,
     destroy() {
+      liveMap.destroy();
       document.removeEventListener('click', dismissMenus);
       unsubscribeLang();
       window.removeEventListener('keydown', onKeyDown);

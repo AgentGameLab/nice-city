@@ -1,5 +1,7 @@
 // 零加载一键切换 Play ↔ Build 运行时（驱动 Drive 飙车 / Walk 漫游 / 声明式微交互 / 16m 地块网格 / 双署名铭牌）。
 // 设计原则：与 Build 共享同一份 SceneRuntime 场景树，切换零重载、零重建几何体；遵守 prefers-reduced-motion 与 AA 对比度。
+import { createReactions, createSoundField } from './reaction.js';
+import { WEATHER_UNIFORMS } from '../render/weather-uniforms.js';
 import * as THREE from 'three';
 import { build as buildVehicleMesh } from '../objects/vehicle.js';
 import { getLang, onLangChange, t, resolveText } from '../ugc/i18n.js';
@@ -65,6 +67,7 @@ export function createPlayMode({
   onModeChange = () => {},
   onHudUpdate = null,
   onNearbyWork = null,
+  getSignals = null,
   onCustomizeAvatar = null,
   onToast = () => {},
 }) {
@@ -97,7 +100,7 @@ export function createPlayMode({
   const initGy = groundY(state.x, state.z);
   if (Number.isFinite(initGy)) state.y = initGy;
   humanAvatar.position.set(state.x, state.y, state.z);
-  humanAvatar.visible = true;
+  humanAvatar.visible = !publicUi;
   scene.add(humanAvatar);
 
   const parcelGrid = createParcelGridHelper(6, 0.12);
@@ -113,6 +116,14 @@ export function createPlayMode({
   const colliderById = new Map(); // id -> { entry, bucketKeys, cacheIdx }
   const behaviorByNode = new Map(); // id -> Set<'hoverSpin'|'nightEmissive'|'bubbles'|'checkpoints'|'attributions'>
   const dirtyNodes = new Map(); // id -> 'add' | 'update' | 'remove'
+  const sounds = createSoundField();
+  const responses = createReactions({
+    playNote: sounds.playNote,
+    covered: ({ x, y, z }) => queryNearbyColliders(x, z).some(({ id, box }) => {
+      const h = box.min.y + responses.height(id);
+      return h >= y + 1.85 && h <= y + 10 && x >= box.min.x && x <= box.max.x && z >= box.min.z && z <= box.max.z;
+    }),
+  });
   const behaviorIndex = {
     hoverSpin: [],      // { nodeId, content, axis, speedRad, bobAmp }
     nightEmissive: [],  // { nodeId, mats: Material[], intensity }
@@ -164,6 +175,24 @@ export function createPlayMode({
     </aside>
   `;
   overlayEl?.appendChild(hudRoot);
+  const touch = document.createElement('div');
+  touch.className = 'nc-touch';
+  for (const [code, glyph] of [['KeyA','←'], ['KeyD','→'], ['Space','●'], ['KeyS','↓'], ['KeyW','↑']]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = glyph;
+    button.setAttribute('aria-label', code);
+    button.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      button.setPointerCapture(e.pointerId);
+      keys.add(code);
+    });
+    for (const event of ['lostpointercapture', 'pointerup', 'pointercancel']) {
+      button.addEventListener(event, () => keys.delete(code));
+    }
+    touch.appendChild(button);
+  }
+  if (publicUi) document.body.appendChild(touch);
 
   const $speedBar = hudRoot.querySelector('#play-speed-bar');
   const $modeBadge = hudRoot.querySelector('#play-mode-badge');
@@ -338,6 +367,7 @@ export function createPlayMode({
   }
 
   function removeNodeFromIndex(id) {
+    responses.remove(id);
     const colMeta = colliderById.get(id);
     if (colMeta) {
       const { entry, bucketKeys, cacheIdx } = colMeta;
@@ -392,6 +422,9 @@ export function createPlayMode({
       }
       for (const b of behaviors) {
         if (!b || typeof b !== 'object') continue;
+        if (b.type === 'reaction') {
+          responses.add(id, b, json.meta.workId, _v3.clone(), rec.content);
+        }
         if (b.type === 'hover_spin' && rec.content) {
           behaviorIndex.hoverSpin.push({
             nodeId: id,
@@ -446,15 +479,22 @@ export function createPlayMode({
     }
 
     if (json.kind === 'terrain' || json.kind === 'group' || json.kind === 'path' || json.kind === 'scatter' || json.kind === 'fx') return;
-    if (id === drivenNodeId) return;
+    if (id === drivenNodeId || behaviors.some(b => b?.type === 'checkpoint_collect')) return;
     const jumpBeh = behaviors.find((b) => b?.type === 'jump_pad');
-    _tmpBox.setFromObject(rec.group);
+    if (rec.content?.userData.proxy) {
+      rec.content.updateWorldMatrix(true, false);
+      _tmpBox.copy(rec.content.userData.proxy).applyMatrix4(rec.content.matrixWorld);
+    } else _tmpBox.setFromObject(rec.group);
     if (_tmpBox.isEmpty()) return;
     const size = _tmpBox.getSize(_v3);
-    if (!jumpBeh && (size.y < 0.7 || (size.x > 60 && size.z > 60))) return;
+    const roof = size.y < 0.7 && size.x > 1 && size.z > 1
+      && _tmpBox.min.y >= groundY(rec.group.position.x, rec.group.position.z) + 1.85;
+    if (!jumpBeh && ((!roof && size.y < 0.7) || (size.x > 60 && size.z > 60))) return;
     const entry = {
       id,
       box: _tmpBox.clone(),
+      // Fabric canopies have two narrow posts with walkable space in between.
+      awning: json.kind === 'arch' && json.params?.preset === 'awning',
       isJumpPad: Boolean(jumpBeh),
       jumpParams: jumpBeh || null,
       kind: json.kind,
@@ -492,6 +532,7 @@ export function createPlayMode({
     colliderCache.length = 0;
     colliderBuckets.clear();
     colliderById.clear();
+    responses.clear();
     behaviorByNode.clear();
     dirtyNodes.clear();
     behaviorIndex.hoverSpin.length = 0;
@@ -534,10 +575,11 @@ export function createPlayMode({
     return colliderBuckets.get(`${gx},${gz}`) || [];
   }
 
-  function findNearestDrivableVehicle(refX, refZ) {
+  function findNearestDrivableVehicle(refX, refZ, preferredId = null) {
     let best = null;
     let bestDist = Infinity;
     for (const [id, rec] of runtime.nodes.entries()) {
+      if (preferredId && id !== preferredId) continue;
       if (rec.json?.kind !== 'vehicle') continue;
       if (rec.json?.params?.drivable === false) continue;
       rec.group.getWorldPosition(_v3);
@@ -591,7 +633,7 @@ export function createPlayMode({
   }
 
   function syncHumanAvatarTransform(dt = 0, elapsed = 0) {
-    if (humanAvatar.userData.suppressedByWardrobe) {
+    if (humanAvatar.userData.suppressedByWardrobe || (mode === 'build' && publicUi)) {
       humanAvatar.visible = false;
       return;
     }
@@ -641,7 +683,58 @@ export function createPlayMode({
     return gridVisible;
   }
 
-  function setMode(nextMode) {
+  function blocks(col, x, y, z, radius, height) {
+    const { box } = col;
+    const lift = responses.height(col.id);
+    if (y + height <= box.min.y + lift || y >= box.max.y + lift - 0.35
+      || x <= box.min.x - radius || x >= box.max.x + radius
+      || z <= box.min.z - radius || z >= box.max.z + radius) return false;
+    if (!col.awning) return true;
+    return Math.min(Math.abs(box.min.x - x), Math.abs(box.max.x - x)) < radius + 0.1
+      && Math.min(Math.abs(box.min.z - z), Math.abs(box.max.z - z)) < radius + 0.1;
+  }
+
+  function visit(id) {
+    const rec = runtime.nodes.get(id);
+    if (!rec?.group || mode !== 'build') return false;
+    if (rec.json.kind === 'vehicle' && rec.json.params?.drivable !== false) {
+      return setMode('drive', id) === 'drive' && drivenNodeId === id;
+    }
+    // Approach from the camera side, outside solid geometry even for buildings.
+    flushDirtyNodes();
+    const box = _tmpBox.setFromObject(rec.group);
+    if (box.isEmpty()) return false;
+    const center = box.getCenter(new THREE.Vector3());
+    const approach = rec.json.meta?.approach;
+    if (Array.isArray(approach) && approach.length === 3 && approach.every(Number.isFinite)) {
+      const [x, z, yaw] = approach;
+      const y = groundY(x, z);
+      if (Math.hypot(x - center.x, z - center.z) <= 24 &&
+          !queryNearbyColliders(x, z).some(c => !c.isJumpPad && blocks(c, x, y, z, 0.5, 1.85))) {
+        orbit.target.set(x, y + 1.5, z);
+        setMode('walk');
+        state.yaw = yaw;
+        return true;
+      }
+    }
+    const from = Math.atan2(camera.position.x - center.x, camera.position.z - center.z);
+    for (const angle of [0, 1, -1, 2, -2, 3, -3, 4]) {
+      const yaw = from + angle * Math.PI / 4;
+      const dx = Math.sin(yaw), dz = Math.cos(yaw);
+      const dist = Math.min((box.max.x - center.x) / Math.max(0.001, Math.abs(dx)),
+        (box.max.z - center.z) / Math.max(0.001, Math.abs(dz))) + 2.4;
+      const x = center.x + dx * dist, z = center.z + dz * dist;
+      const y = groundY(x, z);
+      if (queryNearbyColliders(x, z).some(c => !c.isJumpPad && blocks(c, x, y, z, 0.55, 1.85))) continue;
+      orbit.target.set(x, y + 1, z);
+      setMode('walk');
+      state.yaw = yaw + Math.PI;
+      return true;
+    }
+    return false;
+  }
+
+  function setMode(nextMode, preferredId = null) {
     const targetMode = ['build', 'drive', 'walk'].includes(nextMode) ? nextMode : 'build';
     if (targetMode === mode) return mode;
 
@@ -676,6 +769,7 @@ export function createPlayMode({
     }
 
     // 进入 Play 模式（drive 或 walk）
+    sounds.enable();
     lastPlaySubMode = targetMode;
     orbit.enabled = false;
     keys.clear();
@@ -685,7 +779,8 @@ export function createPlayMode({
       const refX = orbit.target.x;
       const refZ = orbit.target.z;
       if (targetMode === 'drive') {
-        const nearest = findNearestDrivableVehicle(refX, refZ);
+        const nearest = findNearestDrivableVehicle(refX, refZ, preferredId);
+        if (!nearest && preferredId) { orbit.enabled = true; return mode; }
         if (nearest) {
           drivenNodeId = nearest.id;
           markNodeDirty(drivenNodeId, 'update');
@@ -862,6 +957,7 @@ export function createPlayMode({
 
   function update(dt, elapsed = 0, nightFactor = 0) {
     updateBehaviors(dt, elapsed, nightFactor);
+    responses.step(dt, state, mode, nightFactor, WEATHER_UNIFORMS.uWetness.value, reducedMotion(), getSignals?.());
     if (mode === 'build') {
       syncHumanAvatarTransform(dt, elapsed);
       return;
@@ -919,9 +1015,7 @@ export function createPlayMode({
           continue;
         }
         // 建筑 AABB 简易碰撞（高出屋顶时允许飞跃掠过）
-        if (state.y < col.box.max.y - 0.3 &&
-            nextX > col.box.min.x - 1.1 && nextX < col.box.max.x + 1.1 &&
-            nextZ > col.box.min.z - 1.1 && nextZ < col.box.max.z + 1.1) {
+        if (blocks(col, nextX, state.y, nextZ, 1.1, 1.65)) {
           blocked = true;
           state.speed = -state.speed * 0.32;
           break;
@@ -933,7 +1027,7 @@ export function createPlayMode({
       }
 
       // 车轮滚动与前轮转向动画
-      const wheels = entity?.userData?.wheels;
+      const wheels = drivenNodeId ? runtime.nodes.get(drivenNodeId)?.content?.userData?.wheels : entity?.userData?.wheels;
       if (Array.isArray(wheels)) {
         for (const w of wheels) {
           if (w.front) w.pivot.rotation.y = state.steer;
@@ -961,9 +1055,7 @@ export function createPlayMode({
           }
           continue;
         }
-        if (state.y < col.box.max.y - 0.4 &&
-            nextX > col.box.min.x - 0.5 && nextX < col.box.max.x + 0.5 &&
-            nextZ > col.box.min.z - 0.5 && nextZ < col.box.max.z + 0.5) {
+        if (blocks(col, nextX, state.y, nextZ, 0.5, 1.85)) {
           blocked = true;
           break;
         }
@@ -999,20 +1091,59 @@ export function createPlayMode({
     syncHumanAvatarTransform(dt, elapsed);
 
     // 丝滑追尾电影相机（遵守 reduced-motion）
-    const backDist = mode === 'drive' ? 9.5 + Math.min(3.5, Math.abs(state.speed) * 0.12) : 5.4;
-    const upDist = mode === 'drive' ? 3.8 : 2.6;
+    let backDist = mode === 'drive' ? 9.5 + Math.min(3.5, Math.abs(state.speed) * 0.12) : 4.6;
+    if (mode === 'walk') {
+      const sx = Math.sin(state.yaw), sz = Math.cos(state.yaw);
+      // Shorten the boom before it can cross a wall. Test segments across cell boundaries.
+      for (let d = 0.45; d < backDist; d += 0.3) {
+        const x = state.x - sx * d, z = state.z - sz * d;
+        if (queryNearbyColliders(x, z).some(c => !c.isJumpPad && blocks(c, x, state.y + 1.6, z, 0.15, 0.55))) {
+          backDist = Math.max(0.28, d - 0.35);
+          break;
+        }
+      }
+    }
+    const upDist = mode === 'drive' ? 3.8 : 1.67 + backDist * 0.13;
+    // Offset the walking shoulder without crossing either edge of a doorway.
+    let shoulder = mode === 'walk' ? Math.min(0.69, Math.max(0, backDist - 1.2) * 0.26) : 0;
+    if (shoulder) {
+      const sx = Math.sin(state.yaw), sz = Math.cos(state.yaw);
+      for (let d = 0.4; d <= backDist + 0.12; d += 0.25) {
+        const x = state.x - sx * d + sz * shoulder, z = state.z - sz * d - sx * shoulder;
+        if (queryNearbyColliders(x, z).some(c => !c.isJumpPad && blocks(c, x, state.y + 1.6, z, 0.16, 0.65))) {
+          shoulder = 0;
+          break;
+        }
+      }
+    }
     _camGoal.set(
-      state.x - Math.sin(state.yaw) * backDist,
+      state.x - Math.sin(state.yaw) * backDist + Math.cos(state.yaw) * shoulder,
       Math.max(state.y + upDist, groundY(state.x - Math.sin(state.yaw) * backDist, state.z - Math.cos(state.yaw) * backDist) + 1.4),
-      state.z - Math.cos(state.yaw) * backDist,
+      state.z - Math.cos(state.yaw) * backDist - Math.sin(state.yaw) * shoulder,
     );
     _lookGoal.set(
-      state.x + Math.sin(state.yaw) * (mode === 'drive' ? 5.5 : 2.5),
+      state.x + Math.cos(state.yaw) * shoulder * 0.64 + Math.sin(state.yaw) * (mode === 'drive' ? 5.5 : 2.5),
       state.y + (mode === 'drive' ? 1.4 : 1.5),
-      state.z + Math.cos(state.yaw) * (mode === 'drive' ? 5.5 : 2.5),
+      state.z - Math.sin(state.yaw) * shoulder * 0.64 + Math.cos(state.yaw) * (mode === 'drive' ? 5.5 : 2.5),
     );
     const camSmooth = reducedMotion() ? 1 : Math.min(1, dt * 6.5);
-    camera.position.lerp(_camGoal, camSmooth);
+    if (mode === 'walk' && backDist < 1.2) camera.position.copy(_camGoal);
+    else camera.position.lerp(_camGoal, camSmooth);
+    if (mode === 'walk') {
+      // Smoothing can cut a corner across a post even when both endpoints are clear.
+      const dx = camera.position.x - state.x, dz = camera.position.z - state.z;
+      const distance = Math.hypot(dx, dz);
+      for (let d = 0.28; d < distance; d += 0.18) {
+        const ratio = d / distance, x = state.x + dx * ratio, z = state.z + dz * ratio;
+        const y = state.y + 1.5 + (camera.position.y - state.y - 1.5) * ratio;
+        if (queryNearbyColliders(x, z).some(c => !c.isJumpPad && blocks(c, x, y - 0.1, z, 0.19, 0.44))) {
+          const safe = Math.max(0.13, d - 0.24) / distance;
+          camera.position.set(state.x + dx * safe, state.y + 1.61, state.z + dz * safe);
+          break;
+        }
+      }
+      if (Math.hypot(camera.position.x - state.x, camera.position.z - state.z) < 1.85) humanAvatar.visible = false;
+    }
     orbit.target.lerp(_lookGoal, camSmooth);
     camera.lookAt(orbit.target);
 
@@ -1110,10 +1241,13 @@ export function createPlayMode({
     parcelGrid.removeFromParent();
     parcelGrid.geometry?.dispose?.();
     parcelGrid.material?.dispose?.();
+    sounds.dispose();
+    touch.remove();
     hudRoot.remove();
   }
 
   return {
+    visit,
     getMode: () => mode,
     isPlaying: () => mode !== 'build',
     setMode,
@@ -1133,6 +1267,7 @@ export function createPlayMode({
     getHumanAvatar: () => humanAvatar,
     getHumanPalettes: () => HUMAN_PALETTES,
     buildAgentAvatar,
+    getReactions: responses.stats,
     getIndexStats: () => ({
       colliderCount: colliderCache.length,
       bucketCount: colliderBuckets.size,
@@ -1141,6 +1276,6 @@ export function createPlayMode({
       dirtyPending: dirtyNodes.size,
     }),
     dispose,
-    getState: () => ({ ...state, mode, parcelId: parcelIdOf(state.x, state.z), checkpoints: collectedCheckpoints.size, totalCheckpoints }),
+    getState: () => ({ ...state, mode, drivenNodeId, loaner: mode === 'drive' && !drivenNodeId, parcelId: parcelIdOf(state.x, state.z), checkpoints: collectedCheckpoints.size, totalCheckpoints }),
   };
 }

@@ -59,6 +59,16 @@ function safeFile(requestPath, publicMode, hasDist) {
   if (pathname === '/wishdesk-connect.mjs' || pathname === '/art-desk/tools/wishdesk-connect.mjs') {
     return 'tools/wishdesk-connect.mjs';
   }
+  if (pathname === '/wishdesk-contract.mjs' || pathname === '/art-desk/tools/wishdesk-contract.mjs') {
+    return 'tools/wishdesk-contract.mjs';
+  }
+  if (pathname === '/creator-guide.md') return 'docs/creator-guide.md';
+  if (pathname === '/pack-guide.md') return 'docs/pack-guide.md';
+  if (pathname === '/blender-assembly.md') return 'docs/blender-assembly.md';
+  if (pathname === '/blender-assembly.py') return 'tools/blender-assembly.py';
+  if (pathname === '/blender-assembly-example.py') return 'tools/blender-assembly-example.py';
+  if (pathname === '/wishdesk-pack.mjs') return 'tools/wishdesk-pack.mjs';
+  if (pathname === '/star-tide.mjs') return 'tools/star-tide.mjs';
   if (pathname === '/' || pathname === '/art-desk/' || pathname === '/art-desk/index.html') {
     return publicMode && hasDist ? 'dist/index.html' : 'index.html';
   }
@@ -80,6 +90,8 @@ function safeFile(requestPath, publicMode, hasDist) {
 }
 
 const mime = (file) => ({
+  '.md': 'text/markdown; charset=utf-8',
+  '.py': 'text/plain; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',

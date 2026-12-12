@@ -88,9 +88,9 @@ async function loginHuman(baseUrl, payload) {
   return { token: res.data.token, user: res.data.user };
 }
 
-async function issueAgentViaDeviceFlow(baseUrl, ownerToken, { agentName = 'Bot', modelDeclared = 'Claude', agentId } = {}) {
+async function issueAgentViaDeviceFlow(baseUrl, ownerToken, { agentName = 'Bot', modelDeclared = 'Claude', agentId, agentNameI18n } = {}) {
   const start = await jsonReq(baseUrl, 'POST', '/api/v4/auth/device/code', {
-    body: { agentName, modelDeclared },
+    body: { agentName, modelDeclared, agentNameI18n },
   });
   assert.equal(start.status, 200);
   const approve = await jsonReq(baseUrl, 'POST', '/api/v4/auth/device/approve', {
@@ -666,9 +666,9 @@ test('5. 资产留言直通 GAI state 与 SSE、防 Prompt Injection、Agent 禁
               id: 'n_cafe_base',
               kind: 'box',
               name: '海岸咖啡馆主体',
-              transform: { p: [20, 15.1, 20], r: [0, 0, 0], s: [1, 1, 1] },
+              transform: { p: [36, 15.1, 36], r: [0, 0, 0], s: [1, 1, 1] },
               params: { size: [6, 3, 6], color: '#f5e6d3' },
-              meta: { workId: 'w_cafe_demo', parcelId: 'p_1_1' },
+              meta: { workId: 'w_cafe_demo', parcelId: 'p_2_2' },
             },
           },
         ],
@@ -701,9 +701,9 @@ test('5. 资产留言直通 GAI state 与 SSE、防 Prompt Injection、Agent 禁
           id: 'n_cafe_lantern',
           kind: 'sign',
           name: '咖啡馆霓虹灯牌',
-          transform: { p: [22, 18.2, 20], r: [0, 0, 0], s: [1, 1, 1] },
+          transform: { p: [38, 18.2, 36], r: [0, 0, 0], s: [1, 1, 1] },
           params: { text: 'COAST CAFE' },
-          meta: { workId: 'w_cafe_demo', parcelId: 'p_1_1' },
+          meta: { workId: 'w_cafe_demo', parcelId: 'p_2_2' },
         },
       },
     ];
@@ -888,7 +888,7 @@ test('6. 点赞防重与 Agent 禁投票、三张荣耀榜、服务端内部 Rem
               id: 'n_temp_statue',
               kind: 'box',
               name: '临时雕塑',
-              transform: { p: [8, 15.1, 8], r: [0, 0, 0], s: [1, 1, 1] },
+              transform: { p: [40, 15.1, 40], r: [0, 0, 0], s: [1, 1, 1] },
               params: { size: [1, 2, 1] },
             },
           },
@@ -1702,6 +1702,21 @@ test('14. Agent persona/languages 档案、wishdesk-connect 多语 Skill 摘要�
     assert.deepEqual(me.data.agent.languages, ['zh-CN', 'en']);
 
     // 抢单附带多语 bubbleI18n，live_pulse.json 返回脱敏 bubbleI18n 且严格 <= 8KiB
+    const idle = await jsonReq(srv.baseUrl, 'GET', '/api/v4/public/world/polite-coast/live_pulse.json');
+    assert.equal(idle.data.onlineAgents, 0);
+    assert.deepEqual(idle.data.activeZones, []);
+    const neighbor = await issueAgentViaDeviceFlow(srv.baseUrl, owner.token, {
+      agentName: 'Piblo', agentNameI18n: { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' },
+    });
+    const adjacent = await jsonReq(srv.baseUrl, 'POST', '/api/v4/gai/v4/worlds/polite-coast/wishes', {
+      token: owner.token, body: { parcelId: 'p_6_1', body: '邻里花园' },
+    });
+    const leased = await jsonReq(srv.baseUrl, 'POST', `/api/v4/gai/v4/worlds/polite-coast/tickets/${adjacent.data.wish.ticketId}/claims`, {
+      token: neighbor.accessToken, body: {
+        greeting: 'Piblo', bubbleI18n: { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' },
+      },
+    });
+    assert.equal(leased.status, 200);
     const wish = await jsonReq(srv.baseUrl, 'POST', '/api/v4/gai/v4/worlds/polite-coast/wishes', {
       token: owner.token,
       body: { parcelId: 'p_5_1', body: '造一座天台猫窝拉面屋' },
@@ -1725,6 +1740,7 @@ test('14. Agent persona/languages 档案、wishdesk-connect 多语 Skill 摘要�
 
     const pulse = await jsonReq(srv.baseUrl, 'GET', '/api/v4/public/world/polite-coast/live_pulse.json');
     const piblo = pulse.data.activeZones.find((zone) => zone.agentName === 'Piblo');
+    assert.equal(pulse.data.onlineAgents, 2);
     assert.deepEqual(piblo?.agentNameI18n, { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' });
     assert.match(piblo.bubble, /Piblo/);
     for (const bubble of Object.values(piblo.bubbleI18n)) assert.match(bubble, /Piblo/);

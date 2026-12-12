@@ -16,7 +16,7 @@ export function build(p, { THREE }) {
   light.shadow.mapSize.set(512, 512);
   light.shadow.bias = -0.002;
   const bulb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.12, 24, 16),
+    new THREE.SphereGeometry(0.12, 10, 7),
     new THREE.MeshStandardMaterial({ color: '#fff8ee', emissive: p.color, emissiveIntensity: 2.5, roughness: 0.4 }),
   );
   bulb.position.y = p.height;

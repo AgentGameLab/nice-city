@@ -1,5 +1,6 @@
 // 路径生成器：贴地石板路、木栈道、篱笆、悬垂暖光小灯串（CONTRACT.md §10）。
-import { PATH_PARAMS as PARAMS, pathShape as shape, pathExpand as expand } from './generators-core.js';
+import { PATH_PARAMS as PARAMS, pathShape as shape, pathExpand as expand, roadRibbon } from './generators-core.js';
+import { asphaltMaterial } from '../render/street-materials.js';
 import { WEATHER_UNIFORMS } from '../render/weather-uniforms.js';
 
 export { PARAMS, shape, expand };
@@ -15,7 +16,19 @@ export function build(params, { THREE, terrain } = {}) {
   const sc = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
 
-  if (data.style === 'stone') {
+  if (data.style === 'asphalt') {
+    const { positions, uvs, indices, half } = roadRibbon(data);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, asphaltMaterial(data.color, half));
+    mesh.receiveShadow = true;
+    mesh.userData.noCastShadow = true;
+    mesh.userData.surface = true;
+    root.add(mesh);
+  } else if (data.style === 'stone') {
     const n = data.samples.length;
     const geo = new THREE.CylinderGeometry(data.width * 0.44, data.width * 0.48, 0.08, 7);
     const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0.0 });
@@ -59,7 +72,7 @@ export function build(params, { THREE, terrain } = {}) {
     const woodColor = data.color === '#9b9387' ? '#7a5536' : data.color;
     const mat = new THREE.MeshStandardMaterial({ color: woodColor, roughness: 0.86, metalness: 0.0 });
 
-    const postGeo = new THREE.CylinderGeometry(0.055, 0.068, postH, 8).translate(0, postH / 2, 0);
+    const postGeo = new THREE.BoxGeometry(0.12, postH, 0.12).translate(0, postH / 2, 0);
     const postMesh = new THREE.InstancedMesh(postGeo, mat, data.posts.length);
     data.posts.forEach((s, i) => {
       m4.compose(v.set(s.x, s.y - 0.05, s.z), q.setFromAxisAngle(up, s.yaw), sc.set(1, 1, 1));
@@ -94,16 +107,32 @@ export function build(params, { THREE, terrain } = {}) {
   } else if (data.style === 'string_lights') {
     const postH = Math.max(2.2, data.height);
     const postMat = new THREE.MeshStandardMaterial({ color: '#3b322b', roughness: 0.72, metalness: 0.25 });
-    const postGeo = new THREE.CylinderGeometry(0.04, 0.055, postH, 8).translate(0, postH / 2, 0);
-    const postMesh = new THREE.InstancedMesh(postGeo, postMat, data.posts.length);
-    data.posts.forEach((s, i) => {
-      m4.compose(v.set(s.x, s.y - 0.05, s.z), q.identity(), sc.set(1, 1, 1));
-      postMesh.setMatrixAt(i, m4);
-    });
+    // Posts and suspended cables share one mesh. Use metre-sized wire so
+    // nearby strands read as geometry instead of a fixed-width screen line.
+    const supports = [];
+    const prev = new THREE.Vector3(), next = new THREE.Vector3();
+    for (let i = 0; i < data.posts.length; i++) {
+      const a = data.posts[i], b = data.posts[i + 1];
+      supports.push(m4.compose(v.set(a.x, a.y + postH / 2 - 0.025, a.z), q.identity(),
+        sc.set(0.085, postH + 0.05, 0.085)).clone());
+      if (!b) break;
+      const sections = Math.max(2, Math.min(8, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 1.5)));
+      prev.set(a.x, a.y + postH, a.z);
+      for (let k = 1; k <= sections; k++) {
+        const u = k / sections;
+        const drop = 4 * u * (1 - u) * (params.sag ?? 0.45);
+        next.set(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u + postH - drop, a.z + (b.z - a.z) * u);
+        q.setFromRotationMatrix(m4.lookAt(prev, next, up));
+        supports.push(m4.compose(v.addVectors(prev, next).multiplyScalar(0.5), q,
+          sc.set(0.012, 0.012, prev.distanceTo(next) + 0.004)).clone());
+        prev.copy(next);
+      }
+    }
+    const postMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), postMat, supports.length);
+    supports.forEach((matrix, i) => postMesh.setMatrixAt(i, matrix));
     postMesh.castShadow = true;
     root.add(postMesh);
 
-    // Thin wire connecting posts through catenary curve
     if (data.bulbs.length) {
       const bulbMat = new THREE.MeshStandardMaterial({
         color: '#fff9ed',
@@ -112,7 +141,9 @@ export function build(params, { THREE, terrain } = {}) {
         roughness: 0.25,
       });
       bulbMat.userData.noWeather = true;
-      const bulbMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 10, 8), bulbMat, data.bulbs.length);
+      const sphere = data.bulbs.length * 20 + supports.length * 12 <= 512
+        ? new THREE.IcosahedronGeometry(0.082) : new THREE.OctahedronGeometry(0.085);
+      const bulbMesh = new THREE.InstancedMesh(sphere, bulbMat, data.bulbs.length);
       data.bulbs.forEach((b, i) => {
         m4.compose(v.set(b.x, b.y, b.z), q.identity(), sc.set(1, 1, 1));
         bulbMesh.setMatrixAt(i, m4);
@@ -135,26 +166,6 @@ export function build(params, { THREE, terrain } = {}) {
         const night = WEATHER_UNIFORMS.uNightFactor.value;
         bulbMat.emissiveIntensity = 0.65 + night * 3.0;
       };
-    }
-
-    // Catenary cable line
-    const cablePts = [];
-    for (let i = 0; i < data.posts.length - 1; i++) {
-      const a = data.posts[i], b = data.posts[i + 1];
-      for (let k = 0; k <= 8; k++) {
-        const u = k / 8;
-        const drop = 4 * u * (1 - u) * (params.sag ?? 0.45);
-        cablePts.push(new THREE.Vector3(
-          a.x + (b.x - a.x) * u,
-          (a.y + (b.y - a.y) * u) + postH - drop,
-          a.z + (b.z - a.z) * u,
-        ));
-      }
-    }
-    if (cablePts.length >= 2) {
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(cablePts);
-      const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: '#22201e' }));
-      root.add(line);
     }
   }
 

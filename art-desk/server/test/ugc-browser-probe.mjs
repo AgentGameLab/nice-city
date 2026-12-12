@@ -85,7 +85,9 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-el=lm-like-btn]').getAttribute('aria-pressed') === 'true');
     await page.click('[data-el=open-guestbook]');
     await page.click('[data-kind=collab_request]');
-    await submit('[data-el=gb-form]', { text: 'test proposal', hash: 'a'.repeat(64) });
+    const id = await page.evaluate(() => artDesk.plotHud.getFocus().nodeId);
+    await submit('[data-el=gb-form]', { text: 'test proposal',
+      proposal: JSON.stringify({ ops: [{ op: 'patch', id, patch: { name: 'Proposal' } }] }) });
     await page.waitForFunction(() => document.querySelector('[data-el=gb-body]').textContent.includes('test proposal'));
     const auth = origin + '/api/v4/auth/device/';
     const { userCode, deviceCode } = await (await fetch(auth + 'code', { method: 'POST', body: '{}' })).json();

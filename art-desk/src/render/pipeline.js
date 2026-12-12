@@ -54,6 +54,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   let currentPreset = initialPreset;
   let currentLook = resolveLook(options.look);
   let pipeline = null;
+  let worldPass = null;
   let mode = 'direct';
   let fallbackReason = null;
   let postFxEnabled = true;
@@ -105,6 +106,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   }
 
   function disposePipeline() {
+    worldPass = null;
     if (pipeline) {
       try { pipeline.dispose?.(); } catch { /* ignore */ }
       pipeline = null;
@@ -192,6 +194,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
       }
 
       pipeline = rp;
+      worldPass = scenePass;
       mode = preset.tier === 'high' ? 'high-pipeline' : 'medium-pipeline';
     } catch (err) {
       console.warn('[art-desk] RenderPipeline build failed, falling back to direct AgX render:', err);
@@ -284,6 +287,37 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     renderer.render(scene, camera);
   }
 
+  // Prepare hidden actors with the same HDR target, lights and material state
+  // as their first visible frame. Three snapshots the render list and context
+  // before its first yield. Restore live render state immediately, never after
+  // asynchronous GPU compilation (animation continues in the meantime).
+  async function warmObject(root) {
+    if (!isWebGPU || !root || !renderer.compileAsync) return;
+    const target = renderer.getRenderTarget();
+    const mrt = renderer.getMRT();
+    const visible = root.visible;
+    const culled = [];
+    try {
+      if (worldPass) {
+        renderer.setRenderTarget(worldPass.renderTarget);
+        renderer.setMRT(worldPass.getMRT());
+      }
+      root.visible = true;
+      root.traverseVisible(o => {
+        if (o.frustumCulled) {
+          culled.push(o);
+          o.frustumCulled = false;
+        }
+      });
+      return renderer.compileAsync(root, camera, scene);
+    } finally {
+      root.visible = visible;
+      for (const object of culled) object.frustumCulled = true;
+      renderer.setRenderTarget(target);
+      renderer.setMRT(mrt);
+    }
+  }
+
   function getInfo() {
     return {
       active: !!pipeline,
@@ -315,6 +349,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     setLook,
     setPostFxEnabled,
     render,
+    warmObject,
     getInfo,
     dispose,
   };

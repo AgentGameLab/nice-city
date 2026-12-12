@@ -50,11 +50,21 @@ test('public mode exposes v4 and the static whitelist while closing legacy route
     assert.match(res.headers.get('content-type'), /javascript/);
     assert.equal(await res.text(), cli);
   }
+  for (const [route, file, mime] of [
+    ['/wishdesk-contract.mjs', 'tools/wishdesk-contract.mjs', /javascript/],
+    ['/art-desk/tools/wishdesk-contract.mjs', 'tools/wishdesk-contract.mjs', /javascript/],
+    ['/creator-guide.md', 'docs/creator-guide.md', /markdown/],
+  ]) {
+    const res = await request(route);
+    assert.equal(res.status, 200, route);
+    assert.match(res.headers.get('content-type'), mime);
+    assert.equal(await res.text(), await fs.readFile(new URL('../../' + file, import.meta.url), 'utf8'));
+  }
   for (const file of ['desk.css', 'assets/catalog.json', 'scenes/polite-coast.json', 'vendor/three/build/three.webgpu.js']) {
     assert.equal((await request(prefix + file)).status, 200, file);
   }
   for (const file of [
-    'docs/open-ugc-v4-contracts.md', 'deploy/example.conf', 'pipelines/example.json', 'server/server.mjs',
+    'docs/creator-guide.md', 'docs/open-ugc-v4-contracts.md', 'deploy/example.conf', 'pipelines/example.json', 'server/server.mjs',
     'skills/example.js', 'tools/export-oss-repo.mjs', 'plans/example.json', '.env.local', 'CLAUDE.md',
     'assets/polyfork/model.glb', 'assets/showcase/teardown-vault/model.glb', 'assets/showcase/mama-secret.glb',
     'scenes/tokyo.json', ['scenes/mama', 'house.json'].join('-'), 'src/objects/mama-prop.js',

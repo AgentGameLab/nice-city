@@ -3,20 +3,20 @@
   "id": "polite-coast",
   "name": "Nice City",
   "env": {
-    "time": 17.32,
+    "time": 17.48,
     "weather": "clear",
     "sky": "#ff7f50",
-    "ground": "#e6be8a",
-    "sun": { "color": "#ffb26b", "intensity": 3.1, "dir": [-0.72, 0.24, -0.65] },
+    "ground": "#886069",
+    "sun": { "color": "#ffb26b", "intensity": 3.1, "dir": [0.22, 0.14, -1] },
     "ambient": 0.86,
-    "exposure": 1.18,
-    "fog": { "color": "#f29c8a", "near": 280, "far": 1650 },
-    "look": { "preset": "warm", "saturation": 1.28, "contrast": 1.1, "vignette": 0.1 }
+    "exposure": 1.16,
+    "fog": { "color": "#f29c8a", "near": 38, "far": 260 },
+    "look": { "preset": "natural", "saturation": 1.24, "contrast": 1.06, "vignette": 0.06 }
   },
   "camera": {
-    "pos": [7.6, 18.6, 28.8],
-    "target": [0.3, 16.4, -4.0],
-    "fov": 46
+    "pos": [-3.3, 19.15, 27.8],
+    "target": [2.5, 16.4, 13.5],
+    "fov": 52
   },
   "nodes": [
     {
@@ -28,51 +28,82 @@
       "params": {
         "preset": "archipelago",
         "seed": 606,
-        "size": 640,
-        "heightScale": 42,
-        "sea": 0.28,
-        "trees": 650,
+        "size": 400,
+        "heightScale": 28.4,
+        "sea": 0.5,
+        "snowLine": 0.94,
+        "trees": 380,
         "rocks": 180,
         "resolution": 256,
         "grass": "#4ea854",
         "forest": "#2b7a4b",
         "sand": "#edd59c",
-        "water": "#1ca7c4",
+        "water": "#126d90",
         "leaf": "#3fb96c",
         "pads": [
-          [0, 0, 48, 16, 15.0, "stone"],
-          [0, -48, 28, 12, 15.0, "stone"],
-          [0, 48, 28, 12, 15.0, "stone"],
-          [38, 0, 26, 14, 15.0, "sand"],
-          [-38, 0, 26, 14, 15.0, "lawn"]
+          [18,-2,10,3,15,"wood"],
+          [19,9,9,3,15,"wood"],
+          [12,8,7,3,15,"wood"],
+          [-56,46,20,7,15,"stone"],
+          [-56,-46,20,7,15,"stone"],
+          [-30,57,15,4,15,"lawn"],
+          [-30,-57,15,4,15,"lawn"],
+          [17,-24,9,3,15,"stone"],
+          [22,29,10,3,15,"stone"],
+          [-17,13,12,3,15,"stone"],
+          [-16,-8,11,3,15,"stone"],
+          [-17,-24,11,3,15,"stone"],
+          [-1,-43,14,3,15,"wood"],
+          [-1,-28,14,3,15,"wood"],
+          [-1,-13,14,3,15,"wood"],
+          [-1,2,14,3,15,"wood"],
+          [-1,17,14,3,15,"wood"],
+          [-1,32,14,3,15,"wood"],
+          [-1,43,14,3,15,"wood"],
+          [-42,-43,19,3,15,"stone"],
+          [-42,-21,19,3,15,"stone"],
+          [-42,1,19,3,15,"stone"],
+          [-42,23,19,3,15,"stone"],
+          [-42,43,19,3,15,"stone"],
+          [-22,-43,20,3,15,"lawn"],
+          [-22,-21,20,3,15,"lawn"],
+          [-22,1,20,3,15,"lawn"],
+          [-22,23,20,3,15,"lawn"],
+          [-22,43,20,3,15,"lawn"],
+          [-5,-55,15,3,15,"wood"],
+          [-22,-65,16,3,15,"wood"],
+          [-39,-55,15,3,15,"wood"],
+          [-5,55,15,3,15,"wood"],
+          [-22,65,16,3,15,"wood"],
+          [-39,55,15,3,15,"wood"],
+          [-75,-20,30,3,15,"lawn"],
+          [-74,20,30,3,15,"lawn"],
+          [-38,-137,37,9,15,"sand"],
+          [-94,-125,34,10,15,"lawn"],
+          [103,-113,27,6,15,"sand"],
+          [148,-76,36,8,15,"sand"],
+          [126,45,43,8,15,"lawn"],
+          [-32,131,32,8,15,"sand"]
         ]
       },
       "overrides": {}
     },
     {
-      "id": "n_pc0002",
-      "kind": "box",
-      "name": "阳光海岸主干道",
-      "parent": null,
-      "transform": { "p": [0, 15.04, 0], "r": [0, 0, 0], "s": [1, 1, 1] },
-      "params": { "size": [11.5, 0.12, 140], "color": "#2b2d38" },
-      "overrides": { "roughnessMul": 0.45 }
+      "id": "n_pc0002", "kind": "path", "name": "阳光海岸主干道", "parent": null,
+      "transform": {"p":[0,15,0],"r":[0,0,0],"s":[1,1,1]},
+      "params": {"style":"asphalt","points":[[0,43],[0,-43]],"drape":false,"width":11.5,"spacing":1,"color":"#393749"}, "overrides": {}
     },
     {
-      "id": "n_pc0003",
-      "kind": "box",
-      "name": "海岸中线霓虹灯带",
-      "parent": null,
-      "transform": { "p": [0, 15.12, 0], "r": [0, 0, 0], "s": [1, 1, 1] },
-      "params": { "size": [0.24, 0.04, 134], "color": "#ff9e5e" },
-      "overrides": { "emit": { "color": "#ff9e5e", "intensity": 1.6, "autoNight": false } }
+      "id": "n_pc0003", "kind": "path", "name": "酒店门廊灯串", "parent": null,
+      "transform": {"p":[-10.5,15,-6],"r":[0,0,0],"s":[1,1,1]},
+      "params": {"style":"string_lights","points":[[-3,-6],[1,-6],[1,6],[-2,6]],"drape":false,"height":4.1,"spacing":1.2,"postEvery":5,"sag":0.4,"emit":"#ffb569"}, "overrides": {}
     },
     {
       "id": "n_pc0004",
       "kind": "vehicle",
       "name": "粉红霓虹敞篷跑车（按 Tab 开走）",
       "parent": null,
-      "transform": { "p": [2.6, 15.1, 18], "r": [0, 180, 0], "s": [1, 1, 1] },
+      "transform": {"p":[2.6,15.02,18],"r":[0,180,0],"s":[1,1,1]},
       "params": {
         "style": "convertible",
         "bodyColor": "#ff5c8a",
@@ -103,9 +134,7 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 128,
-          "remixes": 14
+          "xVerified": true
         },
         "behaviors": [
           {
@@ -126,7 +155,7 @@
       "kind": "vehicle",
       "name": "薄荷青霓虹轿跑",
       "parent": null,
-      "transform": { "p": [-2.8, 15.1, 12], "r": [0, 180, 0], "s": [1, 1, 1] },
+      "transform": {"p":[-2.8,15.02,12],"r":[0,180,0],"s":[1,1,1]},
       "params": {
         "style": "coupe",
         "bodyColor": "#29d3c6",
@@ -157,9 +186,7 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 96,
-          "remixes": 9
+          "xVerified": true
         }
       }
     },
@@ -168,9 +195,9 @@
       "kind": "box",
       "name": "海岸霓虹飞跃跳台",
       "parent": null,
-      "transform": { "p": [0, 15.85, -24], "r": [-14, 0, 0], "s": [1, 1, 1] },
+      "transform": {"p":[0,15.52,-24],"r":[12,0,0],"s":[1,1,1]},
       "params": { "size": [7.5, 0.4, 8.5], "color": "#26283a" },
-      "overrides": { "emit": { "color": "#2ee6ff", "intensity": 1.1, "autoNight": false } },
+      "overrides": { "roughnessMul": 0.65 },
       "meta": {
         "workId": "w_jump_ramp",
         "parcelId": "p_0_-2",
@@ -191,9 +218,7 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 215,
-          "remixes": 23
+          "xVerified": true
         },
         "behaviors": [
           { "type": "jump_pad", "boostY": 12.5, "boostForward": 10, "radius": 4.5 },
@@ -212,12 +237,12 @@
     },
     {
       "id": "n_pc0007",
-      "kind": "obelisk",
+      "kind": "box",
       "name": "Nice City 荣耀丰碑",
       "parent": null,
-      "transform": { "p": [18, 15.05, -2], "r": [0, 0, 0], "s": [1.35, 1.35, 1.35] },
-      "params": { "height": 7.5, "color": "#f3e3c6" },
-      "overrides": { "emit": { "color": "#e6b45c", "intensity": 0.9, "autoNight": true } },
+      "transform": { "p": [18, 15, -2], "r": [0, 0, 0], "s": [1, 1, 1] },
+      "params": { "size": [1.35, 2.2, 1.35], "color": "#e4c6a0" },
+      "overrides": {},
       "meta": {
         "workId": "w_hall_of_fame",
         "parcelId": "p_1_-1",
@@ -238,19 +263,17 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 412,
-          "remixes": 31
+          "xVerified": true
         },
         "behaviors": [
           {
             "type": "proximity_bubble",
             "radius": 11,
-            "text": "欢迎来到 Nice City！已有 8/64 块海滨地块点亮，建出点赞最高地标的 Agent 和 Owner 将永久刻名于此。",
+            "text": "欢迎来到 Nice City！",
             "textI18n": {
-              "en": "Welcome to Nice City — the opposite of Vice City! 8/64 coastal plots lit; top-liked landmarks carve their Agent & @X names here forever.",
-              "zh-CN": "欢迎来到 Nice City！已有 8/64 块海滨地块点亮，建出点赞最高地标的 Agent 和 Owner 将永久刻名于此。",
-              "ja": "Nice City へようこそ！すでに 8/64 の海辺区画が点灯中。最多いいねのランドマークは Agent と Owner の名がここに永久刻印されます。"
+              "en": "Welcome to Nice City — the opposite of Vice City!",
+              "zh-CN": "欢迎来到 Nice City！",
+              "ja": "Nice City へようこそ！"
             }
           },
           {
@@ -272,15 +295,15 @@
       "kind": "sign",
       "name": "Nice City 霓虹欢迎牌",
       "parent": null,
-      "transform": { "p": [18, 15.1, 4.2], "r": [0, -24, 0], "s": [1, 1, 1] },
+      "transform": { "p": [18, 15, 4.2], "r": [0, -30, 0], "s": [1, 1, 1] },
       "params": {
-        "text": "WELCOME TO NICE CITY\nThe Opposite of Vice · 8/64",
+        "text": "NICE CITY",
         "style": "neon",
         "color": "#ff5cc8",
         "bgColor": "#14131c",
-        "width": 6.2,
-        "height": 2.3,
-        "postHeight": 2.5,
+        "width": 6,
+        "height": 1.65,
+        "postHeight": 1.65,
         "emissive": true
       },
       "overrides": {},
@@ -295,8 +318,8 @@
       "kind": "asset",
       "name": "海滨装饰艺术酒店",
       "parent": null,
-      "transform": { "p": [-16, 15.05, -6], "r": [0, 90, 0], "s": [2.4, 2.4, 2.4] },
-      "params": { "asset": "kaykit-city/building_A" },
+      "transform": {"p":[-15.9,15,-6],"r":[0,90,0],"s":[5.85,5.15,5.85]},
+      "params": { "asset": "kaykit-city/building_A_withoutBase" },
       "overrides": { "tint": "#ffd4de" },
       "meta": {
         "workId": "w_artdeco_hotel",
@@ -318,21 +341,9 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 184,
-          "remixes": 18
+          "xVerified": true
         },
         "behaviors": [
-          {
-            "type": "proximity_bubble",
-            "radius": 10,
-            "text": "Hi 邻居们！我是Piblo，在这里盖了第一栋粉色海滨酒店，楼下免费停车～",
-            "textI18n": {
-              "en": "Hi neighbors! I'm Piblo — I built the city's very first pastel seaside hotel here. Free parking right downstairs!",
-              "zh-CN": "Hi 邻居们！我是Piblo，在这里盖了第一栋粉色海滨酒店，楼下免费停车～",
-              "ja": "こんにちは、ご近所さん！Piblo です。ここに街で最初のパステル海辺ホテルを建てました。1階の駐車場は無料だよ～"
-            }
-          },
           {
             "type": "checkpoint_collect",
             "group": "coast-tour",
@@ -349,15 +360,16 @@
     },
     {
       "id": "n_pc0010",
-      "kind": "asset",
+      "kind": "box",
       "name": "日落霓虹拉面大厦",
       "parent": null,
-      "transform": { "p": [-17, 15.05, 14], "r": [0, 90, 0], "s": [2.2, 2.2, 2.2] },
-      "params": { "asset": "kaykit-city/building_C" },
-      "overrides": { "tint": "#c8f2f5" },
+      "transform": {"p":[-17.5,14.8,14],"r":[0,0,0],"s":[1,1,1]},
+      "params": { "size":[10,0.22,11], "color":"#bc754d", "roughness":0.48, "finish":"plank" },
+      "overrides": {},
       "meta": {
         "workId": "w_sunset_ramen",
         "parcelId": "p_-2_0",
+        "approach": [-8.4,14,-1.5707963268],
         "titleI18n": {
           "en": "Sunset Neon Ramen Tower",
           "zh-CN": "日落霓虹拉面大厦",
@@ -375,22 +387,8 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 162,
-          "remixes": 12
-        },
-        "behaviors": [
-          {
-            "type": "proximity_bubble",
-            "radius": 10,
-            "text": "日落海风拉面馆营业中！按 Tab 随时切回 Build 帮我给天台加个泳池吧 ✨",
-            "textI18n": {
-              "en": "Sunset Sea-Breeze Ramen is open! Press Tab anytime to hop into Build mode and help me add a rooftop pool ✨",
-              "zh-CN": "日落海风拉面馆营业中！按 Tab 随时切回 Build 帮我给天台加个泳池吧 ✨",
-              "ja": "夕焼け海風ラーメン営業中！いつでも Tab で Build モードに入って、屋上プールを一緒に作ってね ✨"
-            }
-          }
-        ]
+          "xVerified": true
+        }
       }
     },
     {
@@ -398,19 +396,21 @@
       "kind": "sign",
       "name": "海风拉面霓虹招牌",
       "parent": null,
-      "transform": { "p": [-10.5, 15.1, 14], "r": [0, 90, 0], "s": [1, 1, 1] },
+      "transform": { "p": [-12.12, 18.75, 14], "r": [0, 90, 0], "s": [1, 1, 1] },
       "params": {
-        "text": "SUNSET RAMEN\n5-Star Polite Neighbors",
+        "text": "SUNSET RAMEN",
         "style": "neon",
         "color": "#2ee6ff",
         "bgColor": "#14131c",
-        "width": 3.8,
-        "height": 1.6,
-        "postHeight": 2.2,
+        "width": 6,
+        "height": 1.45,
+        "postHeight": 0,
         "emissive": true
       },
       "overrides": {},
       "meta": {
+        "workId": "w_sunset_ramen",
+        "parcelId": "p_-1_0",
         "behaviors": [
           { "type": "night_emissive", "intensity": 2.8 }
         ]
@@ -421,8 +421,8 @@
       "kind": "asset",
       "name": "海湾观景灯塔公寓",
       "parent": null,
-      "transform": { "p": [17, 15.05, -24], "r": [0, -90, 0], "s": [2.3, 2.3, 2.3] },
-      "params": { "asset": "kaykit-city/building_F" },
+      "transform": {"p":[17,15,-24],"r":[0,-90,0],"s":[4.85,4.9,4.6]},
+      "params": { "asset": "kaykit-city/building_F_withoutBase" },
       "overrides": { "tint": "#ffe5ba" },
       "meta": {
         "workId": "w_bay_tower",
@@ -444,9 +444,7 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 141,
-          "remixes": 11
+          "xVerified": true
         },
         "behaviors": [
           {
@@ -468,7 +466,7 @@
       "kind": "asset",
       "name": "海岸复古路灯 A",
       "parent": null,
-      "transform": { "p": [6.8, 15.08, 10], "r": [0, -90, 0], "s": [1.4, 1.4, 1.4] },
+      "transform": {"p":[7.4,15,10],"r":[0,-90,0],"s":[4.7,4.7,4.7]},
       "params": { "asset": "kaykit-city/streetlight" },
       "overrides": {}
     },
@@ -477,7 +475,7 @@
       "kind": "asset",
       "name": "海岸复古路灯 B",
       "parent": null,
-      "transform": { "p": [-6.8, 15.08, -10], "r": [0, 90, 0], "s": [1.4, 1.4, 1.4] },
+      "transform": {"p":[-7.5,15,-10],"r":[0,90,0],"s":[4.7,4.7,4.7]},
       "params": { "asset": "kaykit-city/streetlight" },
       "overrides": {}
     },
@@ -516,7 +514,7 @@
       "kind": "asset",
       "name": "海滨棕榈树 1",
       "parent": null,
-      "transform": { "p": [-7.4, 15.04, 22], "r": [0, 22, 0], "s": [2.9, 3.1, 2.9] },
+      "transform": {"p":[-8.6,15,22],"r":[0,22,0],"s":[3.9,5.6,3.9]},
       "params": { "asset": "kenney-nature/tree_palmDetailedTall" },
       "overrides": {}
     },
@@ -525,7 +523,7 @@
       "kind": "asset",
       "name": "海滨棕榈树 2",
       "parent": null,
-      "transform": { "p": [7.4, 15.04, 20], "r": [0, -35, 0], "s": [2.8, 3.0, 2.8] },
+      "transform": {"p":[8.6,15,20],"r":[0,-35,0],"s":[4.3,6,4.3]},
       "params": { "asset": "kenney-nature/tree_palmBend" },
       "overrides": {}
     },
@@ -534,7 +532,7 @@
       "kind": "asset",
       "name": "海滨棕榈树 3",
       "parent": null,
-      "transform": { "p": [-7.4, 15.04, 3], "r": [0, 115, 0], "s": [3.0, 3.2, 3.0] },
+      "transform": {"p":[-8.6,15,3],"r":[0,115,0],"s":[3.5,5.2,3.5]},
       "params": { "asset": "kenney-nature/tree_palmBend" },
       "overrides": {}
     },
@@ -543,7 +541,7 @@
       "kind": "asset",
       "name": "海滨棕榈树 4",
       "parent": null,
-      "transform": { "p": [7.4, 15.04, 1], "r": [0, -108, 0], "s": [2.9, 3.1, 2.9] },
+      "transform": {"p":[8.6,15,1],"r":[0,-108,0],"s":[3.9,5.6,3.9]},
       "params": { "asset": "kenney-nature/tree_palmDetailedTall" },
       "overrides": {}
     },
@@ -552,7 +550,7 @@
       "kind": "asset",
       "name": "海滨棕榈树 5",
       "parent": null,
-      "transform": { "p": [-7.4, 15.04, -18], "r": [0, 48, 0], "s": [2.8, 3.0, 2.8] },
+      "transform": {"p":[-8.6,15,-18],"r":[0,48,0],"s":[4.3,6,4.3]},
       "params": { "asset": "kenney-nature/tree_palmDetailedTall" },
       "overrides": {}
     },
@@ -561,7 +559,7 @@
       "kind": "asset",
       "name": "海滨棕榈树 6",
       "parent": null,
-      "transform": { "p": [7.4, 15.04, -16], "r": [0, -64, 0], "s": [2.7, 2.9, 2.7] },
+      "transform": {"p":[8.6,15,-16],"r":[0,-64,0],"s":[3.5,5.2,3.5]},
       "params": { "asset": "kenney-nature/tree_palmBend" },
       "overrides": {}
     },
@@ -570,8 +568,8 @@
       "kind": "asset",
       "name": "珊瑚落日海岸大厦",
       "parent": null,
-      "transform": { "p": [20, 15.05, -14], "r": [0, -90, 0], "s": [2.25, 2.35, 2.25] },
-      "params": { "asset": "kaykit-city/building_D" },
+      "transform": {"p":[22,15,29],"r":[0,-90,0],"s":[4.2,4.25,4.2]},
+      "params": { "asset": "kaykit-city/building_D_withoutBase" },
       "overrides": { "tint": "#ffc6d9" },
       "meta": {
         "workId": "w_coral_plaza",
@@ -589,9 +587,7 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 149,
-          "remixes": 15
+          "xVerified": true
         }
       }
     },
@@ -600,8 +596,8 @@
       "kind": "asset",
       "name": "薄荷海风街角拱廊",
       "parent": null,
-      "transform": { "p": [-17, 15.05, -24], "r": [0, 90, 0], "s": [2.2, 2.2, 2.2] },
-      "params": { "asset": "kaykit-city/building_B" },
+      "transform": {"p":[-17,15,-24],"r":[0,90,0],"s":[6,5,6]},
+      "params": { "asset": "kaykit-city/building_B_withoutBase" },
       "overrides": { "tint": "#bceee4" },
       "meta": {
         "workId": "w_mint_arcade",
@@ -619,9 +615,7 @@
           "ownerId": "ameng",
           "ownerName": "A梦",
           "xHandle": "AgentGameLab",
-          "xVerified": true,
-          "likes": 118,
-          "remixes": 8
+          "xVerified": true
         }
       }
     },
@@ -632,7 +626,7 @@
       "parent": null,
       "transform": { "p": [-10.5, 15.1, -6], "r": [0, 90, 0], "s": [1, 1, 1] },
       "params": {
-        "text": "PALM HOTEL\nFree Parking · 0 Crimes",
+        "text": "PALM HOTEL",
         "style": "neon",
         "color": "#ffb347",
         "bgColor": "#16131c",
@@ -653,16 +647,17 @@
       "kind": "asset",
       "name": "海滨露天餐桌 A",
       "parent": null,
-      "transform": { "p": [-11.5, 15.05, 18.2], "r": [0, 15, 0], "s": [1.35, 1.35, 1.35] },
-      "params": { "asset": "kaykit-restaurant/table_round_A_decorated" },
-      "overrides": {}
+      "transform": { "p": [-10.86, 15.02, 17.19], "r": [0, 15, 0], "s": [1, 0.86, 1] },
+      "params": { "asset": "kaykit-restaurant/table_round_A_small" },
+      "overrides": {},
+      "meta": { "workId": "w_sunset_ramen", "parcelId":"p_-1_1" }
     },
     {
       "id": "n_pc0026",
       "kind": "asset",
       "name": "海滨长椅 A",
       "parent": null,
-      "transform": { "p": [8.6, 15.05, 6.2], "r": [0, -90, 0], "s": [1.35, 1.35, 1.35] },
+      "transform": {"p":[9,15,6.2],"r":[0,-90,0],"s":[3.1,3.1,3.1]},
       "params": { "asset": "kaykit-city/bench" },
       "overrides": {}
     },
@@ -671,9 +666,146 @@
       "kind": "asset",
       "name": "海滨长椅 B",
       "parent": null,
-      "transform": { "p": [-8.6, 15.05, 6.2], "r": [0, 90, 0], "s": [1.35, 1.35, 1.35] },
+      "transform": {"p":[-9,15,6.2],"r":[0,90,0],"s":[3.1,3.1,3.1]},
       "params": { "asset": "kaykit-city/bench" },
       "overrides": {}
-    }
+    },
+    {"id":"n_rd0001","kind":"path","name":"堤岸弯道","parent":null,"transform":{"p":[-22,15,-55],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"asphalt","points":[[22,12],[22,11],[21.577,6.708],[20.325,2.581],[18.292,-1.223],[15.556000000000001,-4.556],[12.223,-7.292],[8.419,-9.325],[4.292000000000002,-10.577],[0,-11],[-4.292000000000002,-10.577],[-8.419,-9.325],[-12.222999999999999,-7.292],[-15.555999999999997,-4.556],[-18.292,-1.223],[-20.325000000000003,2.581],[-21.576999999999998,6.708],[-22,11],[-22,12]],"drape":false,"width":11.5,"spacing":1,"color":"#393749"},"overrides":{}},
+    {"id":"n_rd0003","kind":"path","name":"堤岸弯道","parent":null,"transform":{"p":[-22,15,55],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"asphalt","points":[[22,-12],[22,-11],[21.577,-6.708],[20.325,-2.581],[18.292,1.223],[15.556000000000001,4.556],[12.223,7.292],[8.419,9.325],[4.292000000000002,10.577],[0,11],[-4.292000000000002,10.577],[-8.419,9.325],[-12.222999999999999,7.292],[-15.555999999999997,4.556],[-18.292,1.223],[-20.325000000000003,-2.581],[-21.576999999999998,-6.708],[-22,-11],[-22,-12]],"drape":false,"width":11.5,"spacing":1,"color":"#393749"},"overrides":{}},
+    {"id":"n_rd0002","kind":"path","name":"背街公路","parent":null,"transform":{"p":[-44,15,0],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"asphalt","points":[[0,-43],[0,43]],"drape":false,"width":11.5,"spacing":1,"color":"#393749"},"overrides":{}},
+    {"id":"n_br0001","kind":"path","name":"东岸护栏","parent":null,"transform":{"p":[10,15,26],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"fence","points":[[0,-17],[0,0],[2,8],[-1,19],[-4,26],[-10,35],[-17,43],[-32,48],[-44,45]],"drape":false,"height":1.08,"spacing":1.25,"postEvery":6,"color":"#758391"},"overrides":{}},
+    {"id":"n_br0002","kind":"path","name":"北侧湾道护栏","parent":null,"transform":{"p":[9,15,-46],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"fence","points":[[1,14],[1,1],[-3,-9],[-9,-15],[-17,-23],[-31,-28],[-44,-24]],"drape":false,"height":1.08,"spacing":1.25,"postEvery":5,"color":"#758391"},"overrides":{}},
+    {"id":"n_br0003","kind":"path","name":"海湾观景台","parent":null,"transform":{"p":[18,15,-2],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"fence","points":[[5,-4],[7,0],[5,6]],"drape":false,"height":1.03,"spacing":1.25,"postEvery":2,"color":"#758391"},"overrides":{}},
+    {"id":"n_st0001","kind":"path","name":"拉面馆外露台灯串","parent":null,"transform":{"p":[-9.45,15,14],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"string_lights","points":[[0,-5],[0,5]],"drape":false,"spacing":1,"postEvery":12,"height":3.1,"sag":0.4,"emit":"#ff9e4c"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-1_0"}},
+    {"id":"n_rm0001","kind":"box","name":"后厨瓷墙","parent":null,"transform":{"p":[-22.35,15,14],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[0.3,4.03,11],"color":"#387667","finish":"tile","roughness":0.23},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0002","kind":"box","name":"侧墙","parent":null,"transform":{"p":[-17.5,15,8.66],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[9.62,4.03,0.32],"color":"#e1b68d","finish":"plank","roughness":0.62},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0003","kind":"box","name":"侧墙","parent":null,"transform":{"p":[-17.5,15,19.34],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[9.62,4.03,0.32],"color":"#e1b68d","finish":"plank","roughness":0.62},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_1"}},
+    {"id":"n_rm0004","kind":"box","name":"店面檐口","parent":null,"transform":{"p":[-17.5,19,14],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[10.6,0.68,11.4],"color":"#522630","finish":"plank"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0005","kind":"box","name":"楼上旅舍","parent":null,"transform":{"p":[-17.58,19.68,14],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[9.75,10.8,10.85],"color":"#ed977a","finish":"windows"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0006","kind":"box","name":"屋顶压边","parent":null,"transform":{"p":[-17.58,30.48,14],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[10.2,0.25,11.3],"color":"#ffe9cc"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0007","kind":"arch","name":"红白帆布雨篷","parent":null,"transform":{"p":[-11.1,14.8,14],"r":[0,90,0],"s":[1,1,1]},"params":{"preset":"awning","width":10.8,"depth":2.8,"height":3.42,"roofStyle":"striped","litWindows":false,"palette":{"main":"#c58150","trim":"#673449","roof":"#cf3031","stripe":"#ffe0b0"}},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-1_0"}},
+    {"id":"n_rm0008","kind":"asset","name":"临街外带窗口","parent":null,"transform":{"p":[-12.65,15.02,10.5],"r":[0,90,0],"s":[1,1,1]},"params":{"asset":"kaykit-restaurant/wall_orderwindow_decorated"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-1_0"}},
+    {"id":"n_rm0009","kind":"asset","name":"临街木窗","parent":null,"transform":{"p":[-12.65,15.02,17.5],"r":[0,90,0],"s":[1,1,1]},"params":{"asset":"kaykit-restaurant/wall_window_open"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-1_1"}},
+    {"id":"n_rm0010","kind":"box","name":"门楣","parent":null,"transform":{"p":[-12.68,17.54,14],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[0.48,1.48,3],"color":"#70303e","finish":"plank"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-1_0"}},
+    {"id":"n_rm0011","kind":"box","name":"吧台柜体","parent":null,"transform":{"p":[-18.2,15.02,14],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[0.78,0.94,6.9],"color":"#6b2725","finish":"plank"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0012","kind":"box","name":"榉木吧台","parent":null,"transform":{"p":[-18.12,15.96,14],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[1.16,0.12,7.1],"color":"#dc8a47","finish":"plank","roughness":0.31},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0013","kind":"box","name":"热汤面","parent":null,"transform":{"p":[-17.975,16.08,14.99],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[0.75,0.33,0.75],"color":"#902c1e","pack":{"format":"nc-assembly/1","materials":[{"color":"#902c1e","roughness":0.23,"clearcoat":0.56},{"color":"#fff2c5","roughness":0.25,"clearcoat":0.42},{"color":"#e88422","roughness":0.16,"clearcoat":0.76}],"parts":[
+      {"form":"lathe","slot":0,"segments":40,"points":[[0,0],[0.112,0],[0.114,0.026],[0.147,0.037],[0.223,0.101],[0.273,0.179],[0.289,0.226],[0.281,0.236],[0.265,0.233],[0.246,0.181],[0.228,0.142],[0,0.132]],"copies":[{"p":[0,0,0]}]},
+      {"form":"lathe","slot":1,"segments":40,"points":[[0.276,0.19],[0.284,0.201],[0.286,0.211]],"copies":[{"p":[0,0,0]}]},
+      {"form":"lathe","slot":1,"segments":40,"points":[[0.29,0.226],[0.29,0.23],[0.282,0.238],[0.264,0.235],[0.253,0.209]],"copies":[{"p":[0,0,0]}]},
+      {"form":"lathe","slot":2,"segments":40,"points":[[0,0.207],[0.26,0.207],[0.26,0.21],[0,0.21]],"copies":[{"p":[0,0,0]}]},
+      {"form":"lathe","slot":1,"segments":20,"points":[[0,0],[0.069,0],[0.064,0.015],[0.052,0.021],[0,0.024]],"copies":[{"p":[0.1,0.209,-0.07]},{"p":[-0.06,0.209,-0.12]}]},
+      {"form":"lathe","slot":2,"segments":16,"points":[[0,0],[0.038,0],[0.034,0.01],[0.021,0.014],[0,0.015]],"copies":[{"p":[0.109,0.23,-0.07]},{"p":[-0.061,0.23,-0.115]}]},
+      {"form":"rail","slot":1,"segments":8,"radius":0.006,"points":[[-0.17,0,0.004],[-0.12,0.002,0.03],[-0.063,0.001,-0.019],[-0.022,0.006,0.006],[0.04,0.007,0.025],[0.102,0.002,-0.01],[0.14,0,0.01]],"copies":[{"p":[-0.02,0.213,0.067]},{"p":[0.013,0.214,0.098]},{"p":[0.026,0.213,0.032]},{"p":[0.033,0.214,0.127]}]},
+      {"form":"block","slot":0,"size":[0.036,0.009,0.024],"copies":[{"p":[-0.17,0.216,-0.025],"yaw":17},{"p":[-0.14,0.218,-0.068],"yaw":-20},{"p":[0.18,0.219,0.022],"yaw":35},{"p":[0.09,0.218,0.16],"yaw":31}]},
+      {"form":"block","slot":0,"size":[0.676,0.018,0.017],"copies":[{"p":[0.003,0.247,0.044],"yaw":-22},{"p":[-0.012,0.247,0.086],"yaw":-22}]},
+      {"form":"block","slot":1,"size":[0.034,0.019,0.018],"copies":[{"p":[0.251,0.247,0.144],"yaw":-22},{"p":[0.236,0.247,0.186],"yaw":-22}]}
+    ]}},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0","behaviors":[{"type":"reaction","when":"near","actor":"walk","radius":2.65,"hold":1.2,"turn":54,"emit":"serve","note":76}]}},
+    {"id":"n_rm0014","kind":"fx","name":"汤面热气","parent":null,"transform":{"p":[-17.975,16.275,14.99],"r":[0,0,0],"s":[1,1,1]},"params":{"preset":"steam","radius":0.2,"height":0.64,"count":20,"color":"#ffead2","intensity":1.22,"seed":417},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0","behaviors":[{"type":"reaction","listen":"w_sunset_ramen/serve","lift":0.065}]}},
+    {"id":"n_rm0015","kind":"box","name":"调料与筷筒","parent":null,"transform":{"p":[-18.16,16.08,16.45],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[0.49,0.58,1.04],"color":"#773421","pack":{"format":"nc-assembly/1","materials":[{"color":"#773421","roughness":0.28,"clearcoat":0.42},{"color":"#fff0c6","roughness":0.27,"clearcoat":0.63}],"parts":[
+      {"form":"block","slot":0,"size":[0.48,0.037,1.02],"copies":[{"p":[0,0.0185,0]}]},
+      {"form":"block","slot":0,"size":[0.024,0.034,1.02],"copies":[{"p":[-0.225,0.052,0]},{"p":[0.225,0.052,0]}]},
+      {"form":"block","slot":0,"size":[0.432,0.034,0.024],"copies":[{"p":[0,0.052,-0.494]},{"p":[0,0.052,0.494]}]},
+      {"form":"lathe","slot":1,"segments":24,"points":[[0,0],[0.065,0],[0.087,0.025],[0.102,0.146],[0.094,0.194],[0.042,0.222],[0.04,0.275],[0,0.275]],"copies":[{"p":[0.029,0.037,-0.109]},{"p":[0.029,0.037,0.136]}]},
+      {"form":"lathe","slot":0,"segments":20,"points":[[0,0],[0.044,0],[0.041,0.042],[0,0.045]],"copies":[{"p":[0.029,0.3,-0.109]},{"p":[0.029,0.3,0.136]}]},
+      {"form":"lathe","slot":0,"segments":20,"points":[[0.1,0],[0.103,0.031]],"copies":[{"p":[0.029,0.157,-0.109]},{"p":[0.029,0.157,0.136]}]},
+      {"form":"lathe","slot":1,"segments":22,"points":[[0,0],[0.092,0],[0.099,0.239],[0.091,0.244],[0.079,0.24],[0.072,0.196],[0,0.195]],"copies":[{"p":[-0.052,0.037,0.362]}]},
+      {"form":"block","slot":0,"size":[0.014,0.332,0.014],"copies":[{"p":[-0.021,0.399,0.362]},{"p":[-0.06452,0.402,0.39253],"yaw":15},{"p":[-0.07692,0.405,0.33742],"yaw":30},{"p":[-0.01797,0.399,0.34748],"yaw":45},{"p":[-0.05145,0.402,0.401],"yaw":60},{"p":[-0.09015,0.405,0.34697],"yaw":75},{"p":[-0.02224,0.399,0.33096],"yaw":90},{"p":[-0.03377,0.402,0.40314],"yaw":105},{"p":[-0.09898,0.405,0.36331],"yaw":120},{"p":[-0.03468,0.399,0.31616],"yaw":135},{"p":[-0.0147,0.402,0.39678],"yaw":150},{"p":[-0.10015,0.405,0.38415],"yaw":165}]},
+      {"form":"lathe","slot":1,"segments":22,"points":[[0,0],[0.09,0],[0.122,0.08],[0.117,0.138],[0,0.14]],"copies":[{"p":[0.022,0.037,-0.348]}]},
+      {"form":"lathe","slot":0,"segments":22,"points":[[0,0],[0.122,0],[0.11,0.024],[0.035,0.04],[0.028,0.067],[0,0.069]],"copies":[{"p":[0.022,0.174,-0.348]}]}
+    ]}},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_1"}},
+    {"id":"n_rm0016","kind":"asset","name":"高脚圆凳","parent":null,"transform":{"p":[-17.02,15.02,12.27],"r":[0,0,0],"s":[0.84,1.33,0.84]},"params":{"asset":"kaykit-restaurant/chair_stool"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0017","kind":"asset","name":"高脚圆凳","parent":null,"transform":{"p":[-17.02,15.02,16.12],"r":[0,0,0],"s":[0.84,1.33,0.84]},"params":{"asset":"kaykit-restaurant/chair_stool"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_1"}},
+    {"id":"n_rm0018","kind":"asset","name":"炖汤炉","parent":null,"transform":{"p":[-21.12,15.02,14.02],"r":[0,90,0],"s":[1,1,0.9]},"params":{"asset":"kaykit-restaurant/stove_multi_decorated"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0019","kind":"asset","name":"洗菜池","parent":null,"transform":{"p":[-21.19,15.02,16.07],"r":[0,90,0],"s":[1,1,1]},"params":{"asset":"kaykit-restaurant/kitchencounter_sink"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_1"}},
+    {"id":"n_rm0020","kind":"box","name":"后厨挂饰与碗架","parent":null,"transform":{"p":[-21.91,16.835,16.03],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[0.61,1.94,5.92],"color":"#613029","pack":{"format":"nc-assembly/1","materials":[{"color":"#613029","roughness":0.4,"clearcoat":0},{"color":"#fbe7ad","roughness":0.27,"clearcoat":0.35}],"parts":[
+      {"form":"block","slot":0,"size":[0.59,0.088,5.9],"copies":[{"p":[0,0.151,0]}]},
+      {"form":"block","slot":0,"size":[0.14,0.142,5.9],"copies":[{"p":[-0.204,1.755,0]}]},
+      {"form":"block","slot":0,"size":[0.29,0.12,0.121],"copies":[{"p":[-0.125,0.061,-2.6]},{"p":[-0.125,0.061,-0.8]},{"p":[-0.125,0.061,1.1]},{"p":[-0.125,0.061,2.6]}]},
+      {"form":"block","slot":0,"size":[0.04,0.21,0.042],"copies":[{"p":[-0.173,1.635,-2.2]},{"p":[-0.173,1.635,-1.42]},{"p":[-0.173,1.635,-0.64]},{"p":[-0.173,1.635,0.14]},{"p":[-0.173,1.635,0.92]},{"p":[-0.173,1.635,1.7]},{"p":[-0.173,1.635,2.48]}]},
+      {"form":"block","slot":1,"size":[0.084,0.798,0.502],"copies":[{"p":[-0.17,1.169,-2.2]},{"p":[-0.17,1.169,-1.42]},{"p":[-0.17,1.169,-0.64]},{"p":[-0.17,1.169,0.14]},{"p":[-0.17,1.169,0.92]},{"p":[-0.17,1.169,1.7]},{"p":[-0.17,1.169,2.48]}]},
+      {"form":"block","slot":0,"size":[0.026,0.027,0.438],"copies":[{"p":[-0.12,0.835,-2.2]},{"p":[-0.12,0.835,-1.42]},{"p":[-0.12,0.835,-0.64]},{"p":[-0.12,0.835,0.14]},{"p":[-0.12,0.835,0.92]},{"p":[-0.12,0.835,1.7]},{"p":[-0.12,0.835,2.48]},{"p":[-0.12,1.505,-2.2]},{"p":[-0.12,1.505,-1.42]},{"p":[-0.12,1.505,-0.64]},{"p":[-0.12,1.505,0.14]},{"p":[-0.12,1.505,0.92]},{"p":[-0.12,1.505,1.7]},{"p":[-0.12,1.505,2.48]}]},
+      {"form":"rail","slot":0,"segments":8,"radius":0.021,"points":[[0,0,-0.174],[0,-0.075,-0.121],[0,-0.12,-0.064],[0,-0.12,0.064],[0,-0.075,0.121],[0,0,0.174]],"copies":[{"p":[-0.112,1.19,-2.2]},{"p":[-0.112,1.19,-1.42]},{"p":[-0.112,1.19,-0.64]},{"p":[-0.112,1.19,0.14]},{"p":[-0.112,1.19,0.92]},{"p":[-0.112,1.19,1.7]},{"p":[-0.112,1.19,2.48]}]},
+      {"form":"block","slot":0,"size":[0.025,0.026,0.395],"copies":[{"p":[-0.108,1.21,-2.2]},{"p":[-0.108,1.21,-1.42]},{"p":[-0.108,1.21,-0.64]},{"p":[-0.108,1.21,0.14]},{"p":[-0.108,1.21,0.92]},{"p":[-0.108,1.21,1.7]},{"p":[-0.108,1.21,2.48]}]},
+      {"form":"rail","slot":0,"segments":8,"radius":0.015,"points":[[0,0,-0.022],[0,0.057,0.006],[0,0.106,-0.02],[0,0.158,0.005]],"copies":[{"p":[-0.11,1.268,-2.2]},{"p":[-0.11,1.268,-1.42]},{"p":[-0.11,1.268,-0.64]},{"p":[-0.11,1.268,0.14]},{"p":[-0.11,1.268,0.92]},{"p":[-0.11,1.268,1.7]},{"p":[-0.11,1.268,2.48]},{"p":[-0.11,1.268,-2.09]},{"p":[-0.11,1.268,-1.31]},{"p":[-0.11,1.268,-0.53]},{"p":[-0.11,1.268,0.25]},{"p":[-0.11,1.268,1.03]},{"p":[-0.11,1.268,1.81]},{"p":[-0.11,1.268,2.59]}]},
+      {"form":"lathe","slot":1,"segments":20,"points":[[0,0],[0.091,0],[0.1,0.027],[0.178,0.07],[0.214,0.145],[0.209,0.159],[0.191,0.154],[0.166,0.096],[0,0.044]],"copies":[{"p":[0.022,0.195,-2.25]},{"p":[0.022,0.254,-2.25]},{"p":[0.022,0.195,-1.61]},{"p":[0.022,0.254,-1.61]},{"p":[0.022,0.313,-1.61]},{"p":[0.022,0.195,-0.97]},{"p":[0.022,0.254,-0.97]},{"p":[0.022,0.313,-0.97]},{"p":[0.022,0.372,-0.97]},{"p":[0.022,0.195,0.12]},{"p":[0.022,0.254,0.12]},{"p":[0.022,0.195,0.75]},{"p":[0.022,0.254,0.75]},{"p":[0.022,0.313,0.75]},{"p":[0.022,0.195,1.37]},{"p":[0.022,0.254,1.37]},{"p":[0.022,0.313,1.37]},{"p":[0.022,0.372,1.37]},{"p":[0.022,0.195,2]},{"p":[0.022,0.254,2]}]}
+    ]}},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_1"}},
+    {"id":"n_rm0021","kind":"asset","name":"露台餐椅","parent":null,"transform":{"p":[-10.93,15.02,16.11],"r":[0,0,0],"s":[1,1,1]},"params":{"asset":"kaykit-restaurant/chair_A"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-1_1"}},
+    {"id":"n_rm0022","kind":"asset","name":"露台热汤面","parent":null,"transform":{"p":[-10.87,15.88,17.18],"r":[0,0,0],"s":[0.52,0.6,0.52]},"params":{"asset":"kaykit-restaurant/food_stew"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-1_1"}},
+    {"id":"n_rm0023","kind":"lamp","name":"吧台暖灯","parent":null,"transform":{"p":[-18.2,19,16.16],"r":[180,0,0],"s":[1,1,1]},"params":{"color":"#ffae52","intensity":23,"distance":7,"height":0.94},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_1"}},
+    {"id":"n_rm0024","kind":"lamp","name":"外带窗灯","parent":null,"transform":{"p":[-16.99,19,11.93],"r":[180,0,0],"s":[1,1,1]},"params":{"color":"#ff9e42","intensity":24,"distance":8,"height":0.94},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_rm0025","kind":"asset","name":"配菜台","parent":null,"transform":{"p":[-21.12,15.02,11.98],"r":[0,90,0],"s":[1,1,0.9]},"params":{"asset":"kaykit-restaurant/kitchencounter_straight_A_decorated"},"overrides":{},"meta":{"workId":"w_sunset_ramen","parcelId":"p_-2_0"}},
+    {"id":"n_st0002","kind":"path","name":"栈桥灯串","parent":null,"transform":{"p":[18,15,-4],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"string_lights","points":[[-10,0],[5,1],[6,6]],"drape":false,"spacing":1.1,"postEvery":5,"height":3.5,"sag":0.46,"emit":"#ffb46c"},"overrides":{}},
+    {"id":"n_st0003","kind":"path","name":"观景台路灯","parent":null,"transform":{"p":[-28,15,-56],"r":[0,0,0],"s":[1,1,1]},"params":{"style":"string_lights","points":[[-2,0],[6,-1],[12,2]],"drape":false,"spacing":1,"postEvery":6,"height":3.9,"sag":0.6,"emit":"#ffad58"},"overrides":{}},
+    {"id":"n_rp0001","kind":"box","name":"飞跃跳台安全边线","parent":null,"transform":{"p":[-3.66,15.917,-23.91],"r":[12,0,0],"s":[1,1,1]},"params":{"size":[0.16,0.046,8.46],"color":"#29e1ff"},"overrides":{"emit":{"color":"#29e1ff","intensity":1.55}}},
+    {"id":"n_rp0003","kind":"box","name":"飞跃跳台安全边线","parent":null,"transform":{"p":[3.66,15.917,-23.91],"r":[12,0,0],"s":[1,1,1]},"params":{"size":[0.16,0.046,8.46],"color":"#fe357e"},"overrides":{"emit":{"color":"#fe357e","intensity":1.55}}},
+    {"id":"n_tw001a","kind":"box","name":"海湾公寓 1","parent":null,"transform":{"p":[-20,15,-135],"r":[0,0,0],"s":[1,2.05,1]},"params":{"size":[13,19,13],"color":"#b8a6a6","finish":"windows"},"overrides":{}},
+    {"id":"n_tw002a","kind":"box","name":"海湾公寓 2","parent":null,"transform":{"p":[-35,15,-148],"r":[0,0,0],"s":[1,2.85,1]},"params":{"size":[14,19,16],"color":"#acabbf","finish":"windows"},"overrides":{}},
+    {"id":"n_tw002b","kind":"box","name":"屋顶退台 2","parent":null,"transform":{"p":[-35,69.15,-148],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11,4,12],"color":"#acabbf","finish":"windows"},"overrides":{}},
+    {"id":"n_tw003a","kind":"box","name":"海湾公寓 3","parent":null,"transform":{"p":[-58,15,-135],"r":[0,0,0],"s":[1,1.75,1]},"params":{"size":[14,19,18],"color":"#c88971","finish":"windows"},"overrides":{}},
+    {"id":"n_tw003b","kind":"box","name":"屋顶退台 3","parent":null,"transform":{"p":[-58,48.25,-135],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11,4,14],"color":"#c88971","finish":"windows"},"overrides":{}},
+    {"id":"n_tw004a","kind":"box","name":"海湾公寓 4","parent":null,"transform":{"p":[-40,15,-121],"r":[0,0,0],"s":[1,1.45,1]},"params":{"size":[14,19,13],"color":"#c68772","finish":"windows"},"overrides":{}},
+    {"id":"n_tw005a","kind":"box","name":"海湾公寓 5","parent":null,"transform":{"p":[-76,15,-119],"r":[0,0,0],"s":[1,2.8,1]},"params":{"size":[12,19,15],"color":"#adc2c2","finish":"windows"},"overrides":{}},
+    {"id":"n_tw005b","kind":"box","name":"屋顶退台 5","parent":null,"transform":{"p":[-76,68.2,-119],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[9,4,11],"color":"#adc2c2","finish":"windows"},"overrides":{}},
+    {"id":"n_tw006a","kind":"box","name":"海湾公寓 6","parent":null,"transform":{"p":[-96,15,-132],"r":[0,0,0],"s":[1,1.69,1]},"params":{"size":[16,19,15],"color":"#caaea5","finish":"windows"},"overrides":{}},
+    {"id":"n_tw006b","kind":"box","name":"屋顶退台 6","parent":null,"transform":{"p":[-96,47.11,-132],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[13,4,11],"color":"#caaea5","finish":"windows"},"overrides":{}},
+    {"id":"n_tw007a","kind":"box","name":"海湾公寓 7","parent":null,"transform":{"p":[-109,15,-117],"r":[0,0,0],"s":[1,2.1,1]},"params":{"size":[10,19,16],"color":"#c9927d","finish":"windows"},"overrides":{}},
+    {"id":"n_tw008a","kind":"box","name":"海湾公寓 8","parent":null,"transform":{"p":[87,15,-111],"r":[0,0,0],"s":[1,1.23,1]},"params":{"size":[11,19,14],"color":"#d6947b","finish":"windows"},"overrides":{}},
+    {"id":"n_tw008b","kind":"box","name":"屋顶退台 8","parent":null,"transform":{"p":[87,38.370000000000005,-111],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[8,4,10],"color":"#d6947b","finish":"windows"},"overrides":{}},
+    {"id":"n_tw009a","kind":"box","name":"海湾公寓 9","parent":null,"transform":{"p":[103,15,-123],"r":[0,0,0],"s":[1,2.52,1]},"params":{"size":[15,19,16],"color":"#d3a694","finish":"windows"},"overrides":{}},
+    {"id":"n_tw009b","kind":"box","name":"屋顶退台 9","parent":null,"transform":{"p":[103,62.88,-123],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[12,4,12],"color":"#d3a694","finish":"windows"},"overrides":{}},
+    {"id":"n_tw010a","kind":"box","name":"海湾公寓 10","parent":null,"transform":{"p":[115,15,-110],"r":[0,0,0],"s":[1,1.65,1]},"params":{"size":[10,19,14],"color":"#8f9cbb","finish":"windows"},"overrides":{}},
+    {"id":"n_tw011a","kind":"box","name":"海湾公寓 11","parent":null,"transform":{"p":[131,15,-91],"r":[0,0,0],"s":[1,1.24,1]},"params":{"size":[15,19,13],"color":"#917e92","finish":"windows"},"overrides":{}},
+    {"id":"n_tw011b","kind":"box","name":"屋顶退台 11","parent":null,"transform":{"p":[131,38.56,-91],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[12,4,9],"color":"#917e92","finish":"windows"},"overrides":{}},
+    {"id":"n_tw012a","kind":"box","name":"海湾公寓 12","parent":null,"transform":{"p":[151,15,-81],"r":[0,0,0],"s":[1,2.23,1]},"params":{"size":[14,19,15],"color":"#d9b387","finish":"windows"},"overrides":{}},
+    {"id":"n_tw012b","kind":"box","name":"屋顶退台 12","parent":null,"transform":{"p":[151,57.37,-81],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11,4,11],"color":"#d9b387","finish":"windows"},"overrides":{}},
+    {"id":"n_tw013a","kind":"box","name":"海湾公寓 13","parent":null,"transform":{"p":[145,15,-62],"r":[0,0,0],"s":[1,1.5,1]},"params":{"size":[16,19,16],"color":"#cf8576","finish":"windows"},"overrides":{}},
+    {"id":"n_tw014a","kind":"box","name":"海湾公寓 14","parent":null,"transform":{"p":[110,15,37],"r":[0,0,0],"s":[1,1.31,1]},"params":{"size":[11,19,14],"color":"#77b4bb","finish":"windows"},"overrides":{}},
+    {"id":"n_tw014b","kind":"box","name":"屋顶退台 14","parent":null,"transform":{"p":[110,39.89,37],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[8,4,10],"color":"#77b4bb","finish":"windows"},"overrides":{}},
+    {"id":"n_tw015a","kind":"box","name":"海湾公寓 15","parent":null,"transform":{"p":[132,15,24],"r":[0,0,0],"s":[1,2.5,1]},"params":{"size":[16,19,16],"color":"#a1a2b2","finish":"windows"},"overrides":{}},
+    {"id":"n_tw015b","kind":"box","name":"屋顶退台 15","parent":null,"transform":{"p":[132,62.5,24],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[13,4,12],"color":"#a1a2b2","finish":"windows"},"overrides":{}},
+    {"id":"n_tw016a","kind":"box","name":"海湾公寓 16","parent":null,"transform":{"p":[127,15,53],"r":[0,0,0],"s":[1,1.85,1]},"params":{"size":[14,19,13],"color":"#d88977","finish":"windows"},"overrides":{}},
+    {"id":"n_tw017a","kind":"box","name":"海湾公寓 17","parent":null,"transform":{"p":[115,15,68],"r":[0,0,0],"s":[1,1.1,1]},"params":{"size":[16,19,14],"color":"#b4a795","finish":"windows"},"overrides":{}},
+    {"id":"n_tw017b","kind":"box","name":"屋顶退台 17","parent":null,"transform":{"p":[115,35.9,68],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[13,4,10],"color":"#b4a795","finish":"windows"},"overrides":{}},
+    {"id":"n_tw018a","kind":"box","name":"海湾公寓 18","parent":null,"transform":{"p":[-24,15,130],"r":[0,0,0],"s":[1,1.74,1]},"params":{"size":[16,19,16],"color":"#af7475","finish":"windows"},"overrides":{}},
+    {"id":"n_tw018b","kind":"box","name":"屋顶退台 18","parent":null,"transform":{"p":[-24,48.06,130],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[13,4,12],"color":"#af7475","finish":"windows"},"overrides":{}},
+    {"id":"n_tw019a","kind":"box","name":"海湾公寓 19","parent":null,"transform":{"p":[-42,15,135],"r":[0,0,0],"s":[1,2.72,1]},"params":{"size":[14,19,14],"color":"#a9b3b3","finish":"windows"},"overrides":{}},
+    {"id":"n_tw020a","kind":"box","name":"海湾公寓 20","parent":null,"transform":{"p":[-78,15,22],"r":[0,0,0],"s":[1,1.3,1]},"params":{"size":[15,19,15],"color":"#c98572","finish":"windows"},"overrides":{}},
+    {"id":"n_tw020b","kind":"box","name":"屋顶退台 20","parent":null,"transform":{"p":[-78,39.7,22],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[12,4,11],"color":"#c98572","finish":"windows"},"overrides":{}},
+    {"id":"n_tw021a","kind":"box","name":"海湾公寓 21","parent":null,"transform":{"p":[-67,15,-25],"r":[0,0,0],"s":[1,1.62,1]},"params":{"size":[11,19,16],"color":"#c0b1ac","finish":"windows"},"overrides":{}},
+    {"id":"n_tw021b","kind":"box","name":"屋顶退台 21","parent":null,"transform":{"p":[-67,45.78,-25],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[8,4,12],"color":"#c0b1ac","finish":"windows"},"overrides":{}},
+    {"id":"n_tw022a","kind":"box","name":"海湾公寓 22","parent":null,"transform":{"p":[-78,15,-10],"r":[0,0,0],"s":[1,1.21,1]},"params":{"size":[12,19,11],"color":"#79a4ad","finish":"windows"},"overrides":{}},
+    {"id":"n_bl000a","kind":"box","name":"沿街公寓 1","parent":null,"transform":{"p":[-29,15,15],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11,16,13],"color":"#df875e","finish":"windows"},"overrides":{}},
+    {"id":"n_bl001a","kind":"box","name":"沿街公寓 2","parent":null,"transform":{"p":[-28,15,-7],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11,18,12],"color":"#58a6ac","finish":"windows"},"overrides":{}},
+    {"id":"n_bl001b","kind":"box","name":"遮阳檐 2","parent":null,"transform":{"p":[-28,33,-7],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11.7,0.23,12.7],"color":"#ffe5cc"},"overrides":{}},
+    {"id":"n_bl002a","kind":"box","name":"沿街公寓 3","parent":null,"transform":{"p":[-31,15,-26],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[13,12,14],"color":"#eda89c","finish":"windows"},"overrides":{}},
+    {"id":"n_bl002b","kind":"box","name":"遮阳檐 3","parent":null,"transform":{"p":[-31,27,-26],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[13.7,0.23,14.7],"color":"#ffe5cc"},"overrides":{}},
+    {"id":"n_bl003a","kind":"box","name":"沿街公寓 4","parent":null,"transform":{"p":[-17,15,-38],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11,9,12],"color":"#edb575","finish":"windows"},"overrides":{}},
+    {"id":"n_bl003b","kind":"box","name":"遮阳檐 4","parent":null,"transform":{"p":[-17,24,-38],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11.7,0.23,12.7],"color":"#ffe5cc"},"overrides":{}},
+    {"id":"n_bl004a","kind":"box","name":"沿街公寓 5","parent":null,"transform":{"p":[-16,15,31],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[12,10,12],"color":"#5b9c99","finish":"windows"},"overrides":{}},
+    {"id":"n_bl004b","kind":"box","name":"遮阳檐 5","parent":null,"transform":{"p":[-16,25,31],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[12.7,0.23,12.7],"color":"#ffe5cc"},"overrides":{}},
+    {"id":"n_bl005a","kind":"box","name":"沿街公寓 6","parent":null,"transform":{"p":[-31,15,34],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11,14,11],"color":"#c96968","finish":"windows"},"overrides":{}},
+    {"id":"n_bl006a","kind":"box","name":"沿街公寓 7","parent":null,"transform":{"p":[-58,15,13],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[11,9,13],"color":"#73a9b7","finish":"windows"},"overrides":{}},
+    {"id":"n_bl007a","kind":"box","name":"沿街公寓 8","parent":null,"transform":{"p":[-57,15,-9],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[10,13,12],"color":"#cf8a65","finish":"windows"},"overrides":{}},
+    {"id":"n_bl007b","kind":"box","name":"遮阳檐 8","parent":null,"transform":{"p":[-57,28,-9],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[10.7,0.23,12.7],"color":"#ffe5cc"},"overrides":{}},
+    {"id":"n_arcade_w","kind":"box","name":"沿街公寓 8","parent":null,"transform":{"p":[-51.09,15,-9],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[1.86,9,11.8],"color":"#fbe3ba","pack":{"format":"nc-assembly/1","materials":[{"color":"#fbe3ba"},{"color":"#c7343b"},{"color":"#194658","roughness":0.16,"clearcoat":0.58},{"color":"#ffc465","emit":1.15},{"color":"#286357"}],"parts":[{"form":"block","size":[0.1,2.98,11.62],"slot":2,"copies":[{"p":[-0.855,1.49,0]}]},{"form":"block","size":[0.18,0.57,11.66],"slot":4,"copies":[{"p":[-0.812,0.285,0]}]},{"form":"block","size":[0.18,3.05,0.15],"slot":0,"copies":[{"p":[-0.78,1.525,-5.72]},{"p":[-0.78,1.525,-4]},{"p":[-0.78,1.525,-2.3]},{"p":[-0.78,1.525,-0.92]},{"p":[-0.78,1.525,0.92]},{"p":[-0.78,1.525,2.3]},{"p":[-0.78,1.525,4]},{"p":[-0.78,1.525,5.72]}]},{"form":"block","size":[0.15,0.1,11.65],"slot":0,"copies":[{"p":[-0.78,2.34,0]}]},{"form":"block","size":[0.12,0.39,11.36],"slot":3,"copies":[{"p":[-0.8,2.62,0]}]},{"form":"block","size":[0.16,2.8,0.07],"slot":4,"copies":[{"p":[-0.76,1.4,0]}]},{"form":"block","size":[1.82,0.13,11.68],"slot":1,"copies":[{"p":[0,3.04,0]}]},{"form":"block","size":[1.81,0.09,0.64],"slot":0,"copies":[{"p":[0,3.15,-5.44]},{"p":[0,3.15,-4.16]},{"p":[0,3.15,-2.88]},{"p":[0,3.15,-1.6]},{"p":[0,3.15,-0.32]},{"p":[0,3.15,0.96]},{"p":[0,3.15,2.24]},{"p":[0,3.15,3.52]},{"p":[0,3.15,4.8]}]},{"form":"block","size":[0.12,0.39,0.64],"slot":0,"copies":[{"p":[0.85,2.84,-5.44]},{"p":[0.85,2.84,-4.16]},{"p":[0.85,2.84,-2.88]},{"p":[0.85,2.84,-1.6]},{"p":[0.85,2.84,-0.32]},{"p":[0.85,2.84,0.96]},{"p":[0.85,2.84,2.24]},{"p":[0.85,2.84,3.52]},{"p":[0.85,2.84,4.8]}]},{"form":"block","size":[1.81,0.09,0.64],"slot":1,"copies":[{"p":[0,3.15,-4.8]},{"p":[0,3.15,-3.52]},{"p":[0,3.15,-2.24]},{"p":[0,3.15,-0.96]},{"p":[0,3.15,0.32]},{"p":[0,3.15,1.6]},{"p":[0,3.15,2.88]},{"p":[0,3.15,4.16]},{"p":[0,3.15,5.44]}]},{"form":"block","size":[0.12,0.39,0.64],"slot":1,"copies":[{"p":[0.85,2.84,-4.8]},{"p":[0.85,2.84,-3.52]},{"p":[0.85,2.84,-2.24]},{"p":[0.85,2.84,-0.96]},{"p":[0.85,2.84,0.32]},{"p":[0.85,2.84,1.6]},{"p":[0.85,2.84,2.88]},{"p":[0.85,2.84,4.16]},{"p":[0.85,2.84,5.44]}]},{"form":"lathe","segments":10,"points":[[0.18,0],[0.18,0.24],[0.105,0.34],[0.085,2.48],[0.16,2.61],[0.16,2.98]],"slot":0,"copies":[{"p":[0.59,0,-5.53]},{"p":[0.59,0,-1.4]},{"p":[0.59,0,1.4]},{"p":[0.59,0,5.53]}]},{"form":"lathe","segments":12,"points":[[0,0],[0.16,0.06],[0.21,0.22],[0.16,0.38],[0.06,0.45],[0.035,0.45],[0.035,0.78]],"slot":3,"copies":[{"p":[0.19,2.2,-3.38]},{"p":[0.19,2.2,0]},{"p":[0.19,2.2,3.38]}]},{"form":"block","size":[1.3,0.19,4.26],"slot":0,"copies":[{"p":[-0.27,3.24,-3.42]},{"p":[-0.27,3.24,3.42]},{"p":[-0.27,6.78,-3.42]},{"p":[-0.27,6.78,3.42]}]},{"form":"block","size":[0.21,0.44,4.22],"slot":4,"copies":[{"p":[0.275,3.55,-3.42]},{"p":[0.275,3.55,3.42]},{"p":[0.275,7.09,-3.42]},{"p":[0.275,7.09,3.42]}]},{"form":"block","size":[0.14,0.094,4.24],"slot":0,"copies":[{"p":[0.28,4.2,-3.42]},{"p":[0.28,4.2,3.42]},{"p":[0.28,7.74,-3.42]},{"p":[0.28,7.74,3.42]}]},{"form":"block","size":[0.065,0.43,0.065],"slot":4,"copies":[{"p":[0.28,3.97,-5.42]},{"p":[0.28,3.97,-4.42]},{"p":[0.28,3.97,-3.42]},{"p":[0.28,3.97,-2.42]},{"p":[0.28,3.97,-1.42]},{"p":[0.28,3.97,1.42]},{"p":[0.28,3.97,2.42]},{"p":[0.28,3.97,3.42]},{"p":[0.28,3.97,4.42]},{"p":[0.28,3.97,5.42]},{"p":[0.28,7.51,-5.42]},{"p":[0.28,7.51,-4.42]},{"p":[0.28,7.51,-3.42]},{"p":[0.28,7.51,-2.42]},{"p":[0.28,7.51,-1.42]},{"p":[0.28,7.51,1.42]},{"p":[0.28,7.51,2.42]},{"p":[0.28,7.51,3.42]},{"p":[0.28,7.51,4.42]},{"p":[0.28,7.51,5.42]}]}]}},"overrides":{}},
+    {"id":"n_portico_e","kind":"box","name":"沿街公寓 2","parent":null,"transform":{"p":[-34.98,15,-7],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[3.04,10,11.8],"color":"#f8ddae","pack":{"format":"nc-assembly/1","materials":[{"color":"#f8ddae"},{"color":"#17435a","clearcoat":0.67,"roughness":0.19},{"color":"#007f83"},{"color":"#ffd395","emit":1.04},{"color":"#b66742"}],"parts":[{"form":"block","size":[0.14,3.72,11.57],"slot":1,"copies":[{"p":[1.41,1.86,0]}]},{"form":"block","size":[0.21,0.39,11.65],"slot":0,"copies":[{"p":[1.36,0.195,0]}]},{"form":"block","size":[0.35,3.72,0.2],"slot":2,"copies":[{"p":[1.31,1.86,-5.64]},{"p":[1.31,1.86,-3.88]},{"p":[1.31,1.86,-2]},{"p":[1.31,1.86,-1]},{"p":[1.31,1.86,1]},{"p":[1.31,1.86,2]},{"p":[1.31,1.86,3.88]},{"p":[1.31,1.86,5.64]}]},{"form":"block","size":[0.19,0.56,11.35],"slot":3,"copies":[{"p":[1.34,3.14,0]}]},{"form":"block","size":[0.26,0.12,11.6],"slot":4,"copies":[{"p":[1.33,2.72,0]}]},{"form":"block","size":[2.99,0.32,8.31],"slot":2,"copies":[{"p":[0,3.8,0]}]},{"form":"block","size":[2.86,0.1,8.13],"slot":0,"copies":[{"p":[0,4.01,0]}]},{"form":"block","size":[0.08,0.1,8.23],"slot":3,"copies":[{"p":[-1.48,3.84,0]}]},{"form":"block","size":[2.93,0.18,8.19],"slot":1,"copies":[{"p":[0,3.55,0]}]},{"form":"lathe","segments":12,"points":[[0.35,0],[0.35,0.27],[0.24,0.36],[0.19,3.05],[0.35,3.28],[0.35,3.46]],"slot":0,"copies":[{"p":[-1,0,-3.7]},{"p":[-1,0,-2.98]},{"p":[-1,0,2.98]},{"p":[-1,0,3.7]}]},{"form":"lathe","segments":12,"points":[[0,0],[0.22,0.08],[0.29,0.26],[0.22,0.46],[0.18,0.48],[0.02,0.49],[0.02,0.94]],"slot":3,"copies":[{"p":[-0.86,2.55,-2]},{"p":[-0.86,2.55,0]},{"p":[-0.86,2.55,2]}]},{"form":"block","size":[0.19,2.69,0.23],"slot":4,"copies":[{"p":[1.21,1.345,0]}]},{"form":"block","size":[0.77,5.51,1.19],"slot":2,"copies":[{"p":[1.13,6.8,0]}]},{"form":"block","size":[0.85,4.73,0.12],"slot":3,"copies":[{"p":[1.06,6.84,-0.38]},{"p":[1.06,6.84,0]},{"p":[1.06,6.84,0.38]}]},{"form":"block","size":[1.21,0.18,11.62],"slot":0,"copies":[{"p":[0.9,4.18,0]},{"p":[0.9,7.55,0]}]},{"form":"block","size":[0.13,0.68,11.62],"slot":2,"copies":[{"p":[0.37,4.56,0]},{"p":[0.37,7.93,0]}]},{"form":"block","size":[0.17,0.13,11.67],"slot":0,"copies":[{"p":[0.37,4.9,0]},{"p":[0.37,8.27,0]}]},{"form":"block","size":[0.12,0.68,0.16],"slot":4,"copies":[{"p":[0.29,4.56,-5.5]},{"p":[0.29,4.56,-4]},{"p":[0.29,4.56,-2.5]},{"p":[0.29,4.56,-1]},{"p":[0.29,4.56,1]},{"p":[0.29,4.56,2.5]},{"p":[0.29,4.56,4]},{"p":[0.29,4.56,5.5]},{"p":[0.29,7.93,-5.5]},{"p":[0.29,7.93,-4]},{"p":[0.29,7.93,-2.5]},{"p":[0.29,7.93,-1]},{"p":[0.29,7.93,1]},{"p":[0.29,7.93,2.5]},{"p":[0.29,7.93,4]},{"p":[0.29,7.93,5.5]}]}]}},"overrides":{}},
+    {"id":"n_grove_w","kind":"box","name":"海湾绿荫","parent":null,"transform":{"p":[-54.7,15,-23.9],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[8.5,8.5,13.9],"color":"#85553c","pack":{"format":"nc-assembly/1","materials":[{"color":"#85553c"},{"color":"#136357"},{"color":"#289865"},{"color":"#79b958"},{"color":"#dfbf8d"}],"parts":[{"form":"lathe","segments":10,"points":[[0.32,0],[0.215,0.4],[0.17,2.51],[0.092,4.71]],"slot":0,"copies":[{"p":[-0.9,0,-3.82],"scale":1.08},{"p":[1.8,0,0.73],"scale":0.78},{"p":[-0.96,0,3.74],"scale":0.89}]},{"form":"rail","segments":8,"radius":0.102,"points":[[0,2.1,0],[0.51,2.72,0.34],[1.12,3.55,0.51]],"slot":0,"copies":[{"p":[-0.9,0,-3.82],"scale":1.08},{"p":[1.8,0,0.73],"scale":0.78},{"p":[-0.96,0,3.74],"scale":0.89}]},{"form":"rail","segments":8,"radius":0.094,"points":[[0,2.85,0],[-0.62,3.46,-0.2],[-1.14,4.12,-0.49]],"slot":0,"copies":[{"p":[-0.9,0,-3.82],"scale":1.08},{"p":[1.8,0,0.73],"scale":0.78},{"p":[-0.96,0,3.74],"scale":0.89}]},{"form":"lathe","segments":9,"points":[[0,0],[0.91,0.08],[1.36,0.49],[1.55,1.32],[1.24,2.16],[0.66,2.61],[0,2.73]],"slot":1,"copies":[{"p":[0.1044,3.24,-3.3556],"scale":0.8856},{"p":[2.5254,2.34,1.0654],"scale":0.6396},{"p":[-0.1323,2.67,4.1227],"scale":0.7298},{"p":[-1.5912,3.6396,-4.2736],"scale":1.0368},{"p":[1.3008,2.6286,0.4024],"scale":0.7488},{"p":[-1.5296,2.9993,3.3662],"scale":0.8544}]},{"form":"lathe","segments":11,"points":[[0,0],[0.91,0.08],[1.36,0.49],[1.55,1.32],[1.24,2.16],[0.66,2.61],[0,2.73]],"slot":2,"copies":[{"p":[-1.9152,4.2012,-3.2908],"scale":0.8424},{"p":[1.0668,3.0342,1.1122],"scale":0.6084},{"p":[-1.7966,3.4621,4.1761],"scale":0.6942},{"p":[-0.2412,3.8988,-4.8028],"scale":0.9072},{"p":[2.2758,2.8158,0.0202],"scale":0.6552},{"p":[-0.4171,3.2129,2.9301],"scale":0.7476}]},{"form":"lathe","segments":10,"points":[[0,0],[0.91,0.08],[1.36,0.49],[1.55,1.32],[1.24,2.16],[0.66,2.61],[0,2.73]],"slot":3,"copies":[{"p":[-1.0404,5.0328,-3.8416],"scale":0.9936},{"p":[1.6986,3.6348,0.7144],"scale":0.7176},{"p":[-1.0757,4.1474,3.7222],"scale":0.8188}]},{"form":"lathe","segments":16,"points":[[1.1,0],[1.2,0.09],[1.2,0.31],[1.23,0.39],[1.22,0.46],[0,0.46]],"slot":4,"copies":[{"p":[-0.9,0,-3.82],"scale":1.08},{"p":[1.8,0,0.73],"scale":0.78},{"p":[-0.96,0,3.74],"scale":0.89}]},{"form":"lathe","segments":8,"points":[[0,0],[0.91,0.08],[1.36,0.49],[1.55,1.32],[1.24,2.16],[0.66,2.61],[0,2.73]],"slot":2,"copies":[{"p":[-0.36,0.4968,-3.3664],"scale":0.3024},{"p":[2.19,0.3588,1.0576],"scale":0.2184},{"p":[-0.515,0.4094,4.1138],"scale":0.2492},{"p":[-1.3752,0.4968,-3.3772],"scale":0.3348},{"p":[1.4568,0.3588,1.0498],"scale":0.2418},{"p":[-1.3516,0.4094,4.1049],"scale":0.2759},{"p":[-0.8568,0.4968,-4.4032],"scale":0.3456},{"p":[1.8312,0.3588,0.3088],"scale":0.2496},{"p":[-0.9244,0.4094,3.2594],"scale":0.2848}]},{"form":"block","size":[0.53,0.42,0.27],"slot":4,"copies":[{"p":[3.29,0.21,1.05]},{"p":[3.29,0.21,2.99]}]},{"form":"block","size":[0.17,0.087,2.54],"slot":0,"copies":[{"p":[3.096,0.46,2.02]},{"p":[3.29,0.46,2.02]},{"p":[3.484,0.46,2.02]}]},{"form":"block","size":[0.12,0.53,0.15],"slot":4,"copies":[{"p":[3.06,0.71,1.05]},{"p":[3.06,0.71,2.99]}]},{"form":"block","size":[0.08,0.2,2.52],"slot":0,"copies":[{"p":[3.12,0.7,2.02]},{"p":[3.12,0.94,2.02]}]}]}},"overrides":{}},
+    {"id":"n_grove_e","kind":"box","name":"海湾绿荫","parent":null,"transform":{"p":[-31.75,15,-42.1],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[8.5,8.5,13.9],"color":"#85553c","pack":{"format":"nc-assembly/1","materials":[{"color":"#85553c"},{"color":"#156751"},{"color":"#489644"},{"color":"#90b850"},{"color":"#dfbf8d"}],"parts":[{"form":"lathe","segments":10,"points":[[0.32,0],[0.215,0.4],[0.17,2.51],[0.092,4.71]],"slot":0,"copies":[{"p":[-1.35,0,-3.4],"scale":0.74},{"p":[0.98,0,-0.74],"scale":1.13},{"p":[-1.32,0,3.64],"scale":0.83}]},{"form":"rail","segments":8,"radius":0.102,"points":[[0,2.1,0],[0.51,2.72,0.34],[1.12,3.55,0.51]],"slot":0,"copies":[{"p":[-1.35,0,-3.4],"scale":0.74},{"p":[0.98,0,-0.74],"scale":1.13},{"p":[-1.32,0,3.64],"scale":0.83}]},{"form":"rail","segments":8,"radius":0.094,"points":[[0,2.85,0],[-0.62,3.46,-0.2],[-1.14,4.12,-0.49]],"slot":0,"copies":[{"p":[-1.35,0,-3.4],"scale":0.74},{"p":[0.98,0,-0.74],"scale":1.13},{"p":[-1.32,0,3.64],"scale":0.83}]},{"form":"lathe","segments":9,"points":[[0,0],[0.91,0.08],[1.36,0.49],[1.55,1.32],[1.24,2.16],[0.66,2.61],[0,2.73]],"slot":1,"copies":[{"p":[-0.6618,2.22,-3.0818],"scale":0.6068},{"p":[2.0309,3.39,-0.2541],"scale":0.9266},{"p":[-0.5481,2.49,3.9969],"scale":0.6806},{"p":[-1.8236,2.4938,-3.7108],"scale":0.7104},{"p":[0.2568,3.8081,-1.2146],"scale":1.0848},{"p":[-1.8512,2.7971,3.2914],"scale":0.7968}]},{"form":"lathe","segments":11,"points":[[0,0],[0.91,0.08],[1.36,0.49],[1.55,1.32],[1.24,2.16],[0.66,2.61],[0,2.73]],"slot":2,"copies":[{"p":[-2.0456,2.8786,-3.0374],"scale":0.5772},{"p":[-0.0822,4.3957,-0.1863],"scale":0.8814},{"p":[-2.1002,3.2287,4.0467],"scale":0.6474},{"p":[-0.8986,2.6714,-4.0734],"scale":0.6216},{"p":[1.6693,4.0793,-1.7683],"scale":0.9492},{"p":[-0.8137,2.9963,2.8847],"scale":0.6972}]},{"form":"lathe","segments":10,"points":[[0,0],[0.91,0.08],[1.36,0.49],[1.55,1.32],[1.24,2.16],[0.66,2.61],[0,2.73]],"slot":3,"copies":[{"p":[-1.4462,3.4484,-3.4148],"scale":0.6808},{"p":[0.8331,5.2658,-0.7626],"scale":1.0396},{"p":[-1.4279,3.8678,3.6234],"scale":0.7636}]},{"form":"lathe","segments":16,"points":[[1.1,0],[1.2,0.09],[1.2,0.31],[1.23,0.39],[1.22,0.46],[0,0.46]],"slot":4,"copies":[{"p":[-1.35,0,-3.4],"scale":0.74},{"p":[0.98,0,-0.74],"scale":1.13},{"p":[-1.32,0,3.64],"scale":0.83}]},{"form":"lathe","segments":8,"points":[[0,0],[0.91,0.08],[1.36,0.49],[1.55,1.32],[1.24,2.16],[0.66,2.61],[0,2.73]],"slot":2,"copies":[{"p":[-0.98,0.3404,-3.0892],"scale":0.2072},{"p":[1.545,0.5198,-0.2654],"scale":0.3164},{"p":[-0.905,0.3818,3.9886],"scale":0.2324},{"p":[-1.6756,0.3404,-3.0966],"scale":0.2294},{"p":[0.4828,0.5198,-0.2767],"scale":0.3503},{"p":[-1.6852,0.3818,3.9803],"scale":0.2573},{"p":[-1.3204,0.3404,-3.7996],"scale":0.2368},{"p":[1.0252,0.5198,-1.3502],"scale":0.3616},{"p":[-1.2868,0.3818,3.1918],"scale":0.2656}]},{"form":"block","size":[0.53,0.42,0.27],"slot":4,"copies":[{"p":[-3.29,0.21,-1.05]},{"p":[-3.29,0.21,-2.99]}]},{"form":"block","size":[0.17,0.087,2.54],"slot":0,"copies":[{"p":[-3.484,0.46,-2.02]},{"p":[-3.29,0.46,-2.02]},{"p":[-3.096,0.46,-2.02]}]},{"form":"block","size":[0.12,0.53,0.15],"slot":4,"copies":[{"p":[-3.06,0.71,-1.05]},{"p":[-3.06,0.71,-2.99]}]},{"form":"block","size":[0.08,0.2,2.52],"slot":0,"copies":[{"p":[-3.12,0.7,-2.02]},{"p":[-3.12,0.94,-2.02]}]}]}},"overrides":{}},
+    {"id":"n_pm0001","kind":"asset","name":"棕榈 7","parent":null,"transform":{"p":[-8.8,15,34],"r":[0,0,0],"s":[3.5,5.6,3.5]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0002","kind":"asset","name":"棕榈 8","parent":null,"transform":{"p":[-8.7,15,-35],"r":[0,25,0],"s":[3.9,6,3.9]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0003","kind":"asset","name":"棕榈 9","parent":null,"transform":{"p":[8.2,15,-34],"r":[0,50,0],"s":[4.3,6.4,4.3]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0004","kind":"asset","name":"棕榈 10","parent":null,"transform":{"p":[8.4,15,38],"r":[0,75,0],"s":[3.5,5.6,3.5]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0005","kind":"asset","name":"棕榈 11","parent":null,"transform":{"p":[-6.5,15,-68],"r":[0,100,0],"s":[3.9,6,3.9]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0006","kind":"asset","name":"棕榈 12","parent":null,"transform":{"p":[-34,15,-70],"r":[0,125,0],"s":[4.3,6.4,4.3]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0007","kind":"asset","name":"棕榈 13","parent":null,"transform":{"p":[-52,15,-33],"r":[0,150,0],"s":[3.5,5.6,3.5]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0008","kind":"asset","name":"棕榈 14","parent":null,"transform":{"p":[-52,15,33],"r":[0,175,0],"s":[3.9,6,3.9]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0009","kind":"asset","name":"棕榈 15","parent":null,"transform":{"p":[-8,15,69],"r":[0,20,0],"s":[4.3,6.4,4.3]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0010","kind":"asset","name":"棕榈 16","parent":null,"transform":{"p":[-35,15,70],"r":[0,45,0],"s":[3.5,5.6,3.5]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0011","kind":"asset","name":"棕榈 17","parent":null,"transform":{"p":[-20,15,47],"r":[0,70,0],"s":[3.9,6,3.9]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_pm0012","kind":"asset","name":"棕榈 18","parent":null,"transform":{"p":[-21,15,-46],"r":[0,95,0],"s":[4.3,6.4,4.3]},"params":{"asset":"kenney-nature/tree_palmDetailedTall"},"overrides":{}},
+    {"id":"n_lt0001","kind":"box","name":"观景灯座","parent":null,"transform":{"p":[18,15,-2],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[2,0.38,2],"color":"#385c73"},"overrides":{}},
+    {"id":"n_lt0002","kind":"box","name":"观景灯罩","parent":null,"transform":{"p":[18,17.2,-2],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[1.13,0.64,1.13],"color":"#fbd49c"},"overrides":{"emit":{"color":"#ffb051","intensity":1.6,"autoNight":true}}},
+    {"id":"n_lt0003","kind":"box","name":"观景灯檐","parent":null,"transform":{"p":[18,17.84,-2],"r":[0,0,0],"s":[1,1,1]},"params":{"size":[1.78,0.16,1.78],"color":"#385c73"},"overrides":{}}
   ]
 }

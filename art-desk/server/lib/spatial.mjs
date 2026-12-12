@@ -1,6 +1,5 @@
-export const CHUNK_SIZE_M = 64;
-export const PARCEL_CELL_SIZE_M = 16;
-export const MAX_CHUNKS_PER_COMMIT = 4;
+import { CHUNK_SIZE_M, PARCEL_CELL_SIZE_M, MAX_CHUNKS_PER_COMMIT } from '../../tools/wishdesk-contract.mjs';
+export { CHUNK_SIZE_M, PARCEL_CELL_SIZE_M, MAX_CHUNKS_PER_COMMIT };
 
 function gridIndex(value, size) {
   const index = Math.floor(value / size);

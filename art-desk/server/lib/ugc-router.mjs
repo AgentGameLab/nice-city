@@ -1,4 +1,6 @@
 import { canonicalHash, compactCommentBlock, createUgcStore, randomToken, resolvePreferredLang, truncateUtf8, UgcError } from './ugc-store.mjs';
+import { machineCapabilities } from './gai-machine.mjs';
+import { PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
 const MAX_BODY_BYTES = 262_144; // 256 KiB 硬上限（契约 2）
 const SSE_HEARTBEAT_MS = 15_000;
@@ -348,6 +350,7 @@ function dispatchTelemetryToVault(vaultSink, store, payload, principal) {
 
 export function createUgcRouter({ store: providedStore, vaultSink = null, readBody = null, broadcastPublic = null, ...storeOptions } = {}) {
   const store = providedStore || createUgcStore({ ...storeOptions, vaultSink });
+  const capabilities = machineCapabilities(PACK_CAPABILITIES);
   const sseClients = new Set();
   const eventEpoch = randomToken(8);
   const eventHistory = [];
@@ -495,19 +498,19 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
   }, SSE_HEARTBEAT_MS);
   heartbeat.unref?.();
 
-  async function parseBody(req) {
+  async function parseBody(req, limit = MAX_BODY_BYTES) {
     let parsed;
     if (typeof readBody === 'function') {
       const data = (await readBody(req)) ?? {};
       const rawByteLength = Buffer.byteLength(JSON.stringify(data), 'utf8');
-      if (rawByteLength > MAX_BODY_BYTES) {
-        throw new UgcError(413, 'PAYLOAD_TOO_LARGE', `请求体超过上限 ${MAX_BODY_BYTES} 字节`, {
-          limit: MAX_BODY_BYTES,
+      if (rawByteLength > limit) {
+        throw new UgcError(413, 'PAYLOAD_TOO_LARGE', `请求体超过上限 ${limit} 字节`, {
+          limit,
           actual: rawByteLength,
         });
       }
       parsed = { data, rawByteLength };
-    } else parsed = await defaultReadRawJson(req, MAX_BODY_BYTES);
+    } else parsed = await defaultReadRawJson(req, limit);
     if (!parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
       throw new UgcError(400, 'INVALID_JSON_BODY', 'Expected a JSON object');
     }
@@ -565,6 +568,31 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
     const method = req.method || 'GET';
 
     try {
+      if (pathname.startsWith('/gai/v5/') || pathname.startsWith('/api/v4/gai/v5/')) {
+        const path = pathname.startsWith('/api/v4/') ? pathname.slice(7) : pathname;
+        if (path === '/gai/v5/capabilities' && method === 'GET') {
+          sendJson(res, 200, capabilities, { 'cache-control': 'public, max-age=60' });
+          return true;
+        }
+        const match = /^\/gai\/v5\/worlds\/([^/]+)\/(machines|act)$/.exec(path);
+        if (!match) throw new UgcError(404, 'NOT_FOUND', 'Unknown v5 route');
+        const slug = decodeSegment(match[1]);
+        if (match[2] === 'machines' && (method === 'GET' || method === 'HEAD')) {
+          const query = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;
+          if (query.size !== 1) throw new UgcError(400, 'INVALID_MACHINE_QUERY', 'Select one nodeId or chunkId');
+          const menu = store.getMachineMenuEncoded(slug, query.get('nodeId'), query.get('chunkId'));
+          sendPreEncoded(req, res, menu, 'public, max-age=0, s-maxage=1, must-revalidate');
+          return true;
+        }
+        if (match[2] === 'act' && method === 'POST') {
+          const { data, rawByteLength } = await parseBody(req, capabilities.machine.limits.actionBytes);
+          const result = store.interactMachine(slug, requirePrincipal(req), data, req.headers['idempotency-key'], rawByteLength);
+          await store.currentWriteBarrier();
+          sendJson(res, 200, result, { 'cache-control': 'private, no-store' });
+          return true;
+        }
+        throw new UgcError(405, 'METHOD_NOT_ALLOWED', 'Unsupported v5 method');
+      }
       if (!pathname.startsWith('/api/v4/')) {
         if ((method !== 'GET' && method !== 'HEAD') || !pathname.endsWith('/skill.md')) return false;
         const shortcut = /^\/(?:(zh|ja)\/|worlds\/([^/]+)\/)?skill\.md$/.exec(pathname);
@@ -580,7 +608,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         const slash = rest.indexOf('/');
         if (slash > 0 && rest.indexOf('/', slash + 1) === -1) {
           const file = rest.slice(slash + 1);
-          if (file === 'head.json' || file === 'live_pulse.json') {
+          if (file === 'head.json' || file === 'live_pulse.json' || /^(?:render-[1-9]\d{0,15}|block-[a-f0-9]{64})\.json$/.test(file)) {
             if (method !== 'GET' && method !== 'HEAD') {
               res.writeHead(405, {
                 'content-type': 'application/json; charset=utf-8',
@@ -595,6 +623,10 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             if (file === 'head.json') {
               const entry = store.getPublicHeadEncoded(slug);
               sendPreEncoded(req, res, entry, CACHE_HEAD_HEADER);
+              return true;
+            }
+            if (file !== 'live_pulse.json') {
+              sendPreEncoded(req, res, store.getPublicRenderEncoded(slug, file), CACHE_HEAD_HEADER);
               return true;
             }
             const entry = store.getPublicLivePulseEncoded(slug);
@@ -853,6 +885,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
                   principal,
                   targetWorldSlug: data.targetWorldSlug ?? null,
                   targetParcelId: data.targetParcelId ?? null,
+                  sourceRev: data.sourceRev ?? null,
+                  requestId: data.requestId ?? null,
                   title: data.title ?? null,
                   betaCode: req.headers['x-beta-code'] ?? data.betaCode,
                 });
@@ -862,17 +896,25 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             }
           }
 
+          if (method === 'GET' && /^comments\/[^/]+\/preview$/.test(sub)) {
+            const principal = requirePrincipal(req);
+            const commentId = sub.split('/')[1];
+            res.setHeader('cache-control', 'private, no-store');
+            sendJson(res, 200, store.previewWorkComment({ worldSlug, commentId, principal }));
+            return true;
+          }
           // POST /api/v4/worlds/:slug/comments/:commentId/approve
           if (sub.startsWith('comments/') && sub.endsWith('/approve') && method === 'POST') {
             const commentId = sub.slice('comments/'.length, -'/approve'.length);
             if (commentId && commentId.indexOf('/') < 0) {
-              const principal = requirePrincipal(req);
               const { data } = await parseBody(req);
+              const principal = requirePrincipal(req);
               const result = store.approveWorkComment({
                 worldSlug,
                 commentId: decodeSegment(commentId),
                 principal,
-                decision: data.decision || 'approved',
+                decision: data.decision,
+                proposedDiff: data.proposedDiff,
                 grantDurationSec: data.grantDurationSec ?? 1800,
               });
               sendJson(res, 200, result);
@@ -1196,7 +1238,9 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
 
           if (sub.startsWith('chunks/') && method === 'GET') {
             const chunkId = decodeSegment(sub.slice('chunks/'.length));
-            const chunk = store.getAgentChunk({ worldSlug, principal: requireAgentScope(requirePrincipal(req), 'world:read'), chunkId, ...paging });
+            const part = query.has('nodeId') ? { nodeId: query.get('nodeId'), rev: query.get('rev'),
+              offset: query.get('offset'), sha256: query.get('sha256') } : null;
+            const chunk = store.getAgentChunk({ worldSlug, principal: requireAgentScope(requirePrincipal(req), 'world:read'), chunkId, ...paging, part });
             sendBudgetJson(res, 200, chunk, 16_384);
             return true;
           }
@@ -1278,8 +1322,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           }
 
           if (sub === 'commits' && method === 'POST') {
-            const principal = requirePrincipal(req);
             const { data, rawByteLength } = await parseBody(req);
+            const principal = requirePrincipal(req);
             const result = store.commitOps({
               worldSlug,
               principal,
@@ -1299,8 +1343,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           }
 
           if (sub === 'reverts:preview' && method === 'POST') {
-            const principal = requirePrincipal(req);
             const { data } = await parseBody(req);
+            const principal = requirePrincipal(req);
             const preview = store.previewRevert({
               worldSlug,
               commitId: data.commitId,
@@ -1313,8 +1357,8 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           }
 
           if (sub === 'reverts' && method === 'POST') {
-            const principal = requirePrincipal(req);
             const { data } = await parseBody(req);
+            const principal = requirePrincipal(req);
             const result = store.applyRevert({
               worldSlug,
               previewHash: data.previewHash,

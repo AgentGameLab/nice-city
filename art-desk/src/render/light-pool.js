@@ -73,6 +73,15 @@ function makeGlowTexture() {
 
 export function createLightPool(scene) {
   const pool = [];
+  const pointSources = new Map();
+  function releaseSources() {
+    for (const [light, state] of pointSources) {
+      light.visible = state.visible;
+      light.castShadow = state.castShadow;
+      delete light.userData.poolActive;
+    }
+    pointSources.clear();
+  }
   for (let i = 0; i < MAX_POOL; i++) {
     const l = new THREE.PointLight(DEFAULT_WARM_COLOR, 0, 12, 2);
     l.visible = false;
@@ -156,6 +165,7 @@ export function createLightPool(scene) {
   let lastStats = { active: 0, shadowCasters: 0, totalCandidates: 0, nightLitSockets: 0 };
 
   function update(runtime, cameraPos, preset, nightFactor = 0) {
+    releaseSources();
     const candidates = [];
     const seenHalos = new Set();
     let nightLitSockets = 0;
@@ -264,9 +274,18 @@ export function createLightPool(scene) {
     }
 
     const plan = allocateLightBudget(candidates, preset);
+    // Keep the identities of the shadowed point lights stable. Swapping the
+    // castShadow flag between an authored lamp and a socket when the camera
+    // moves invalidates pipelines for the entire WebGPU scene.
+    plan.items.sort((a, b) => Number(b.castShadow) - Number(a.castShadow));
     let poolIdx = 0;
     for (const item of plan.items) {
-      if (item.kind === 'owned') {
+      if (item.light?.isPointLight) {
+        pointSources.set(item.light, { visible: item.light.visible, castShadow: item.light.castShadow });
+        item.light.visible = false;
+        item.light.castShadow = false;
+        item.light.userData.poolActive = item.enabled;
+      } else if (item.kind === 'owned') {
         item.light.visible = item.enabled;
         item.light.castShadow = item.castShadow;
         if (item.castShadow && item.light.shadow?.camera) {
@@ -277,16 +296,20 @@ export function createLightPool(scene) {
             item.light.shadow.camera.updateProjectionMatrix();
           }
         }
-      } else if (item.kind === 'pooled' && item.enabled && poolIdx < pool.length) {
+        continue;
+      }
+      if (item.enabled && poolIdx < pool.length) {
+        const source = item.light || item;
         const pl = pool[poolIdx++];
         pl.visible = true;
         pl.position.copy(item.worldPos);
-        pl.color.set(item.color);
-        pl.intensity = item.intensity;
-        pl.distance = item.distance;
+        pl.color.set(source.color);
+        pl.intensity = source.intensity;
+        pl.distance = source.distance;
+        pl.decay = source.decay ?? 2;
         pl.castShadow = item.castShadow;
         if (item.castShadow && pl.shadow?.camera) {
-          const far = Math.max(4, Math.min(item.distance || 12, 14));
+          const far = Math.max(4, Math.min(source.distance || 12, 14));
           if (pl.shadow.camera.far !== far) {
             pl.shadow.camera.near = 0.25;
             pl.shadow.camera.far = far;
@@ -310,7 +333,11 @@ export function createLightPool(scene) {
   }
 
   function dispose() {
-    for (const l of pool) scene.remove(l);
+    releaseSources();
+    for (const l of pool) {
+      scene.remove(l);
+      l.dispose();
+    }
     for (const sp of halos.values()) { scene.remove(sp); sp.material.dispose(); }
     halos.clear();
     glowTex?.dispose?.();

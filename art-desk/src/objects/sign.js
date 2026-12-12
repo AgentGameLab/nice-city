@@ -1,6 +1,7 @@
 // 招牌生成器：高 DPI 离屏 CanvasTexture 中文/双语排版与霓虹自发光灯牌（CONTRACT.md §10）。
 import { SIGN_PARAMS as PARAMS, signShape as shape, signExpand as expand } from './generators-core.js';
 import { WEATHER_UNIFORMS } from '../render/weather-uniforms.js';
+import { mergeStaticGroupByMaterial } from '../kit/modeling/merge-by-material.js';
 
 export { PARAMS, shape, expand };
 
@@ -92,10 +93,21 @@ export function build(params, { THREE } = {}) {
   });
   faceMat.userData.noWeather = true;
 
-  const board = new THREE.Mesh(
-    new THREE.BoxGeometry(data.width, data.height, boardDepth),
-    [frameMat, frameMat, frameMat, frameMat, faceMat, faceMat],
-  );
+  // BoxGeometry lists the four narrow sides first, then the two Z faces.
+  // Split their index ranges once so the frame can batch with the posts.
+  const sides = new THREE.BoxGeometry(data.width, data.height, boardDepth);
+  const faces = sides.clone();
+  const firstFace = sides.groups[4].start;
+  for (const [geo, from, to] of [[sides, 0, firstFace], [faces, firstFace, faces.index.count]]) {
+    geo.clearGroups();
+    geo.setIndex(new THREE.BufferAttribute(geo.index.array.slice(from, to), 1));
+  }
+  const frame = new THREE.Mesh(sides, frameMat);
+  frame.position.y = data.boardY;
+  frame.castShadow = frame.receiveShadow = true;
+  frame.name = 'sign-frame';
+  root.add(frame);
+  const board = new THREE.Mesh(faces, faceMat);
   board.position.y = data.boardY;
   board.castShadow = board.receiveShadow = true;
   board.name = 'sign-board';
@@ -104,20 +116,15 @@ export function build(params, { THREE } = {}) {
   // Support posts when postHeight > 0
   if (data.postHeight > 0.05) {
     const postH = data.postHeight + data.height * 0.25;
-    const postGeo = new THREE.CylinderGeometry(0.045, 0.052, postH, 8).translate(0, postH / 2, 0);
-    if (data.style === 'street' || data.width < 1.0) {
+    const postGeo = new THREE.CylinderGeometry(0.045, 0.052, postH, 6).translate(0, postH / 2, 0);
+    const dx = Math.max(0.25, data.width * 0.36);
+    for (const sx of data.style === 'street' || data.width < 1.0 ? [0] : [-dx, dx]) {
       const p = new THREE.Mesh(postGeo, frameMat);
-      p.castShadow = true;
+      p.position.x = sx;
+      p.castShadow = p.receiveShadow = true;
       root.add(p);
-    } else {
-      const dx = Math.max(0.25, data.width * 0.36);
-      for (const sx of [-dx, dx]) {
-        const p = new THREE.Mesh(postGeo, frameMat);
-        p.position.x = sx;
-        p.castShadow = true;
-        root.add(p);
-      }
     }
+    mergeStaticGroupByMaterial(THREE, root);
   }
 
   root.userData.selfEmissive = true;
