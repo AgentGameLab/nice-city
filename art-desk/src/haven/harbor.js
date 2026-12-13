@@ -88,10 +88,11 @@ function finial(m,x,y,z) {
     const a=phase+TAU*(j%count)/count, c=Math.cos(a), s=Math.sin(a);
     const [h,r]=section[i], [p,u]=section[Math.max(0,i-1)], [q,v]=section[Math.min(i+1,section.length-1)];
     const stain=Math.max(0,.61*Math.cos(3*a+.279*i+z)+.39*Math.sin(7*a+1.51*i+x*.93));
-    const gouge=i>0&&i<9 ? .007*Math.max(0,stain-.53)+.0008*(1+Math.cos(5*a+i*.61)) : 0;
+    const scour=Math.max(0,Math.sin(phase+a*2+z*.29)*Math.sin(phase*1.47+i*.418));
+    const gouge=i>0&&i<9 ? .009*Math.max(0,stain-.44)+.012*scour**4+.0012*(1+Math.cos(5*a+i*.61)) : 0;
     const radius=r-gouge, chip=Math.max(.42,1-39*gouge);
     const dx=(q-p)*high,dy=u-v,n=Math.hypot(dx,dy);
-    const moss=Math.max(0,(5-i)/5)*stain;
+    const moss=Math.min(.84,Math.max(0,(6-i)/6)*stain+.34*scour**2);
     return {
       p:[x+c*radius,y+h*high,z+s*radius],
       n:[dx*c/n,dy/n,dx*s/n],
@@ -317,7 +318,7 @@ function cutGlass(T,geometry,params){
   const {Fn,Loop,If,uniformArray,normalLocal,positionLocal,modelWorldMatrixInverse,
     modelWorldMatrix,cameraPosition,refract,reflect,dot,cross,normalize,float,
     vec3,vec4,mix,materialAttenuationColor,cameraProjectionMatrix,cameraViewMatrix,
-    smoothstep,viewportSharedTexture,screenUV}=T.TSL;
+    smoothstep,viewportTexture,screenUV}=T.TSL;
   const glass=new T.MeshPhysicalNodeMaterial({...params,transmission:0,transparent:true});
   const p=geometry.attributes.position,indices=geometry.index.array;
   const facets=uniformArray(Array.from(indices,i=>new T.Vector3().fromBufferAttribute(p,i)),'vec3');
@@ -362,7 +363,10 @@ function cutGlass(T,geometry,params){
     const uv=exit.xy.div(exit.w.max(.001)).mul(T.TSL.vec2(.5,-.5)).add(.5);
     const edge=uv.min(uv.oneMinus());
     const valid=smoothstep(.003,.061,edge.x.min(edge.y)).mul(escaped);
-    const through=viewportSharedTexture(mix(screenUV,uv,valid)).rgb;
+    // The reflection, cube probes and main pass have different sizes.
+    // A shared framebuffer would be resized while another pass still
+    // references it, invalidating that submission on WebGPU.
+    const through=viewportTexture(mix(screenUV,uv,valid)).rgb;
     const att=materialAttenuationColor.max(.013).pow(path.div(params.attenuationDistance));
     return mix(vec3(.026,.031,.035),through,valid).mul(att);
   })();
@@ -489,7 +493,8 @@ export function buildRelic(T,h,surface) {
     lastStroke=stroke;
     const p=petal.attributes.position;
     for(const {x,z,first,k} of pivots){
-      const eased=T.MathUtils.smoothstep(stroke,.27*k,.69+.31*k);
+      const offset=.041+.071*Math.sin(x*17.31+z*3.79);
+      const eased=T.MathUtils.smoothstep(stroke,Math.max(0,.46*k+offset),.49+.51*k);
       const tilt=(1-eased)*(1.014-.642*k);
       const c=Math.cos(tilt),s=Math.sin(tilt);
       for(let j=first;j<first+70*3;j+=3){
@@ -504,7 +509,7 @@ export function buildRelic(T,h,surface) {
   }
   unfurl(0);
   const leaves=new T.Mesh(petal,new T.MeshStandardMaterial({
-    vertexColors:true,side:T.DoubleSide,roughness:.364,metalness:.35,emissiveIntensity:.052,
+    color:'#d69e58',vertexColors:true,side:T.DoubleSide,roughness:.29,metalness:.739,
   }));
   flower.name='relic-corolla';
   flower.add(leaves);
@@ -556,8 +561,8 @@ export function buildRelic(T,h,surface) {
     unfurl(growth);
     flower.rotation.y=gears.rotation.y;
     flower.position.y=1.157;
-    leaves.material.color.copy(present).multiplyScalar(.53);
-    leaves.material.emissive.copy(present);
+    // Only the light changes colour. The leaves keep their brass
+    // reflectance from the folded position through the full opening.
     motes.material.color.copy(present).multiplyScalar(2.28);
     for(let i=0;i<motes.count;i++){
       const v=(t*(.22+.07*Math.cos(i))+i*.61803)%1;

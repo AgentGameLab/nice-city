@@ -215,15 +215,17 @@ function organ(T,h,surface) {
   const reed={moving:true,x:0,y:1.58,z:.36,color:new T.Color(),intensity:0,distance:2.8};
   const rail={x:0,y:.62,z:.86,color:'#ffb45d',intensity:0,distance:3.67};
   body.userData.lights.push(reed,rail);
-  return {body,update(note,lit,t,attack){
+  const decay=[0,0,0];
+  return {body,update(note,lit,t,attack,dt){
     rail.intensity=lit*.226;
     if(note<0)reed.intensity=0;
     for(let i=0;i<3;i++){
-      const gain=note===i ? .68+attack*.93 : .021;
+      decay[i]=note===i ? .38 : decay[i]*Math.exp(-dt*5.8);
+      const gain=note===i ? .68+attack*.93 : .021+decay[i];
       if(note===i){
-        reed.color.setRGB(...light[i]).multiplyScalar(.57);
+        reed.color.setRGB(...light[i]).multiplyScalar(.93);
         reed.x=(i-1)*.806;
-        reed.intensity=.67+attack*1.19;
+        reed.intensity=1.17+attack*.69;
       }
       reeds[i].material.color.setRGB(...light[i]).multiplyScalar(gain);
     }
@@ -297,8 +299,8 @@ function beacon(T,h,surface) {
     turn('brass',bronze,s*1.56,0,.84,[[.36,.209],[.442,.229],[.52,.119],[.81,.077],[.881,.129]],8);
     beam('brass',bronze,[s*1.513,.74,.884],[s*.51,.389,.322],.08,.077,.009);
   }
-  // Seven separate bullseye lenses share one curved metal frame. No point
-  // lights are allocated; the metalwork shades itself in the main sun pass.
+  // The metal baffles catch the lenses' contribution directly in their
+  // own coordinate frame, without borrowing more dynamic light slots.
   let previous;
   for(let i=0;i<7;i++) {
     const j=(i-3)/3, x=j*1.536,y=1.225-j*j*.307,d=1.03-.194*j*j;
@@ -326,7 +328,19 @@ function beacon(T,h,surface) {
   const rays=notes.map((_,i)=>signalGlass(T,h,surface,i));
   const body=m.finish();
   body.add(iris,shutters,...lamps,...rays);
+  const spill=[
+    {x:0,y:3.213,z:z+.229,color:'#d5e8ff',distance:2.33,intensity:1,dayGain:.1},
+    ...[-1,0,1].map(i=>({x:i*1.107,y:1.58-i*i*.19,z:1.07,color:'#ffbd74',distance:2.35,intensity:1,dayGain:.1}))
+  ];
+  localLamps(T,body,spill);
   return {body,update(note,lit,t,attack,dt){
+    if(spill[0].localGain){
+      spill[0].localGain.value=(note===-1?.53:1.68)+attack;
+      for(let i=0;i<3;i++){
+        const strength=Math.min(1,Math.max(0,(lit-i*2.5)/2));
+        spill[i+1].localGain.value=strength*(.63+.059*Math.sin(2.33*t+i));
+      }
+    }
     const tone=note<0?[.53,.836,.895]:light[note];
     iris.material.color.setRGB(...tone).multiplyScalar(.614+attack*1.54);
     shutters.material.color.setRGB(...tone).multiplyScalar(.914+attack*2.1);

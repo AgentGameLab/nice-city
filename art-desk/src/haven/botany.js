@@ -625,7 +625,7 @@ export function buildHedgerows(T,root,cells,y,road,noise,surface,low) {
         const length=h*reach*range(.68,1.2)*(pine?(1-t)**.67:1-.67*t);
         const end=start.clone().add(local(a,length,h*(pine?range(-.067,.049):rise*(1-.48*t))));
         twig(start,end,.32*r,.003,bark,3);
-        const n=low?6:pine?13:15;
+        const n=low?6:pine?12:15;
         for(let j=0;j<n;j++) {
           const side=a+range(-1.69,1.69);
           const len=pine?.45*length+h*.054:range(.092,.151)*h;
@@ -657,25 +657,25 @@ export function buildHedgerows(T,root,cells,y,road,noise,surface,low) {
     const bank=gx<-1&&Math.abs(gz)===1;
     const exposed=gx===-4||gx===2||gz<=-3||gz>=3;
     const density=noise(origin.x*.057,origin.z*.067);
-    const baseCount=exposed?6:bank?2:3;
+    const baseCount=exposed?4:bank?2:3;
     for(let j=0;j<(low?1:baseCount);j++){
-      const a=shoulder+j*(exposed?1.05:1.81)+range(-.27,.27);
+      const a=shoulder+j*(exposed?1.47:1.81)+range(-.27,.27);
       // On either side of the sailing lane keep the high branches on the
       // landward half and the exposed rock lip clear.
       const p=origin.clone().add(bank&&gx===-2
         ? V(range(2.9,4.1),0,Math.sign(gz)*range(2.6,3.8))
-        : local(a,exposed?range(3.21,4.66):distance));
+        : local(a,exposed?range(4.25,4.98):distance));
       if(road(p.x,p.z)<1.84)continue;
       const room=8-Math.max(Math.abs(p.x-origin.x),Math.abs(p.z-origin.z));
       // Screen the exposed edges with unequal crowns, leaving the
       // central grass and the stone path open when the lot is vacant.
       const pine=random()<(exposed?.66:.37);
-      const h=Math.min(room*(pine?1.84:1.51),
+      const h=Math.min(room*(pine?1.62:1.41),
         (j%3?range(3.9,7.7):range(7.1,11.4))*(.84+density*.49));
       stand(p,h,pine);
       thicket(p,range(.67,1.27),low?11:27);
     }
-    for(let j=0;j<(low?4:12);j++){
+    for(let j=0;j<(low?4:exposed?8:12);j++){
       const a=angle(),d=range(4.59,6.32);
       const p=origin.clone().add(local(a,d));
       if(road(p.x,p.z)<1.76)continue;

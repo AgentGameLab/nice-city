@@ -61,7 +61,7 @@ app.whenReady().then(async()=>{
  });
  const waitFor=async (c,timeout=45000)=>{const e=Date.now()+timeout;while(Date.now()<e){if(await js('!!('+c+')'))return;await sleep(160)}throw Error('wait '+c)};
  const problems=new Set();
- wc.on('console-message',(_e,...args)=>{const m=String(args[0]?.message||args[1]);if(/Uncaught|TypeError|validation error|invalid shader|failed to compile|not loaded|invalid texture|device lost|Basin cliffs unavailable|Basin daylight fallback/i.test(m)&&problems.size<5){problems.add(m.slice(0,250));console.log('ERROR',m.slice(0,250))}});
+ wc.on('console-message',(_e,...args)=>{const m=String(args[0]?.message||args[1]);if(/Uncaught|TypeError|validation\s*error|destroyed texture|invalid shader|failed to compile|not loaded|invalid texture|device lost|Basin cliffs unavailable|Basin daylight fallback/i.test(m)&&problems.size<5){problems.add(m.slice(0,250));console.log('ERROR',m.slice(0,250))}});
  wc.setWindowOpenHandler(()=>({action:'deny'}));
  wc.session.webRequest.onBeforeRequest((d,cb)=>cb({cancel:/^https?:/.test(d.url)&&!d.url.startsWith(city.origin+'/')}));
  win.setBounds({x:-4600,y:28,width:W,height:H});win.showInactive();
@@ -80,7 +80,28 @@ app.whenReady().then(async()=>{
      await sleep(500);
    };
    if(start<34&&end>31)await aim(true);
-   const record=(t,grab,dt=1/24)=>js(`(()=>{const a=artDesk;a.exposeFrame(...${JSON.stringify(at(t))},${dt},${t>=26&&t<36?3.8:t>=8&&t<14?5.1:4.5});return ${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null})()`);
+   // A postprocessing PassNode updates once per Three animation frame.
+   // Multiple canvas reads inside that frame can reuse an old world pass
+   // even though the camera has advanced and final sensor samples differ.
+   const renderFrames=[];
+   let previousFrame=-1;
+   const record=async(t,grab,dt=1/24)=>{
+     const [frame,image]=await js(`new Promise((resolve,reject)=>{
+       const a=artDesk, render=()=>{
+         try {
+           const frame=a.env.renderer.info.frame;
+           if(frame<=${previousFrame}){requestAnimationFrame(render);return}
+           a.exposeFrame(...${JSON.stringify(at(t))},${dt},${t>=26&&t<36?3.8:t>=8&&t<14?5.1:4.5});
+           resolve([frame,${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null]);
+         }catch(error){reject(error)}
+       };
+       requestAnimationFrame(render);
+     })`);
+     if(!Number.isSafeInteger(frame)||frame<=previousFrame)throw Error('Stale render at '+t);
+     previousFrame=frame;
+     if(grab&&dt>0)renderFrames.push(frame);
+     return image;
+   };
    for(let i=0;i<15;i++)await record(start,false);
    await sleep(450);
    // A readback drains pending pipeline and reflector compilation. The first
@@ -110,7 +131,8 @@ app.whenReady().then(async()=>{
      if(i%Math.ceil(fps*5)===0){let line=[i,t,bytes.length,(Date.now()-t0)/1000];console.log('FRAME',...line);fs.appendFileSync(path.join(out,'progress.txt'),line.join(' ')+'\n')}
    }
    await js('artDesk.releaseLens()');
-   fs.writeFileSync(path.join(out,'camera.json'),JSON.stringify({info,stats,milliseconds:Date.now()-t0,timelog,acts,problems:[...problems]}));
+   if(problems.size||renderFrames.length!==timelog.length)throw Error('Incomplete render pass');
+   fs.writeFileSync(path.join(out,'camera.json'),JSON.stringify({info,stats,milliseconds:Date.now()-t0,timelog,renderFrames,acts,problems:[...problems]}));
    console.log('FINISH',timelog.length,Date.now()-t0);
  }finally{win.destroy();await city.close()}
  app.quit();

@@ -294,6 +294,29 @@ function hillsideRoofs(sites, seed, pos, rgb, tex, indices, hollows) {
   return light;
 }
 
+// Broad broken shoulders, rather than a row of radial cones. The two
+// orientations meet at creases. Smaller gullies are carried in the same
+// tilted frame as their parent instead of running straight down the grid.
+function massif(noise,x,z,ridge,h,band) {
+  const skew=noise(x*.015+43,z*.015+32)-.5;
+  const rake=noise(z*.031-11,x*.027+3)-.5;
+  const u=.87*x+.49*z+13*skew+3*rake;
+  const v=.87*z-.49*x+9*rake;
+  const n=(m,k,b)=>noise(u*m+k,v*m*b+48)-.5;
+  const serration=(f,k,stretch)=>.23-abs(n(f,k,stretch));
+  const divide=serration(.0107,20,.47)+.36*serration(.023,14,1.1);
+  const face=serration(.047,10,.54);
+  const scree=serration(.115,2,.78)+.48*serration(.228,61,.85);
+  const fault=.043*smoothstep(n(.021,8,1.28),-.091,.017);
+  // Fractures become strongest on high faces. The slower envelope keeps
+  // the mountain pass open even on the lowest tessellation.
+  const high=smoothstep(h,.22,.64);
+  const outcrop=.317*divide+.146*face+.082*scree+fault-.026;
+  const bench=smoothstep(ridge,.08,.88);
+  const shoulder=h*(.831*ridge+.169*bench);
+  return shoulder+(.51+.59*high)*(band===1?.79:1)*outcrop*sqrt(ridge);
+}
+
 export function makeRanges(seed, tier) {
   const root = new T.Group(), noise = rockNoise(seed), low = tier === 'low';
   const rand = mulberry32(seed), forest = forestBatch(rand);
@@ -353,7 +376,9 @@ export function makeRanges(seed, tier) {
         const fold=(scale,offset)=>.5-abs(noise(foldX*scale+offset,foldZ*scale)-.5)*2;
         const bluff=.334*fold(.014,3)+.158*fold(.039,83)+.046*fold(.093,12);
         const spur=saddle*ridge**5*.55+.21*gully*(1-ridge**2)+bluff;
-        const y=relief*(ridge*max(.024,profile+spur)+(incision+ledge)*sqrt(ridge))-4;
+        const dome=band===0?ridge*max(.024,profile+spur):
+          massif(noise,x,z,ridge,max(.047,profile+saddle*.61+spur*.29),band);
+        const y=relief*(dome+(incision+ledge)*sqrt(ridge))-4;
         if (j) v += Math.hypot(y - pos.at(-2), x - pos.at(-3), z - pos.at(-1));
         tex.push(wrap * i / count + 2.1 * arc(11, f * 4), v + 2.6 * arc(9, f * 3));
         pos.push(x, y, z);
@@ -432,8 +457,15 @@ export function makeRanges(seed, tier) {
   const stratum=texture(stone.map,slopeUV).g;
   const breaks=texture(stone.map,uv().mul(.089).add(slopeUV.yx)).g;
   const coarse = smooth(.047,.33,stratum.mul(.65).add(breaks.mul(.35)));
-  const detail = materialColor.g.mul(1.52).add(.842);
-  material.colorNode = vec3(detail.mul(coarse.mul(.66).add(.76)).min(1.29));
+  // Metre-space projection across the two cliff aspects. A steep
+  // escarpment can span many more metres vertically than in the map.
+  const aspect=positionLocal.x.abs().div(positionLocal.xz.length().max(1));
+  const f=positionLocal.y.mul(.062).add(positionLocal.x.mul(.009)).sub(positionLocal.z.mul(.007));
+  const a=texture(stone.map,T.TSL.vec2(positionLocal.x.mul(.057),f)).g;
+  const b=texture(stone.map,T.TSL.vec2(positionLocal.z.mul(.057),f)).g;
+  const fracture=mix(a,b,smooth(.47,.89,aspect));
+  const detail=materialColor.g.mul(.64).add(fracture.mul(1.963)).add(.693);
+  material.colorNode = vec3(detail.mul(coarse.mul(.86).add(.673)).min(1.53));
   material.normalNode = mix(materialNormal, normalViewGeometry, distance.mul(.67).add(.17)).normalize();
   material.roughnessNode = mix(materialRoughness, .91, .74);
   if(sites.length) {
