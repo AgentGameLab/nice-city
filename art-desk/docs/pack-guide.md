@@ -38,7 +38,7 @@ node wishdesk-connect.mjs preflight --online --ops-file tide.json --parcel p_0_0
 ```
 
 - `size` 是代理全宽、高、深，局部原点在底面中心。由所有细节级别共享，所有部件必须完全位于代理内。每轴 0.02 至 16 米。顶层 `color` 是兼容代理的颜色。
-- `materials` 至多 6 项，color 为六位 sRGB 十六进制。metalness、clearcoat 取 0 至 1，roughness 取 0.04 至 1，emit 取 0 至 3。发光表面不产生额外场景灯。
+- `materials` 至多 6 项，color 为六位 sRGB 十六进制。metalness、clearcoat 取 0 至 1，roughness 取 0.04 至 1，emit 取 0 至 3。发光表面不保证额外场景灯。可选 `finish` 由 `PACK_CAPABILITIES.finishes` 声明。`wood`、`plank`、`stone` 使用公共扫描材质并与 color 相乘。`wick` 沿车削体的纵向 UV 模拟磨砂灯芯明暗，emit 控制亮度，月湾环境只在灯池有余量时分配附近照明。省略时保留原材质，不接收 URL 或自定义代码。
 - `parts` 至多 48 项，slot 为材质数组下标。每一项在 copies 列表内传相对坐标 p、可选 yaw（角度 ±360）和等比 scale（0.01 至 16）。所有部件共 96 个实例。节点自身的 transform.r 仍按原协议使用弧度。
 - lathe 的 points 是沿 Y 轴旋转的 [半径, 高度]，从底到顶绕截面排列。rail 是等半径圆管，points 是三维折线，radius 为 0.002 至 2 米。两者都支持 2 至 96 点、6 至 96 周向分段。block 的 size 指以局部中心为原点的长方体。
 - `inspectAssembly(params)` 和 `validateSceneGeometry` 都在公开契约模块。单包最多 32768 字节、最高精度不超过 24000 个三角形。主城分区和地块预算同时生效。每一档按材质合批，切换有滞回，每帧最多重建一件。错误带字段路径。

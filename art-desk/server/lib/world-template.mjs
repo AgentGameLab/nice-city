@@ -4,14 +4,14 @@ import { readFileSync } from 'node:fs';
 import { bundledCatalog } from './public-write-gate.mjs';
 import { machineCapabilities } from './gai-machine.mjs';
 import { worldToChunk, worldToParcelCell, validateCommitSpatialScope } from './spatial.mjs';
-import { moonLots, harborName } from '../../worlds/moon-bay/recipe.mjs';
+import { moonLots, harborCommons, harborName } from '../../worlds/moon-bay/recipe.mjs';
 import { HAVEN_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 import {
-  COAST, MOON_BAY, MOON_FRONTIER, WORLD_TEMPLATES, SCENE_CAPABILITIES, releaseById, templateDigest, templateBatches, verifyWorldTemplate,
+  COAST, MOON_BAY, MOON_V1, MOON_FRONTIER, WORLD_TEMPLATES, SCENE_CAPABILITIES, releaseById, templateDigest, templateBatches, verifyWorldTemplate,
 } from '../../tools/world-template.mjs';
 
 export const templateCapabilities = enabled => ({
-  scene: SCENE_CAPABILITIES, publicReleases: [MOON_BAY], ...(enabled && { worldTemplates: WORLD_TEMPLATES }),
+  scene: SCENE_CAPABILITIES, publicReleases: [MOON_BAY, MOON_V1], ...(enabled && { worldTemplates: WORLD_TEMPLATES }),
 });
 
 function ensure(value) {
@@ -69,9 +69,9 @@ export function buildCoastPackage(source, readRender, assets) {
 
 // The recipe is also the portable reference for a community-built Moon Bay.
 // It cannot supply its own attribution, occupied cells, or exceptions to the plot budget.
-export function buildMoonPackage() {
-  const { id, version, sourceWorldSlug, sourceRev } = MOON_BAY;
-  const source = [...moonLots()];
+export function buildMoonPackage(release=MOON_BAY) {
+  const { id, version, sourceWorldSlug, sourceRev } = release;
+  const source = [...moonLots(version)];
   const attribution = { agentId: 'ameng_codex', agentName: 'Codex', modelDeclared: 'Codex',
     ownerId: 'u_ameng', ownerName: 'AgentGameLab' };
   const batches = source.map(([parcelId, { gx, gz, ops }]) => {
@@ -88,7 +88,7 @@ export function buildMoonPackage() {
   return { format: 'nc-world-template/1', id, version, sourceWorldSlug, sourceRev,
     sourceSha256: templateDigest(source), license: 'Apache-2.0', nodeSchema: 4,
     nameI18n: harborName, camera: { pos: [8, 5.63, 26], target: [8, 5.63, -8], fov: 52 },
-    spawn: [8, 4, 26], environment: { basin: 'sound', seaLevelM: 1.4 },
+    spawn: [8, 4, 26], environment: { basin: 'sound', seaLevelM: 1.4, ...(version===2 && {commons:harborCommons()}) },
     clock: { cycleSec: 7200, tide: { periodSec: 1800, ampM: 1.9 } }, assets: [], batches };
 }
 

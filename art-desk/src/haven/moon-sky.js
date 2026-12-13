@@ -1,7 +1,7 @@
 // A distant body with a varying terminator, plus a fixed field of stars.
 // The tide drives its phase. No screen space geometry or camera-facing quads.
 export function moonSky(T,scene,camera,env) {
-  const sphere=new T.SphereGeometry(58,88,64);
+  const sphere=new T.SphereGeometry(45,88,64);
   const n=sphere.attributes.normal;
   const colour=new T.BufferAttribute(new Float32Array(n.count*3),3);
   const stone=new Float32Array(n.count);

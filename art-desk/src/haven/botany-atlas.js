@@ -115,6 +115,14 @@ function drawAtlas() {
       }
     }
   }
+  // Straight-alpha mipmaps also average the RGB outside the silhouette.
+  // Leave coverage untouched, but continue the blade colour into the gutter.
+  for (let k = 0; k < data.length; k += 4) {
+    if (data[k + 3]) continue;
+    data[k] = 177;
+    data[k + 1] = 182;
+    data[k + 2] = 163;
+  }
   return new Uint8Array(data.buffer);
 }
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as T from '../vendor/three/build/three.webgpu.js';
 import { buildBotany } from '../src/haven/botany.js';
+import { buildQuay } from '../src/haven/harbor.js';
 
 function build(kind, seed) {
   return buildBotany(T, { kind, seed, tint: '#ffccee' }, (name, options) => {
@@ -81,3 +82,56 @@ for (const [kind, x, y, z, triangles] of [
     assert.notDeepEqual(first.geometry.attributes.position.array, other.geometry.attributes.position.array);
   });
 }
+
+test('the same wind moves folded blades and reeds without detaching the roots', () => {
+  const garden = build('garden', 13);
+  const blades = garden.getObjectByName('blades');
+  const foliage = garden.getObjectByName('foliage');
+  assert.equal(blades.material.positionNode, foliage.material.positionNode);
+  const data = foliage.material.map.image.data;
+  assert.equal(data[3], 0);
+  assert.ok(data[1] > 100, 'mip filtering needs non-black RGB outside the cutout');
+  const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 1, 0), 0, .05);
+  for (const seed of [4, 5, 6, 7, 8, 9]) {
+    const quay = buildQuay(T, { seed, kind: 'quay' }, (name, opts) =>
+      new T.MeshStandardMaterial({ ...opts, side: T.DoubleSide }));
+    quay.updateMatrixWorld(true);
+    const rock = quay.getObjectByName('quay-rock');
+    const shore = quay.getObjectByName('foreshore');
+    const rushes = shore.getObjectByName('rushes');
+    const reeds = shore.getObjectByName('reeds');
+    assert.equal(reeds.material, foliage.material);
+    assert.equal(rushes.material, blades.material);
+    assert.equal(new T.Box3().setFromObject(shore.getObjectByName('tidemark')).min.y, 0);
+    for (const mesh of [reeds, rushes]) {
+      const { position, flex } = mesh.geometry.attributes;
+      assert.equal(flex.count, position.count);
+      for (let i = 0; i < position.count; i++) {
+        const x = Math.abs(position.getX(i)), z = position.getZ(i), gust = flex.getX(i);
+        assert.ok(x + gust <= 8 && x - gust >= 3.4 && z + gust <= 8 && z - gust >= 5.6);
+      }
+    }
+    // Every pair of anchored sprig vertices straddles its point of
+    // attachment. Hanging herbs root exactly on a seam, the rest just below.
+    const sprigs = reeds.geometry.attributes;
+    for (let i = 0; i < sprigs.position.count; i += 2) {
+      if (sprigs.flex.getX(i)) continue;
+      ray.ray.origin.fromBufferAttribute(sprigs.position, i)
+        .lerp(new T.Vector3().fromBufferAttribute(sprigs.position, i + 1), .5)
+        .applyMatrix4(reeds.matrixWorld);
+      ray.ray.origin.y -= .005;
+      assert.ok(ray.intersectObject(rock).length, 'detached sprig at seed ' + seed);
+    }
+    const { position, flex } = rushes.geometry.attributes;
+    // Each spike has five rings of four vertices. Its first ring must be
+    // embedded just below the actual cap, even on the rotated bank.
+    for (let i = 0; i < position.count; i += 20) {
+      assert.equal(flex.getX(i), 0);
+      assert.ok(flex.getX(i + 16) > 0);
+      ray.ray.origin.fromBufferAttribute(position, i)
+        .lerp(new T.Vector3().fromBufferAttribute(position, i + 2), .5)
+        .applyMatrix4(rushes.matrixWorld);
+      assert.ok(ray.intersectObject(rock).length, 'floating rush at seed ' + seed);
+    }
+  }
+});

@@ -50,6 +50,48 @@ function runner(T) {
   return material;
 }
 
+// Reuse the samples across buildings, but keep the GPU resources owned by
+// each material. Retiring a plot must never dispose another plot's glazing.
+const finishes=new Map();
+function handFinish(T,slot) {
+  const glass=slot==='glass', brass=slot==='brass', glaze=slot==='glaze';
+  const size=128,key=glass?'glass':'grain';
+  if(!finishes.has(key)) {
+    const data=new Uint8Array(size*size*4);
+    for(let i=0;i<size*size;i++) {
+      const x=i%size,y=Math.floor(i/size),u=TAU*x/size,v=TAU*y/size;
+      const grain=Math.sin(x*17.41+y*31.73+Math.cos(x*y*13.81)*7);
+      if(glass) {
+        // Slowly wandering ripples from the draw, with fine parallel cords.
+        const warp=4*u+v+.57*Math.cos(3*v);
+        data.set([128+19*Math.sin(warp)+6*Math.cos(31*u+v)+grain,
+          128+13*Math.sin(v*2-u)+4*Math.sin(warp)+grain,252,255],i*4);
+      } else {
+        const spots=Math.sin(6*u+4*v+Math.sin(17*v-2*u))*Math.cos(4*v-5*u);
+        const value=225+11*grain+17*spots-29*Math.max(0,Math.cos(51*v+u)-.9)*10;
+        data.set([value,value,value,255],i*4);
+      }
+    }
+    finishes.set(key,data);
+  }
+  const map=new T.DataTexture(finishes.get(key),size,size);
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  map.repeat.setScalar(glass?1.64:4.35);
+  map.minFilter=T.LinearMipmapLinearFilter;
+  map.magFilter=T.LinearFilter;
+  map.generateMipmaps=true;
+  map.needsUpdate=true;
+  const properties=glass?{
+    normalMap:map,roughness:.155,metalness:.08,transparent:true,opacity:.292,
+    depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
+  }:{
+    map,roughnessMap:map,roughness:brass?.389:glaze?.247:.696,metalness:brass?.73:0,
+  };
+  const material=new T.MeshStandardMaterial({vertexColors:true,...properties});
+  material.addEventListener('dispose',()=>map.dispose());
+  return material;
+}
+
 export function workshopMesh(T, h, surface) {
   const group = new T.Group();
   group.name = h.kind;
@@ -63,6 +105,13 @@ export function workshopMesh(T, h, surface) {
   }
 
   const batches = new Map();
+  const flames=[];
+  function flicker(foot,phase,draw,slot='lit',drift=0) {
+    const first=batches.get(slot)?.positions.length || 0;
+    draw();
+    const end=batches.get(slot).positions.length;
+    flames.push({first,end,base:origin[1]+foot,phase,slot,drift});
+  }
   const colors = new Map();
   function rgb(value) {
     if (typeof value === 'number') return [value,value,value];
@@ -93,6 +142,12 @@ export function workshopMesh(T, h, surface) {
     const {positions,uv,colors,indices} = batch;
     const base = positions.length/3;
     const p0 = points[0], u = sub(points[1],p0), w = length(u);
+    // A masonry scan has horizontal courses. Unlike the grain of long timber
+    // members, they must not follow the tallest axis of a pier or chimney.
+    if(!uvAt && (slot==='stone'||slot==='ashlar')) {
+      const [nx,ny,nz]=cross(u,sub(points[2],p0)),lateral=Math.hypot(nx,nz);
+      if(lateral>Math.abs(ny)) uvAt=([x,y,z])=>[(x*nz-z*nx)/lateral+offset,y];
+    }
     const [r,g,b] = rgb(shade);
     for (let i=0; i<points.length; i++) {
       const p = place(points[i]);
@@ -120,11 +175,13 @@ export function workshopMesh(T, h, surface) {
   }
 
   // Solid cut from a convex outline drawn counterclockwise on a front elevation.
-  function slab(slot,shade,profile,z,depth,ao=1,phase=z) {
+  function slab(slot,shade,profile,z,depth,ao=1,phase=z,ends) {
     const front = profile.map(([x,y])=>[x,y,z+depth/2]);
     const back = profile.map(([x,y])=>[x,y,z-depth/2]);
     face(slot,shade,front,undefined,phase);
     for (let i=0; i<front.length; i++) {
+      // Adjacent lengths of a continuous arch share the same radial cut.
+      if (ends && ((i===0 && !ends[0]) || (i===2 && !ends[1]))) continue;
       const j = (i+1)%front.length;
       face(slot,shade,[front[j],front[i],back[i],back[j]],[1,1,ao,ao],phase);
     }
@@ -160,8 +217,18 @@ export function workshopMesh(T, h, surface) {
     else beam(slot,shade,[x-w/2,y,z],[x+w/2,y,z],h,d,bevel,contact);
   }
 
+  // Finish a masonry stack with a charred upper course below the cap.
+  function flue(x,base,top,z,width,depth) {
+    const step=(top-base)/5;
+    box('stone',.46,x,(base+top)/2,z,width-.031,top-base,depth-.031);
+    for(let i=0;i<5;i++) {
+      box('stone',[.71,.93,.85,.78,.49][i],x,base+step*(i+.5),z,
+        width+.009*(i%2),step-.008,depth-.01*(i%2),.014,.65);
+    }
+  }
+
   // Turned ware, columns, roof drums and bells. The profile runs bottom to top.
-  function turn(slot,shade,x,y,z,profile,sides=12,phase=0,cap=true) {
+  function turn(slot,shade,x,y,z,profile,sides=12,phase=0,cap=true,smooth=slot==='glaze') {
     const rings = profile.map(([height,radius])=>Array.from({length:sides},(_,i)=>{
       const a=phase+TAU*i/sides;
       return [x+radius*Math.sin(a), y+height, z+radius*Math.cos(a)];
@@ -172,11 +239,23 @@ export function workshopMesh(T, h, surface) {
         const j=(i+1)%sides;
         face(slot,shade,[low[i],low[j],high[j],high[i]],[a,a,b,b],x+i*TAU*profile[r][1]/sides);
       }
-      if (slot==='pottery' || slot==='brass') {
+      if (slot==='pottery' || slot==='brass' || slot==='glaze') {
         const batch=batches.get(slot);
         const dh=profile[r][0]-profile[r-1][0],dr=profile[r][1]-profile[r-1][1];
         const theta=phase+Math.atan2(s,c);
-        (batch.turned??=[]).push({first:batch.positions.length/3-4*sides,theta,dh,dr,sides});
+        const size=Math.hypot(dh,dr);
+        const normal=[dh/size,-dr/size];
+        const section={first:batch.positions.length/3-4*sides,theta,sides,foot:normal,lip:normal};
+        if(smooth && r>1) {
+          const prev=batch.turned.at(-1);
+          const [u,v]=prev.lip,[a,b]=normal;
+          // Smooth the shoulders, while retaining the sharp cut of a rim.
+          if(u*a+v*b>.48) {
+            const n=Math.hypot(u+a,v+b);
+            prev.lip=section.foot=[(u+a)/n,(v+b)/n];
+          }
+        }
+        (batch.turned??=[]).push(section);
       }
     }
     if (cap) {
@@ -191,9 +270,12 @@ export function workshopMesh(T, h, surface) {
       const a = start+(end-start)*i/n;
       return [x+Math.cos(a)*(rx+t), y+Math.sin(a)*(ry+t)];
     };
-    for (let i=0;i<n;i++) slab(slot,shade,[p(i,0),p(i,trim),p(i+1,trim),p(i+1,0)],z,depth,.62);
+    const closed=Math.abs(end-start-TAU)<1e-6;
+    for (let i=0;i<n;i++) slab(slot,shade,[p(i,0),p(i,trim),p(i+1,trim),p(i+1,0)],
+      z,depth,.62,z,[!closed && i===0,!closed && i===n-1]);
   }
   function finish() {
+    const updates=[];
     for (const [slot,{positions,colors,uv,indices,turned=[],curved=[]}] of batches) {
       const g = new T.BufferGeometry();
       g.setAttribute('position', new T.Float32BufferAttribute(positions,3));
@@ -204,34 +286,78 @@ export function workshopMesh(T, h, surface) {
       for (const [index,x,y,z] of curved) g.attributes.normal.setXYZ(index,x,y,z);
       // Smooth the circumference while keeping the lip and foot of turned
       // objects sharp. Each change of slope in the profile is its own surface.
-      for (const {first,theta,dh,dr,sides} of turned) {
-        const n=Math.hypot(dh,dr);
+      for (const {first,theta,foot,lip,sides} of turned) {
         for (let i=0;i<sides;i++) {
           const a=theta+TAU*i/sides;
-          const nx=dh*Math.sin(a)/n,ny=-dr/n,nz=dh*Math.cos(a)/n;
+          const sn=Math.sin(a),cs=Math.cos(a);
           const left=first+4*((i+sides-1)%sides), right=first+4*i;
-          for (const index of [left+1,left+2,right,right+3]) g.attributes.normal.setXYZ(index,nx,ny,nz);
+          for (const index of [left+1,right]) g.attributes.normal.setXYZ(index,foot[0]*sn,foot[1],foot[0]*cs);
+          for (const index of [left+2,right+3]) g.attributes.normal.setXYZ(index,lip[0]*sn,lip[1],lip[0]*cs);
         }
       }
       g.computeBoundingBox();
       g.computeBoundingSphere();
+      const motion=flames.filter(part=>part.slot===slot);
+      if(motion.length) {
+        // Keep the roots fixed, bend only the luminous tips. Always sample
+        // the rest pose so replay and live viewing use the same time origin.
+        const p=g.attributes.position;
+        p.setUsage(T.DynamicDrawUsage);
+        if(slot==='ember') {
+          g.boundingBox.max.y+=.75;
+          g.boundingBox.min.z-=.15;
+          g.boundingBox.max.z+=.15;
+          g.boundingSphere.radius+=.75;
+        }
+        updates.push(time=>{
+          for(const {first,end,base,phase,drift} of motion) {
+            if(drift) {
+              const t=(time*drift+phase)%1,scale=Math.sin(t*Math.PI);
+              const u=.076*t*Math.sin(phase*11+t*7),v=.48*t+.15*t*t;
+              for(let i=first;i<end;i+=3) {
+                p.array[i]=positions[first]+(positions[i]-positions[first])*scale;
+                p.array[i+1]=positions[first+1]+(positions[i+1]-positions[first+1])*scale+v;
+                p.array[i+2]=positions[first+2]+(positions[i+2]-positions[first+2])*scale+u;
+              }
+              continue;
+            }
+            const lift=.118*Math.sin(15*time+phase)+.077*Math.cos(23*time+phase*3);
+            const lean=.129*Math.sin(9*time+phase)+.058*Math.cos(18*time+phase*2);
+            for(let i=first;i<end;i+=3) {
+              const rise=Math.max(0,positions[i+1]-base);
+              p.array[i+1]=positions[i+1]+rise*lift;
+              const curl=slot==='ember' ? .12*Math.sin(rise*16-time*8+phase) : 0;
+              p.array[i+2]=positions[i+2]+rise*(lean+curl);
+            }
+          }
+          p.needsUpdate=true;
+        });
+      }
       let material;
       if (slot==='lit') material = new T.MeshBasicMaterial({vertexColors:true});
+      else if(slot==='ember') {
+        const FireMaterial=T.MeshBasicNodeMaterial || T.MeshBasicMaterial;
+        material=new FireMaterial({vertexColors:true,transparent:true,
+          depthWrite:false,blending:T.AdditiveBlending});
+        // Emission integrates over a shorter path near the edge of each
+        // flame. The swept surfaces themselves provide the optical thickness.
+        if(T.TSL) {
+          const {normalViewGeometry,positionViewDirection}=T.TSL;
+          material.opacityNode=normalViewGeometry.dot(positionViewDirection).abs().pow(1.63);
+        }
+      }
       else if (slot==='wool') material = runner(T);
-      else if (slot==='glass') material = new T.MeshStandardMaterial({
-        vertexColors:true,roughness:.18,metalness:.12,transparent:true,opacity:.22,
-        depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
-      });
-      else if (slot==='pottery' || slot==='brass') material = new T.MeshStandardMaterial({
-        vertexColors:true,roughness:slot==='brass'?.37:.77,metalness:slot==='brass'?.68:0,
-      });
+      else if (slot==='glass' || slot==='pottery' || slot==='brass' || slot==='glaze') material=handFinish(T,slot);
       else material = surface(slot,{color:'#ffffff',vertexColors:true});
       const mesh = new T.Mesh(g,material);
       mesh.name = h.kind+'-'+slot;
-      mesh.castShadow = mesh.receiveShadow = slot!=='lit' && slot!=='glass';
+      mesh.castShadow = mesh.receiveShadow = slot!=='lit' && slot!=='glass' && slot!=='ember';
       group.add(mesh);
     }
+    if(updates.length) group.userData.react=(_id,_signals,time=0)=>{
+      for(const update of updates) update(time);
+    };
     return group;
   }
-  return {rand,at,place,face,curvedFace,slab,beam,box,turn,arch,block,lights,finish,tint:h.tint||'#ffffff'};
+  return {rand,at,place,face,curvedFace,slab,beam,box,turn,arch,flicker,flue,block,lights,finish,tint:h.tint||'#ffffff'};
 }

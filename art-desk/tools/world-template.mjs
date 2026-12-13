@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import {
-  canonicalJson, ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, HAVEN_CAPABILITIES, validateOpsBatchPayload,
+  isMoonTemplate, canonicalJson, ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, HAVEN_CAPABILITIES, validateOpsBatchPayload,
 } from './wishdesk-contract.mjs';
 
 export const COAST = Object.freeze({
@@ -12,14 +12,19 @@ export const COAST = Object.freeze({
   sha256: '3385b36b40b80cf7f94665542a1ce5c38e706e2a8d488185f0dc39b2f56c89df',
 });
 export const MOON_BAY = Object.freeze({
+  id: 'moon-bay@2', version: 2, sourceWorldSlug: 'moon-bay', sourceRev: 1, openOnly: true,
+  url: '/api/v4/public/templates/moon-bay@2.json',
+  sha256: '80406535405ef62d895990bda5d5206dc42e0f856269174894d7b9b493d72130',
+});
+export const MOON_V1 = Object.freeze({
   id: 'moon-bay@1', version: 1, sourceWorldSlug: 'moon-bay', sourceRev: 1, openOnly: true,
   url: '/api/v4/public/templates/moon-bay@1.json',
   sha256: '89b9836649826f436f28c2b8594bd80265fb8bdd436a4258dfa208ec305f2a91',
 });
-export const WORLD_TEMPLATES = Object.freeze([Object.freeze({ id: 'blank', version: 1 }), COAST, MOON_BAY]);
-export const releaseById = id => [COAST, MOON_BAY].find(release => release.id === id);
+export const WORLD_TEMPLATES = Object.freeze([Object.freeze({ id: 'blank', version: 1 }), COAST, MOON_BAY, MOON_V1]);
+export const releaseById = id => [COAST, MOON_BAY, MOON_V1].find(release => release.id === id);
 export const MOON_FRONTIER = 'p_2_-1';
-export const isMoonFrontier = (world, parcelId) => world.template?.id === MOON_BAY.id && parcelId === MOON_FRONTIER;
+export const isMoonFrontier = (world, parcelId) => isMoonTemplate(world.template?.id) && parcelId === MOON_FRONTIER;
 export const SCENE_CAPABILITIES = Object.freeze({
   kinds: Object.freeze([...BUILTIN_PUBLIC_KINDS, 'asset']),
   behaviors: ALLOWED_BEHAVIOR_TYPES, assetLicenses: Object.freeze(['CC0']),

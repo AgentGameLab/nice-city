@@ -27,7 +27,7 @@ import { mountPlotHud, recordHumanCorrection, recordPlaySample } from './ugc/plo
 import { createLivePulseStage } from './ugc/live-pulse-stage.js';
 
 import { loadWorldScene, loadWorldHead, loadWorldDelta, loadWorldWindow, diffSceneNodes } from './ugc/world-scene.js';
-import { CHUNK_SIZE_M } from '../tools/wishdesk-contract.mjs';
+import { CHUNK_SIZE_M, isMoonTemplate } from '../tools/wishdesk-contract.mjs';
 import { safeFetchJson } from './ugc/request.js';
 import { t } from './ugc/i18n.js';
 import { mountProposalReview, projectProposal, rehearseMachines } from './ugc/proposal.js';
@@ -127,7 +127,7 @@ function syncBasin() {
   }
   if (enabled && !basin) {
     basin = mountBasin({scene,env,camera,runtime,quality,anchor,canvas,playMode,resume,firstPerson,
-      moonBay:activeWorld?.template?.id==='moon-bay@1'});
+      moonBay:isMoonTemplate(activeWorld?.template?.id),commons:activeWorld?.template?.environment?.commons});
     basin.anchorKey = anchorKey;
     if (!current?.env?.look) pipeline.setLook(basin.look);
   }
@@ -279,6 +279,7 @@ function exposeFrame(pos, target, fov, dt, fStop=0) {
       !Number.isFinite(fov) || !Number.isFinite(dt) || dt<0 || dt>.1 || fov<12 || fov>110)
     throw new RangeError('Invalid lens or time step');
   savedLens ??= {p:camera.position.clone(), t:orbit.target.clone(), fov:camera.fov};
+  bayVisit?.step(dt);
   camera.position.set(...pos);
   orbit.target.set(...target);
   camera.fov=fov;
@@ -2212,7 +2213,7 @@ async function startWorld(world) {
   }
   const epoch = viewerEpoch;
   activeWorld = { ...world };
-  if (world.template?.id==='moon-bay@1') basinId=world.template.environment?.basin || 'sound';
+  if (isMoonTemplate(world.template?.id)) basinId=world.template.environment?.basin || 'sound';
   try {
     window.__ncPreloader?.setStage?.(78, 'scene');
     const authenticated = worldShell.getAuthState().authenticated;

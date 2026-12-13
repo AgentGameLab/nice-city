@@ -1,3 +1,4 @@
+import { isMoonTemplate } from '../../tools/wishdesk-contract.mjs';
 // Nice City · AgentGameLab Open UGC Shell
 // Single-row minimal topbar + Blurred-Sunset Arrival & X OAuth 2.0 PKCE Welcome Card +
 // Private Beta Teaser/Waitlist/Invite gate + Plaza & Discovery Drawer +
@@ -636,7 +637,7 @@ export function mountWorldShell({
   }
 
   function isBay() {
-    return worlds.find(w=>w.slug===activeSlug)?.template?.id==='moon-bay@1';
+    return isMoonTemplate(worlds.find(w=>w.slug===activeSlug)?.template?.id);
   }
 
   function getCurrentWorldVisibility() {
@@ -1036,7 +1037,7 @@ export function mountWorldShell({
         <select class="ugc-input" name="template">
           <option value="blank">${escapeHtml(msg(getLang(),'life-newWorld'))}</option>
           <option value="polite-coast@1">${escapeHtml(msg(getLang(),'life-coastTemplate'))}</option>
-          ${featureState.moonTemplate ? '<option value="moon-bay@1">'+escapeHtml(msg(getLang(),'mb-world-moon-bay-name'))+'</option>' : ''}
+          ${featureState.moonTemplate ? '<option value="moon-bay@2">'+escapeHtml(msg(getLang(),'mb-world-moon-bay-name'))+'</option>' : ''}
         </select>
         <small hidden>${escapeHtml(msg(getLang(),'life-templateHint'))}</small>
       </label>` : '';
@@ -1046,12 +1047,12 @@ export function mountWorldShell({
       const pct = Math.min(100, Math.round((lit / total) * 100));
       const isCurrent = w.slug === activeSlug;
       const wName = displayWorldName(w.nameI18n || w.name, w.slug);
-      const moon = w.official && w.template?.id==='moon-bay@1';
+      const moon = w.official && isMoonTemplate(w.template?.id);
       const wDesc = moon || (w.official && w.slug==='polite-coast')
         ? msg(getLang(),moon ? 'mb-world-moon-bay-desc' : 'mb-world-polite-coast-desc')
         : resolveText(w.description) || t('open.defaultDesc');
       const nextUnlockText = formatNextUnlock(w.milestones?.nextUnlock);
-      const goal = w.template?.id==='moon-bay@1'
+      const goal = isMoonTemplate(w.template?.id)
         ? w.firstMoon ? msg(getLang(),'mb-area-shared-island-open')
           : msg(getLang(),'mb-area-shared-island')+' · '+msg(getLang(),'mb-area-status-unopened')
         : nextUnlockText ? t('shell.nextUnlock', { label: nextUnlockText }) : t('open.explore');
@@ -1523,7 +1524,7 @@ export function mountWorldShell({
       featureState.coastTemplate = featureState.selfServeWorlds && Array.isArray(featRes.data.worldTemplates) &&
         featRes.data.worldTemplates.some(t=>t.id==='polite-coast@1' && t.version===1);
       featureState.moonTemplate = featureState.selfServeWorlds && Array.isArray(featRes.data.worldTemplates) &&
-        featRes.data.worldTemplates.some(t=>t.id==='moon-bay@1' && t.version===1);
+        featRes.data.worldTemplates.some(t=>t.id==='moon-bay@2' && t.version===2);
       featureState.openConsent = featRes.data.openConsent;
       if (featRes.data.features) {
         featureState.features = {
@@ -1556,7 +1557,7 @@ export function mountWorldShell({
       worlds = baseline.worlds;
     }
     const world = worlds.find((w) => w.slug === activeSlug);
-    if (world?.template?.id==='moon-bay@1') {
+    if (isMoonTemplate(world?.template?.id)) {
       const name=displayWorldName(world.nameI18n || world.name,world.slug);
       document.title=name+' · AgentGameLab';
       window.__ncPreloader?.identify?.(name,msg(getLang(),'mb-world-moon-bay-desc'),
@@ -1703,7 +1704,7 @@ export function mountWorldShell({
       body: JSON.stringify({
         name: payload.name,
         slug: payload.slug || undefined,
-        ...(selfServe && {selfServe:true,worldManifest:{version:1,template:payload.template || 'blank'},
+        ...(selfServe && {selfServe:true,worldManifest:{version:payload.template==='moon-bay@2'?2:1,template:payload.template || 'blank'},
           openConsent:{accepted:payload.consentAccepted===true,version:featureState.openConsent?.version,commercialGameUse:true,
             commercialTrainable:true,researchTrainable:true,thirdPartyAssetCleared:true}}),
         description: payload.description || '',

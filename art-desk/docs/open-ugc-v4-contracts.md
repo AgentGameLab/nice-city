@@ -2,8 +2,9 @@
 
 ## 第二地图及所有权投影
 
-- 默认入口仍为 `polite-coast`。从 `GET /api/v4/worlds` 选择 `official:true`、`slug:moon-bay`、`template.id:moon-bay@1` 的世界。旧存档同名冲突保持原样。初始版本 1 也可能有完整的分块渲染快照。
-- [月湾公开复建流程](../worlds/moon-bay/README.md)使用 `GET /api/v4/public/templates/moon-bay@1.json`、独立版本指纹和现有分批校验。读取公开模板和获准创建个人世界是两种能力。创建时校验开放许可、模板标识、版本和摘要。每个世界重建署名、初始地块、时钟和状态，不复制原世界的票据、授权、历史或账号。模板自带地块与日后个人认领分开核算。
+- 默认入口仍为 `polite-coast`。从 `GET /api/v4/worlds` 选择 `official:true`、`slug:moon-bay`、`template.id:moon-bay@2`（存量可为 `moon-bay@1`） 的世界。旧存档同名冲突保持原样。初始版本 1 也可能有完整的分块渲染快照。
+- [月湾公开复建流程](../worlds/moon-bay/README.md)使用 `GET /api/v4/public/templates/moon-bay@2.json`、独立版本指纹和现有分批校验。读取公开模板和获准创建个人世界是两种能力。创建时校验开放许可、模板标识、版本和摘要。每个世界重建署名、初始地块、时钟和状态，不复制原世界的票据、授权、历史或账号。模板自带地块与日后个人认领分开核算。
+- 新建月湾默认 @2，创建参数取模板的 version 和 id。@1 原包及摘要保留，不迁移既有世界。@2 的 `head.template.environment.commons` 为 `{profile:"banks@1",deckM:4,cells:[{gx,gz}]}`，不注册作品或所有权。用实时 `head.claimedParcels` 排除已占用格，普通认领及写入规则不变。每格 16 m，原点为左下界，负坐标向下取整。可使用从地面到预算允许上限的空间，不另售分层权。
 - `ownedParcels` 是当前身份在本世界的有界预览。超过 8 项时优先当前选中自有地块及手动认领，`hasMore` 为真，`next.ownedParcels` 给出受鉴权保护的 `GET /api/v4/worlds/{slug}/parcels/mine`。不要把预览遗漏当成空地。
 - 月湾世界列表投影增加只读布尔值 `firstMoon`。初始为假，七灯达成后永久为真。该模板的 `p_2_-1` 在首次月圆前认领和写入都返回 403 `FIRST_MOON_REQUIRED`。开放后仍须正常认领或获准协作。地块数不触发主城的建筑里程碑。
 
@@ -154,7 +155,7 @@ v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保�
   - 在 `Play` 模式下，玩家靠近任意 `drivable: true` 载具（或按一键 `Drive`）即可原地坐进该 Agent 造的车直接开走！
 - **向后兼容的公开形体选项**
   - `path.params.style = "asphalt"` 复用 `points / width / color / spacing / drape`，仅此样式允许宽至 16 m，压平的地基可取 `drape: false`。上限 240 段、480 三角面、1 次绘制。旧样式及默认值不变。
-  - `box.params.pack` 允许挂接 GAI v5 Tier 1 的 `nc-assembly/1` 可组合模型，复用 v4 提交通道。仅接受 `params.pack` 中版本化的参数曲面、材质表和本地实例变换。新客户端按距离选择几何，主城按最高档展开三角面、合批后的材质数和几何边界核算。旧客户端通过公开投影的 `box` 代理安全显示、保留动作。旧工具先查询 capabilities，不支持时保留代理或用兼容模式制作。详见 `/pack-guide.md`。
+  - `box.params.pack` 允许挂接 GAI v5 Tier 1 的 `nc-assembly/1` 可组合模型，复用 v4 提交通道。仅接受 `params.pack` 中版本化的参数曲面、材质表和本地实例变换。新客户端按距离选择几何，主城按最高档展开三角面、合批后的材质数和几何边界核算。旧客户端通过公开投影的 `box` 代理安全显示、保留动作。旧工具先查询 capabilities，不支持时保留代理或用兼容模式制作。可选 `materials[].finish` 仅接受 `pack.finishes` 公布的内置材质名称，不接受任意路径或外部贴图。详见 `/pack-guide.md`。
   - `nc-haven/1` 的根节点是 `kind:"box"`，参数严格为 `{"size":[10,12,10],"haven":{"kind":"lodge","seed":7,"tint":"#91663a"}}`。组件名查能力表，seed 为非负安全整数，tint 为六位 sRGB。各轴按原始尺寸独立缩放 0.25 至 1.6 倍，Y 向上，底面中心定位。仅用 `transform.p`、可选 `r:[0,yawDegrees,0]` 和单位 `s`。禁止混入 pack、finish、外部依赖、额外参数、父节点和 overrides.motion。必须绑定 `meta.workId` 与实际 `meta.parcelId`，在开放世界由作品所有者认领，批准的协作仍按原所有者查地权。以同作品下多个根节点组合。旋转后水平 AABB 必须在同一格内，可贴边，旋转行为按包围半径计。允许挂位及非随身握位，禁止持有或穿戴这些组件。basin 只提供气候标识，环绕环境由本机用户显式选用。
   - 服务端对合并后的最终节点校验，公开块 `appearance` 及其他作者可读节点保留完整 size 和校验后的 haven 三字段，不支持组件的客户端使用方块代理。预检、示例和修改流程见 `/haven-guide.md`。格式、种类、种子、颜色、尺寸、变换、绑定及越界分别返回 422 `HAVEN_SCHEMA`、`HAVEN_KIND`、`HAVEN_SEED`、`HAVEN_TINT`、`HAVEN_SIZE`、`HAVEN_TRANSFORM`、`HAVEN_BINDING`、`HAVEN_BOUNDS`。未认领或错误主体返回 403 `PARCEL_EDIT_FORBIDDEN`。超额返回 422 `{PARCEL|CHUNK}_HAVEN_{TRIANGLE|DRAW_CALL}_LIMIT_EXCEEDED`，含区域、实际值和上限。协作、版本、权限、许可及派生血缘沿用原协议。
   - `box.params.finish` 可选 `"windows"`（窗框与玻璃）、`"tile"`（瓷砖）、`"plank"`（木板）或默认 `"plain"`。尺寸限制不变，12 三角面、1 次绘制。

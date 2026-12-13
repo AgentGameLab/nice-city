@@ -1,5 +1,5 @@
 import { mulberry32 } from '../objects/generators-core.js';
-import { foliageAtlas } from './botany-atlas.js';
+import { foliageMaterial } from './botany.js';
 
 const TAU = Math.PI * 2;
 const { cos, sin, min, max } = Math;
@@ -11,13 +11,14 @@ const inlet = [5.61, 7.98];
 export function dressQuay(T, m, h, surface) {
   if (!Number.isInteger(h.seed) || h.seed < 4 || h.seed > 9) return null;
   const random = mulberry32(h.seed * 811 + 23);
+  const detail = mulberry32(h.seed ^ 0x1631);
   const rand = (a, b) => a + (b - a) * random();
   const group = new T.Group();
   group.name = 'foreshore';
   const south = h.seed >= 7;
   const rock = { p: [], c: [], uv: [], index: [] };
-  const grass = { p: [], c: [], uv: [], index: [], n: [] };
-  const rushes = { p: [], c: [], uv: [], index: [], n: [] };
+  const grass = { p: [], c: [], uv: [], index: [], n: [], flex: [] };
+  const rushes = { p: [], c: [], uv: [], index: [], n: [], flex: [] };
   const V = (x, y, z) => new T.Vector3(x, y, z);
   const C = hex => new T.Color(hex);
   const vec = v => [v.x, v.y, v.z];
@@ -42,14 +43,16 @@ export function dressQuay(T, m, h, surface) {
     const span = V(cos(a) * breadth, 0, sin(a) * breadth);
     const tip = p.clone().add(V(breadth * .39, min(3.96 - p.y, height), breadth * rand(-.37, .37)));
     const n = V(-sin(a), rand(.83, 1.62), cos(a)).normalize();
-    const color = C(0x638a43).lerp(C(herb ? 0x9baf50 : 0xe5be76), random()).multiplyScalar(rand(.74, 1.28));
-    const shade = color.clone().multiplyScalar(.29);
+    const color = C(0x779449).lerp(C(herb ? 0xa9c068 : 0xe5be76), random()).multiplyScalar(rand(.82, 1.28));
+    const shade = color.clone().multiplyScalar(.52);
     const u = Math.floor(4 * random()) * .25, v = herb ? .75 : .5;
     const k = vertex(grass, p.clone().sub(span), shade, u, v, n);
     vertex(grass, p.clone().add(span), shade, u + .25, v, n);
     vertex(grass, tip.clone().add(span), color, u + .25, v + .25, n);
     vertex(grass, tip.clone().sub(span), color, u, v + .25, n);
     grass.index.push(k, k + 1, k + 3, k + 3, k + 1, k + 2);
+    const flex = min(room * .12, height * .09);
+    grass.flex.push(0, 0, flex, flex);
   }
 
   function riprap(x, z, rx, rz, height, count, plants) {
@@ -67,13 +70,13 @@ export function dressQuay(T, m, h, surface) {
       const point = (r, y) => V(x + r * dx, y, z + r * dz);
       const high = min(3.6, height + dx * tilt - dz * .22 + rand(-.075, .075));
       const water = min(high - .17, 1.59 + dz * .05 + rand(-.055, .09));
-      const bottom = point(rand(.76, .96), rand(.32, .54));
+      const bottom = point(rand(.88, 1), 0);
       const tidemark = point(1, water);
       const shoulder = point(rand(.72, .96), water + .69 * (high - water));
       const lip = point(rand(.42, .71), high);
       edges.push({ bottom, tidemark, shoulder, lip });
     }
-    const bed = V(x, .31, z);
+    const bed = V(x, 0, z);
     const off = rand(0, 5);
     const topUV = ([x, , z]) => [x * 1.46 + off, z * 1.46];
     for (let j = 0; j < count; j++) {
@@ -81,7 +84,7 @@ export function dressQuay(T, m, h, surface) {
       const gray = shade.clone().multiplyScalar(rand(.78, 1.03));
       const lichen = gray.clone().lerp(moss, rand(.16, .82));
       // The high-water stain has a lower roughness and continues underwater.
-      const bottom = wet.clone().multiplyScalar(.26);
+      const bottom = wet.clone().multiplyScalar(.52);
       const pts = [a.bottom, b.bottom, b.tidemark, a.tidemark, bed];
       const k = rock.p.length / 3;
       for (const [i, p] of pts.entries()) {
@@ -94,19 +97,58 @@ export function dressQuay(T, m, h, surface) {
       m.face('rock', lichen.toArray(), [a.shoulder, b.shoulder, b.lip, a.lip].map(vec),
         [.71, .74, 1, .88], off);
       m.face('rock', lichen.toArray(), [vec(cap), vec(a.lip), vec(b.lip)], [1, .87, .91], off, topUV);
+      // Trailing herbs wind down the exposed shoulder. Attach at the top
+      // seam, follow the facet to its outer edge and let only the ends sway.
+      if (height > 2.21 && a.lip.z > z && detail() < .49) {
+        for (let i = 0; i < 3; i++) {
+          const t = detail(), width = .075 + .083 * detail();
+          const p = a.lip.clone().lerp(b.lip, t);
+          const mid = a.shoulder.clone().lerp(b.shoulder, t);
+          const lower = a.tidemark.clone().lerp(b.tidemark, t);
+          const outward = V(mid.x - x, 0, mid.z - z).normalize();
+          mid.addScaledVector(outward, .041);
+          lower.lerp(mid, .12 + .56 * detail()).addScaledVector(outward, .064);
+          const side = V(-outward.z, 0, outward.x);
+          const color = C(0x769447).lerp(C(0xc5bb63), detail());
+          const u = Math.floor(4 * detail()) * .25, k = grass.p.length / 3;
+          for (const [q, v, flex] of [[p, 0, 0], [mid, .44, .009], [lower, 1, .039]]) {
+            const margin = min(.03, width) + flex;
+            if (flex) {
+              q.x = Math.sign(x) * max(quayEnds[0] + margin, min(quayEnds[1] - margin, Math.abs(q.x)));
+              q.z = max(inlet[0] + margin, min(inlet[1] - margin, q.z));
+            }
+            // Narrow both sides equally near the boundary. Clamping only
+            // one side moves the sprig's centre off the rock seam.
+            const room = min(Math.abs(q.x) - quayEnds[0], quayEnds[1] - Math.abs(q.x),
+              q.z - inlet[0], inlet[1] - q.z) - flex;
+            for (const sign of [-1, 1]) {
+              const pos = q.clone().addScaledVector(side, sign * min(room, width));
+              vertex(grass, pos, color, sign < 0 ? u : u + .25, .75 + .25 * v, outward);
+              grass.flex.push(flex);
+            }
+          }
+          grass.index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2,
+            k + 2, k + 3, k + 4, k + 3, k + 5, k + 4);
+        }
+      }
     }
-    for (let i = 0; i < plants; i++) {
+    function rooted() {
       const j = Math.floor(random() * count);
       const edge = edges[j].lip.clone().lerp(edges[(j + 1) % count].lip, random());
       const base = cap.clone().lerp(edge, Math.sqrt(random()));
       base.y -= .034;
-      tuft(base, rand(.13, .64), random() > .42);
+      return base;
     }
+    for (let i = 0; i < plants; i++) tuft(rooted(), rand(.13, .64), random() > .42);
+    return rooted;
   }
 
   function reeds(x, z) {
+    // Sample the actual rock cap at the roots. At ebb even the shortest
+    // tuft remains seated, and stems can lean out over the wash.
+    const rooted = riprap(x, z, .54, .41, rand(1.12, 1.39), 8, 0);
     for (let i = 0; i < 26; i++) {
-      const p = V(x + rand(-.28, .28), rand(1.13, 1.32), z + rand(-.19, .19));
+      const p = rooted();
       const h = rand(.54, 1.31);
       tuft(p, h, false);
       if (i % 3) continue;
@@ -114,21 +156,25 @@ export function dressQuay(T, m, h, surface) {
       // Reed heads retain depth when viewed from the bridge above.
       const r = rand(.014, .023);
       const stem = C(0x939347), head = C(0x723b22).lerp(C(0xdaa259), random());
-      for (let wing = 0; wing < 2; wing++) {
-        const n = V(wing, .37, 1 - wing).normalize();
-        const side = V(1 - wing, 0, wing);
-        const row = (v, w, color) => {
-          const k = vertex(rushes, v.clone().addScaledVector(side, -w), color, 0, v.y, n);
-          vertex(rushes, v.clone().addScaledVector(side, w), color, 1, v.y, n);
-          return k;
-        };
-        const k = row(p, .007, stem);
-        row(tip, .004, stem);
-        row(tip.clone().add(V(0, .023, 0)), r, head);
-        row(tip.clone().add(V(.009, .142, 0)), r * .84, head);
-        row(tip.clone().add(V(.012, .181, 0)), .002, head);
-        for (let j = k; j < k + 8; j += 2) rushes.index.push(j, j + 1, j + 3, j, j + 3, j + 2);
-      }
+      const phase = rand(0, TAU), bend = h * .074;
+      const row = (v, w, color, flex) => {
+        const k = rushes.p.length / 3;
+        for (let j = 0; j < 4; j++) {
+          const a = phase + j * TAU / 4;
+          const n = V(cos(a), .32, sin(a)).normalize();
+          vertex(rushes, v.clone().addScaledVector(n, w), color, j / 4, v.y, n);
+          rushes.flex.push(flex);
+          if (flex) {
+            const s = k + j, t = k + (j + 1) % 4;
+            rushes.index.push(s - 4, s, t, s - 4, t, t - 4);
+          }
+        }
+      };
+      row(p, .007, stem, 0);
+      row(tip, .004, stem, bend);
+      row(tip.clone().add(V(0, .023, 0)), r, head, bend);
+      row(tip.clone().add(V(.009, .142, 0)), r * .84, head, bend);
+      row(tip.clone().add(V(.012, .181, 0)), .002, head, bend);
     }
   }
 
@@ -141,7 +187,7 @@ export function dressQuay(T, m, h, surface) {
       const height = high + rand(-.14, .19);
       const axis = rand(0, TAU);
       m.turn('wood', timber, x, 0, z,
-        [[.37, .152, .22], [1.58, .153, .34], [1.81, .14, .78],
+        [[0, .152, .22], [1.58, .153, .34], [1.81, .14, .78],
           [height - .025, .139], [height, .115]], 10, axis);
       for (const y of [1.94, height - .18]) {
         m.turn('brass', iron, x, y, z, [[0, .148], [.084, .149]], 10, axis);
@@ -194,6 +240,7 @@ export function dressQuay(T, m, h, surface) {
     geometry.setAttribute('color', new T.Float32BufferAttribute(batch.c, 3));
     geometry.setAttribute('uv', new T.Float32BufferAttribute(batch.uv, 2));
     geometry.setIndex(batch.index);
+    if (batch.flex) geometry.setAttribute('flex', new T.Float32BufferAttribute(batch.flex, 1));
     if (batch.n) geometry.setAttribute('normal', new T.Float32BufferAttribute(batch.n, 3));
     else geometry.computeVertexNormals();
     const mesh = new T.Mesh(geometry, material);
@@ -202,14 +249,10 @@ export function dressQuay(T, m, h, surface) {
     group.add(mesh);
   }
   add('tidemark', rock, surface('rock', { vertexColors: true, roughness: .39 }));
-  const material = new T.MeshStandardNodeMaterial({
-    vertexColors: true, map: foliageAtlas(T), side: T.DoubleSide, roughness: .92, alphaTest: .31,
-  });
-  material.normalNode = T.TSL.normalViewGeometry;
+  const { material, blades, time } = foliageMaterial(T);
+  group.userData.havenTick = seconds => { time.value = seconds; };
   add('reeds', grass, material);
-  add('rushes', rushes, new T.MeshStandardMaterial({
-    vertexColors: true, side: T.DoubleSide, roughness: .94,
-  }));
+  add('rushes', rushes, blades);
   if (south) group.rotation.y = Math.PI;
   return group;
 }

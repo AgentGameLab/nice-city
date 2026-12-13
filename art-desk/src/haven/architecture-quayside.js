@@ -24,16 +24,24 @@ export function roomWindows(sash) {
       m.face('lit',tint,points,weights.map(v=>lamp*v+.043));
       // The glazing reflects the sky more strongly near the top reveal.
       m.face('glass',row===2?'#bed4da':'#768e91',
-        points.map(([u,v,d])=>[u,v,d+.013]),[.32,.39,.74,.71]);
+        points.map(([u,v])=>[u,v,z+.116]),[.32,.39,.74,.71]);
     };
     sash({...m,face},x,y,z,w,h,detail,false);
+    if(k%3===2) {
+      // Ink bottles on the inner ledge, between the drape and the daylight.
+      for(const sign of BOTH) {
+        const high=sign>0?.197:.139;
+        m.turn('glaze',sign>0?'#453731':'#4d645b',x+sign*w*.143,y,z+.074,
+          [[0,.032,.4],[.064,.039],[high-.062,.037],[high-.026,.017],[high,.021]],8);
+      }
+    }
     if(!curtain) return;
     for(const side of BOTH) {
-      const depth=z+.109, edge=x+side*w*.495;
+      const depth=z+.05, edge=x+side*w*.495;
       const span=w*(side<0?.133:.201)*(.92+.39*Math.sin(k*2.77+side));
       const hem=[.82,.38,.6,1.11];
       for(let j=0;j<3;j++) for(let i=0;i<4;i++) {
-        const p=(r,t)=>[edge-side*span*hem[r]*(t/4),y+h*r/3,depth+(t%2)*.002];
+        const p=(r,t)=>[edge-side*span*hem[r]*(t/4),y+h*r/3,depth+(t%2)*.029];
         const drape=[p(j,i),p(j,i+1),p(j+1,i+1),p(j+1,i)];
         if(side>0) drape.reverse();
         const fold=i%2?.65:.97;
@@ -67,9 +75,11 @@ function tiledRoof(m,w,d,y,rise,left,right,setback) {
       const t=v/rows,top=(v+1)/rows*end;
       const n=p===q?Math.max(1,Math.ceil(columns*(1-t))):columns;
       for(let u=0;u<n;u++) {
-        const lo=u/n,hi=(u+1)/n,h=rand(.047,.07);
-        const c=point(lo,t*end,h),f=point(hi,t*end,h);
-        const shade=rand(.66,1.03);
+        const seam=i=>i===0?0:i===n?1:(i+.27*Math.sin(v*2.648)+.092*Math.sin(i*3.57+v))/n;
+        const lo=seam(u),hi=seam(u+1),h=rand(.041,.074);
+        const c=point(lo,t*end,h),f=point(hi,t*end,h+.014*Math.sin(u*11+v*1.17));
+        const damp=Math.max(0,Math.sin(lo*22.1+t+side)*.54+Math.cos(lo*13.7-t*2.11)*.46);
+        const tone=rand(.768,1.04),shade=[tone*(1-.32*damp),tone*(1-.142*damp),tone*(1-.25*damp)];
         face('roof',shade,[c,f,point(hi,top,.01),point(lo,top,.01)],[1,.93,.49,.52],v+u*.37);
         face('roof',shade,[f,c,point(lo,t*end,-.003),point(hi,t*end,-.003)],[1,.87,.52,.39],v-u*.41);
       }
@@ -82,7 +92,7 @@ function tiledRoof(m,w,d,y,rise,left,right,setback) {
 
 function chimney(m,x,y,z,height) {
   const {box,turn}=m;
-  box('stone',.89,x,y-height/2,z,.591,height,.636,.026);
+  m.flue(x,y-height,y,z,.591,.636);
   for(const h of [y-.32,y-.083]) box('ashlar',.86,x,h,z,.749,.153,.797,.016);
   for(const side of BOTH) turn('pottery','#985638',x+.142*side,y-.013,z,
     [[0,.132],[.204,.105],[.261,.141],[.324,.141],[.324,.089,.18]],9);
@@ -104,6 +114,21 @@ function dormer(m,x,y,z,sash) {
   });
 }
 
+function parcels(m,x,y,z) {
+  // Criss-crossed cord wraps each individual bale. The lower folds are
+  // compressed and darker where one pack rests on the other.
+  let base=y;
+  for(let i=0;i<2;i++) {
+    const width=.413-i*.104,height=.14-i*.031,depth=.178-i*.033;
+    m.at(x+.041*i,base+height/2,z,-.046+i*.133,()=>{
+      m.box('pottery',i?'#ac764c':'#ad925c',0,0,0,width,height,depth,.019,.64);
+      for(const s of BOTH) m.box('pottery','#65442d',s*width*.294,0,0,.013,height+.005,depth+.005);
+      m.box('pottery','#6a4531',0,0,.022,width+.004,height+.006,.011);
+    });
+    base+=height+.005;
+  }
+}
+
 function bayTrade(m,w,d,belt,sash,portal) {
   const {box,at,beam,rand,turn}=m;
   const order=rand()>.5?1:-1;
@@ -118,8 +143,12 @@ function bayTrade(m,w,d,belt,sash,portal) {
   }
   for(let k=-3;k<=3;k++) {
     const h=rand(.173,.326);
-    turn('pottery',['#46352b','#a66242','#5f6447'][(k+3)%3],x+k*.393,.894,.491,
-      [[0,.119],[.098,.146],[h,.095],[h+.044,.109]],9);
+    if(k===-2) parcels(m,x-.833,.89,.502);
+    if(k===-1 || k===-2) continue;
+    const u=x+k*.393+.036*Math.sin(k*2),z=.503+.028*Math.cos(k*3);
+    turn('glaze',['#46352b','#a66242','#5f6447'][(k+3)%3],u,.89,z,
+      [[0,.108,.45],[.098,.146],[h,.095],[h+.039,.109],[h+.044,.092],[h+.008,.087,.43]],12);
+    if(k%2) turn('wood',.88,u,.89+h,z,[[.017,.083],[.061,.089],[.077,.037]],10);
   }
   awning(m,x,belt-.303,3.724,Math.min(1.01,3.86-d));
   for(const side of BOTH) {
@@ -162,6 +191,12 @@ function loggia(m,w,belt) {
     box('wood',.78,x,1.395,.204,1.232,.057,.08);
     box('wood',.81,x,y,.163,1.257,.117,.151);
     box('stone',1.03,x,.703,.196,1.59,.128,.477,.012);
+    if(x<-1) parcels(m,x+.156,.767,.326);
+    else for(let i=0;i<3;i++) {
+      const h=.112+i*.043;
+      turn('glaze',['#5e7971','#5b4131','#9f613c'][i],x-.358+i*.192,.767,.331,
+        [[0,.056,.48],[.061,.079],[h,.067],[h+.04,.033],[h+.052,.043],[h+.064,.034]],12);
+    }
     arch('ashlar',1.06,x,y,.224,r,r,.209,.373,12);
   }
   for(const x of [-2.813,-1.121,.548]) {

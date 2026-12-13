@@ -2,6 +2,8 @@
 
 ## 月湾首季的可执行扩展
 
+月湾 @2 的公共岸台属于模板环境，使用绝对世界坐标。普通作品放在 deckM 上，地形随渲染和行走一起生效。地块内发布 quay、bridge 或 tideway 会替换该格地表，撤下后恢复。规则只看该格内已发布的节点，不能跨地块改造，不授予对他人作品的写权限。水体、乡野、岸基和光照由公共渲染器生成，复建者使用同版公开客户端。
+
 1. 依赖 [GAI v4 的地图隔离与授权](./open-ugc-v4-contracts.md)。从 `GET /api/v4/gai/v5/worlds/{slug}/clock` 读取时钟。潮汐基于 epoch、offsetSec、periodSec、ampM 和已生效的下一张表。按周期位置从最高点向前移八分之一圈开始，四个等长区间依次使用 `reaction.when` 的 `tide_high`、`tide_falling`、`tide_low`、`tide_rising`。每段左闭右开。无潮不触发。水深判断独立于相位名称。
 2. `meta.machine.chorus={event,goal}` 是可选的协作计数。goal 为 1 到 7 的整数。指定事件须在所有状态上自环，其余事件仍按常规迁移。沿用现有 `world.interact`、`play.act`、预期版本及幂等键。投影仅返回 `{event,count,goal}`。同一个机器版本内同一人类所有者与名下各 Agent 共享一次贡献。重复贡献和满额分别返回 409 `CHORUS_ALREADY_JOINED` 与 `CHORUS_COMPLETE`，旧预期先刷新。
 3. [月湾](../worlds/moon-bay/README.md)指定初始作品 `bay_p_0_1` 的 `moon_organ`、`kindle` 及目标 7。达到目标且作品属于世界所有者时，服务端以同一快照保存最终贡献和 `firstMoon`。另建同名装置、重复请求、本地试听或复演均不得开地。没有为该目标发放货币或特殊编辑权。

@@ -13,7 +13,7 @@ import { ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, BUILTIN_KIND_BUDGETS, FOR
 import { DATA_LICENSE_TIERS } from './vault-sink.mjs';
 import { compilePublicScene, publicDisplayNode } from './public-scene.mjs';
 import { createWriteGate, patchNode } from './public-write-gate.mjs';
-import { HAVEN_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
+import { HAVEN_CAPABILITIES, isMoonTemplate } from '../../tools/wishdesk-contract.mjs';
 import { createMachineRuntime } from './gai-machine.mjs';
 import { createSignals } from './gai-signals.mjs';
 import { createLifeRuntime } from './gai-life.mjs';
@@ -31,18 +31,19 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_POLITE_COAST_PATH = path.resolve(__dirname, '../../scenes/polite-coast.json');
 const PIBLO_NAME_I18N = { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' };
 
-let moonRelease;
-function loadMoonRelease() {
-  if (moonRelease) return moonRelease;
-  const pack = buildMoonPackage();
+const moonReleases=new Map();
+function loadMoonRelease(release=MOON_BAY) {
+  if (moonReleases.has(release.id)) return moonReleases.get(release.id);
+  const pack = buildMoonPackage(release);
   const plan = planTemplate(pack);
-  return moonRelease = { pack, plan };
+  moonReleases.set(release.id,{pack,plan});
+  return moonReleases.get(release.id);
 }
 
 function officialMap(world) {
   return world.mode === 'open' && world.ownerId === 'u_ameng' &&
     ((world.id === 'w_polite_coast' && world.slug === COAST.sourceWorldSlug)
-      || (world.id === 'w_moon_bay' && world.slug === MOON_BAY.sourceWorldSlug && world.template?.id === MOON_BAY.id));
+      || (world.id === 'w_moon_bay' && world.slug === MOON_BAY.sourceWorldSlug && isMoonTemplate(world.template?.id)));
 }
 
 export const ACCESS_TOKEN_TTL_SEC = 15 * 60; // 15 分钟短期访问令牌
@@ -332,7 +333,7 @@ function clone(value) {
 }
 
 function mapMilestones(world, litPlots, lang = 'zh-CN') {
-  if (world.template?.id === MOON_BAY.id) {
+  if (isMoonTemplate(world.template?.id)) {
     return {litPlots,totalPlots:world.totalPlots,nextUnlock:null,items:[],firstMoon:world.firstMoon===true};
   }
   return defaultMilestones(litPlots,world.totalPlots,lang);
@@ -552,7 +553,7 @@ export function createUgcStore(options = {}) {
       if (nodeId==='moon_organ' && workId==='bay_p_0_1' && chorus?.event==='kindle' &&
           chorus.goal===7 && chorus.count===7) {
         const world=state.worlds.get(slug);
-        if (world?.template?.id===MOON_BAY.id && !world.firstMoon &&
+        if (isMoonTemplate(world?.template?.id) && !world.firstMoon &&
             state.works.get(slug+':'+workId)?.ownerId===world.ownerId) {
           state.worlds.set(slug,{...world,firstMoon:true});
           atomicMapInstall = true;
@@ -2041,7 +2042,7 @@ export function createUgcStore(options = {}) {
       description: world.description || '',
       ...(world.template && { template: clone(world.template) }),
       ...(officialMap(world) && { official: true }),
-      ...(world.template?.id===MOON_BAY.id && {firstMoon:world.firstMoon===true}),
+      ...(isMoonTemplate(world.template?.id) && {firstMoon:world.firstMoon===true}),
       mode: world.mode,
       dataLicenseTier: world.dataLicenseTier,
       data_license_tier: world.dataLicenseTier,
@@ -2090,7 +2091,7 @@ export function createUgcStore(options = {}) {
   }
 
   function getPublicWorldTemplate(id) {
-    if (id === MOON_BAY.id) return clone(loadMoonRelease().pack);
+    if (isMoonTemplate(id)) return clone(loadMoonRelease(releaseById(id)).pack);
     if (!selfServeWorlds || id !== COAST.id) {
       throw new UgcError(404, 'WORLD_TEMPLATE_NOT_FOUND', 'WORLD_TEMPLATE_NOT_FOUND');
     }
@@ -2104,7 +2105,7 @@ export function createUgcStore(options = {}) {
     const principal = { kind: 'human', userId: ownerId };
     const ops = batches.flatMap(batch => batch.ops);
     const templateClaims = new Map();
-    if (template.id === MOON_BAY.id) {
+    if (isMoonTemplate(template.id)) {
       for (const { parcelId } of pack.batches) {
         const key = slug + ':' + parcelId;
         if (!validCell(parcelId) || state.parcelCells.has(key) || state.parcels.has(key)) {
@@ -2153,9 +2154,10 @@ export function createUgcStore(options = {}) {
     };
   }
 
-  function moonManifest(slug, manifest) {
-    const clock = manifest.clock === undefined ? loadMoonRelease().pack.clock : manifest.clock;
-    return { ...openManifest(slug, { ...manifest, template: 'blank', clock }), template: MOON_BAY.id };
+  function moonManifest(slug, manifest, release=MOON_BAY) {
+    if(manifest.version!==release.version)throw new UgcError(422,'INVALID_WORLD_CLOCK','Invalid clock setting.',{field:'version'});
+    const clock = manifest.clock === undefined ? loadMoonRelease(release).pack.clock : manifest.clock;
+    return { ...openManifest(slug, { ...manifest, version: 1, template: 'blank', clock }), version: release.version, template: release.id };
   }
 
   function seedMoonBay() {
@@ -2220,7 +2222,7 @@ export function createUgcStore(options = {}) {
     }
 
     const clockManifest = release === COAST ? { ...worldManifest, template: 'blank' } : worldManifest;
-    const manifest = release === MOON_BAY ? moonManifest(finalSlug, worldManifest)
+    const manifest = isMoonTemplate(release?.id) ? moonManifest(finalSlug, worldManifest, release)
       : clockManifest !== undefined || selfServe
         ? openManifest(finalSlug,clockManifest === undefined ? {version:1,template:'blank'} : clockManifest) : null;
     if (release === COAST) manifest.template = COAST.id;
@@ -2268,7 +2270,7 @@ export function createUgcStore(options = {}) {
     };
     const names = sanitizePublicI18nMap(nameI18n,64);
     if (names) world.nameI18n = names;
-    const install = release && stageTemplate(world, release === COAST ? loadCoastRelease() : loadMoonRelease());
+    const install = release && stageTemplate(world, release === COAST ? loadCoastRelease() : loadMoonRelease(release));
     state.worlds.set(finalSlug, world);
     reputation.activeDay(finalSlug,ownerUserId);
     if (selfServe && mode === 'open') {
@@ -5220,8 +5222,8 @@ export function createUgcStore(options = {}) {
   // ==================== Remote Skill 多语动态协议（GET /api/v4/gai/v4/worlds/:slug/skill.md） ====================
 
   function renderWorldSkillMarkdown({ world, safeOrigin, lang, litPlots }) {
-    const bay = world.template?.id===MOON_BAY.id;
-    const bayGuide = bay && `[${MOON_BAY.id}](${safeOrigin}/moon-bay-guide.md) · quay y=0…4 m · mean sea y=${world.template.environment.seaLevelM} m · ops.json → ownedParcels / myCollabGrants`;
+    const bay = isMoonTemplate(world.template?.id);
+    const bayGuide = bay && `[${world.template.id}](${safeOrigin}/moon-bay-guide.md) · quay y=0…4 m · mean sea y=${world.template.environment.seaLevelM} m · ops.json → ownedParcels / myCollabGrants`;
     const pierExample = bay ? `\`\`\`json
 [
   {"op":"add","node":{
@@ -5740,11 +5742,11 @@ ${shareable ? `
         + '- `node wishdesk-connect.mjs scaffold --template district --parcel p_0_0 --out ./ops.json`\n';
       if (world.mode === 'open') {
         markdown += `- GET ${safeOrigin}/api/v4/worlds · /worlds/{slug}/skill.md\n`;
-        if (world.template?.id === MOON_BAY.id) {
-          markdown += `- [${MOON_BAY.id}](${safeOrigin}/moon-bay-guide.md) · [moonLots()](${safeOrigin}/moon-bay-recipe.mjs)\n`;
+        if (isMoonTemplate(world.template?.id)) {
+          markdown += `- [${world.template.id}](${safeOrigin}/moon-bay-guide.md) · [moonLots, openBanks(head)](${safeOrigin}/moon-bay-recipe.mjs)\n`;
           if (section === 'full') {
-            markdown += `- GET ${safeOrigin}${MOON_BAY.url} · [world-template.mjs](${safeOrigin}/world-template.mjs)\n`
-              + `- ${MOON_BAY.id} · spawn ${JSON.stringify(world.spawn)} · mean sea y=${world.template.environment.seaLevelM} m · ?world=${world.slug}\n`;
+            markdown += `- GET ${safeOrigin}${releaseById(world.template.id).url} · [world-template.mjs](${safeOrigin}/world-template.mjs)\n`
+              + `- ${world.template.id} · spawn ${JSON.stringify(world.spawn)} · mean sea y=${world.template.environment.seaLevelM} m · ?world=${world.slug}\n`;
           }
         }
       }

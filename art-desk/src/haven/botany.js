@@ -7,7 +7,7 @@ const shared = new WeakMap();
 
 // Only the outer tips yield to the wind. Sample in world space so adjacent
 // plants stay in phase even when their parents have different yaw and scale.
-function foliageMaterial(T) {
+export function foliageMaterial(T) {
   if (shared.has(T)) return shared.get(T);
   const { Fn, uniform, positionGeometry, attribute, vec3, vec4, modelWorldMatrix,
     modelWorldMatrixInverse, normalViewGeometry } = T.TSL;
@@ -21,15 +21,22 @@ function foliageMaterial(T) {
   material.positionNode = Fn(() => {
     const world = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz;
     const gust = time.mul(1.76).sub(world.x.mul(.75)).sub(world.z.mul(.35));
-    const wave = gust.sin().mul(.57).add(gust.mul(2.38).add(world.y.mul(.94)).sin().mul(.23)).add(.2);
-    const amplitude = attribute('flex', 'float').mul(wave);
+    const lull = time.mul(.49).sub(world.x.mul(.23)).add(world.z.mul(.14)).sin().mul(.32).add(.68);
+    const wave = gust.sin().mul(.52).add(gust.mul(2.38).add(world.y.mul(.94)).sin().mul(.23)).add(.25);
+    const amplitude = attribute('flex', 'float').mul(wave).mul(lull);
     const offset = vec3(amplitude, 0, amplitude.mul(.46));
     return positionGeometry.add(modelWorldMatrixInverse.mul(vec4(offset, 0)).xyz);
   })();
   // A sprig has many leaf normals. Shade by their mean, including the
   // transmitted skylight on the reverse, independent of card winding.
   material.normalNode = normalViewGeometry;
-  const result = { material, time };
+  const blades = new T.MeshStandardNodeMaterial({
+    vertexColors: true, side: T.DoubleSide, roughness: .82,
+  });
+  blades.userData = { managed: true, sharedMaterial: true };
+  blades.positionNode = material.positionNode;
+  blades.normalNode = normalViewGeometry;
+  const result = { material, blades, time };
   shared.set(T, result);
   return result;
 }
@@ -98,11 +105,54 @@ export function buildBotany(THREE, h, surface) {
   const around = (p, a, r, dy) => V(p.x + cos(a) * r, p.y + dy, p.z + sin(a) * r);
   const radial = (a, y = 0) => V(cos(a), y, sin(a));
   const rock = new Batch(), bark = new Batch(), leaves = new Batch(), flowers = new Batch();
-  const trunks = [];
+  const trunks = [], shoots = new Batch();
+  const detail = mulberry32(h.seed ^ 0x810b7);
+
+  // Raised leaf litter covers the paving immediately below the crown. The
+  // occluded centre shades into scattered lighter moss at the broken margin.
+  function litter(p, radius, count) {
+    const top = p.clone();
+    top.y += Math.min(.087, radius * .16);
+    const k = rock.point(top, null, C(0x453823), p.x, p.z);
+    const phase = detail() * TAU;
+    for (let j = 0; j < count; j++) {
+      const angle = phase + TAU * (j + .41 * detail()) / count;
+      const edge = around(p, angle, radius * (.61 + .39 * detail()), 0);
+      const hue = C(0x8a774c).lerp(C(0x73853c), detail());
+      rock.point(edge, null, hue, edge.x, edge.z);
+      rock.indices.push(k, k + 1 + (j + 1) % count, k + 1 + j);
+    }
+  }
+
+  // Fold each blade lengthwise. Differently tilted halves catch alternating
+  // strips of skylight as the viewer moves around the clump.
+  function rosette(p, size, count) {
+    const phase = detail() * TAU;
+    for (let j = 0; j < count; j++) {
+      const a = phase + j * 2.4 + detail() * .32;
+      const reach = size * (.23 + detail() * .56);
+      const height = size * (.55 + detail() * .56);
+      const mid = around(p, a, reach * .35, height * .57);
+      const tip = around(p, a + detail() * .21, reach, height * (1 - .65 * reach / size));
+      const span = radial(a + Math.PI / 2).multiplyScalar(size * (.035 + .067 * detail()));
+      const ridge = mid.clone().add(V(0, span.length() * .47, 0));
+      const color = C(0x598549).lerp(C(detail() < .15 ? 0xd4aa68 : 0xacbc61), detail());
+      const n = radial(a + Math.PI, 1.33).normalize();
+      const bend = height * .096;
+      const k = shoots.point(p, n, color.clone().multiplyScalar(.31), .5, 0, 0);
+      for (const sign of [-1, 1]) {
+        const normal = n.clone().addScaledVector(span, sign * .51 / span.length()).normalize();
+        shoots.point(mid.clone().addScaledVector(span, sign), normal, color, (sign + 1) / 2, .5, bend * .34);
+      }
+      shoots.point(ridge, n, color.clone().multiplyScalar(1.22), .5, .5, bend * .34);
+      shoots.point(tip, V(0, 1, 0), color.clone().lerp(C(0xe0c478), .27), .5, 1, bend);
+      shoots.indices.push(k, k + 1, k + 3, k, k + 3, k + 2, k + 1, k + 4, k + 3, k + 3, k + 4, k + 2);
+    }
+  }
 
   function spray(p, q, span, n, tile, color, bend) {
     const u = (tile % 4) * .25, v = (tile >> 2) * .25;
-    const base = color.clone().multiplyScalar(.45);
+    const base = color.clone().multiplyScalar(.61);
     const side = span.clone().normalize().multiplyScalar(.37);
     const left = n.clone().sub(side).normalize(), right = n.clone().add(side).normalize();
     const i = leaves.point(p.clone().sub(span), left, base, u, v, 0);
@@ -115,8 +165,8 @@ export function buildBotany(THREE, h, surface) {
   function tuft(p, height, herb = false, golden = false) {
     const a = angle(), width = height * range(.28, .56);
     const tile = (herb ? 12 : 8) + Math.floor(rng() * 4);
-    const color = C(herb ? 0x8fba61 : 0x9eb853)
-      .lerp(C(golden ? 0xeab974 : 0x447342), rng()).multiplyScalar(range(.66, 1.4));
+    const color = C(herb ? 0x98be65 : 0xb1bd6c)
+      .lerp(C(golden ? 0xeab974 : 0x598753), rng()).multiplyScalar(range(.76, 1.3));
     const n = radial(a + Math.PI / 2, range(.85, 1.9)).normalize();
     const top = around(p, a + Math.PI / 2, width * range(-.7, .7), height);
     spray(p, top, radial(a).multiplyScalar(width), n, tile, color, height * .087);
@@ -146,6 +196,7 @@ export function buildBotany(THREE, h, surface) {
 
   function roots(p, r) {
     trunks.push({ p, r });
+    litter(p, r * 4.26, 27);
     for (let j = 0; j < 8; j++) {
       const a = j * .785 + range(-.2, .2);
       limb([around(p, a, .5 * r, 1.7 * r), around(p, a, r, .49 * r),
@@ -155,7 +206,7 @@ export function buildBotany(THREE, h, surface) {
 
   function spruce(p, height, levels, shoots, drift) {
     const path = [], radii = [], radius = height * range(.013, .018);
-    const lean = range(-.18, .18), hue = C(0x385c48).lerp(C(0x637a39), rng() * .57);
+    const lean = range(-.18, .18), hue = C(0x4c7352).lerp(C(0x859151), rng() * .57);
     for (let i = 0; i <= levels; i++) {
       const t = i / levels;
       path.push(V(p.x + drift * t ** 1.6 + sin(t * 7) * height * .008,
@@ -215,7 +266,7 @@ export function buildBotany(THREE, h, surface) {
       const knee = around(elbow, a - .23, reach * .38, range(.29, .78));
       const end = around(knee, a + .34, reach * .16, range(.51, 1.11));
       limb([start, elbow, knee, end], [.18, .123, .078, .037], 8);
-      const hue = C(0x608334).lerp(C(0xb9bd47), rng() * .72);
+      const hue = C(0x719447).lerp(C(0xb9bd57), rng() * .72);
       for (let j = 0; j < 6; j++) {
         const base = j < 2 ? elbow : j < 4 ? knee : end;
         const az = a + range(.29, 1.72) * (j % 2 ? 1 : -1);
@@ -252,6 +303,8 @@ export function buildBotany(THREE, h, surface) {
     for (let i = 0; i < 48; i++) {
       const base = around(V(0, 0, 0), angle(), range(.5, 3.43), 0);
       const size = range(.24, .82);
+      litter(base, size * .73, 12);
+      rosette(base, size, 9);
       for (let j = 0; j < 18; j++) {
         tuft(around(base, angle(), rng() * .6, 0), size * range(.39, 1.05), j % 4 === 0);
       }
@@ -411,17 +464,19 @@ export function buildBotany(THREE, h, surface) {
       const d = range(.083, .37);
       slab(bank(), d, d * range(.53, 1), d * range(.69, 1.23), 7, false);
     }
-    for (let j = 0; j < 79; j++) {
+    for (let j = 0; j < 72; j++) {
       const base = bank(), size = range(.14, .49);
-      for (let k = 0; k < 21; k++) {
+      litter(base, size * .85, 12);
+      rosette(base, size * 1.17, 7);
+      for (let k = 0; k < 13; k++) {
         const p = around(base, angle(), rng() * .32, 0);
         const edge = Math.hypot(p.x / 2.43, p.z / 1.34);
         tuft(p, size * range(.34, 1.2) * Math.min(1, 3 * (1.09 - edge)), j % 6 === 0, j % 5 === 0);
       }
     }
-    for (let j = 0; j < 17; j++) {
+    for (let j = 0; j < 14; j++) {
       const base = bank(.89), height = range(.39, .94);
-      for (let k = 0; k < 7; k++) {
+      for (let k = 0; k < 6; k++) {
         const p = around(base, angle(), rng() * .29, 0);
         tuft(p, height * .77, true);
         bloom(p, height * range(.78, 1.12), j % 4);
@@ -434,11 +489,12 @@ export function buildBotany(THREE, h, surface) {
   else if (h.kind === 'garden') garden();
   else throw new RangeError('Unknown botanical component');
 
-  const { material, time } = foliageMaterial(T);
+  const { material, blades, time } = foliageMaterial(T);
   group.userData.havenTick = seconds => { time.value = seconds; };
   if (rock.indices.length) group.add(rock.mesh(T, 'strata', surface('rock', { vertexColors: true })));
   if (bark.indices.length) group.add(bark.mesh(T, 'bark', surface('wood', { vertexColors: true })));
   group.add(leaves.mesh(T, 'foliage', material));
+  if (shoots.indices.length) group.add(shoots.mesh(T, 'blades', blades));
   if (flowers.indices.length) group.add(flowers.mesh(T, 'petals', flowersMaterial(T)));
 
   // A leaning crown can overshoot a lot by one or two branches. Fit the

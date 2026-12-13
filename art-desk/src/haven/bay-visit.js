@@ -1,3 +1,4 @@
+import { isMoonTemplate } from '../../tools/wishdesk-contract.mjs';
 import {mountPassage} from './tideway.js';
 import {mountVeil} from './resonance.js';
 import {moonSky} from './moon-sky.js';
@@ -11,7 +12,7 @@ const mmss=s=>pad(Math.floor(s/60))+':'+pad(s%60);
 const lampCount=7;
 
 export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,machines,toast}) {
-  const isBay=world?.template?.id==='moon-bay@1';
+  const isBay=isMoonTemplate(world?.template?.id);
   const source='bay_p_0_1';
   const passage=mountPassage({runtime,playMode,env,camera});
   const veil=isBay?mountVeil({T,scene,env,camera,runtime,sourceWorkId:source}):null;
@@ -167,10 +168,12 @@ export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,m
     for(const item of pool.visible.values()){
       if(!item.chorus) continue;
       let n=item.chorus.count;
+      if(item.nodeId==='moon_organ' && n===lampCount && isBay)opened=true;
       if(replayUntil && item.nodeId==='moon_organ' && n===lampCount)
         n=Math.max(0,lampCount-Math.ceil((replayUntil-now)/1000));
       signals.add(item.workId+'/lamps_'+n);
     }
+    sky?.step(opened && !replayUntil);
     veil?.tick(t,signals,opened && !replayUntil);
     return signals;
   }

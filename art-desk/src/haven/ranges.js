@@ -2,7 +2,7 @@ import * as T from 'three';
 import { scanned } from './surfaces.js';
 import { mulberry32 } from '../objects/generators-core.js';
 
-function rockNoise(seed){
+export function rockNoise(seed){
   const random=(x,z)=>{
     let n=Math.imul(x,1597334677)^Math.imul(z,3812015801)^seed;
     n=Math.imul(n^(n>>>16),0x7feb352d);
@@ -66,13 +66,15 @@ function needleTexture() {
     for (let i = 0; i < 24; i++) {
       stroke(trunk(i / 24), 10.3 * i, trunk((i + 1) / 24) - trunk(i / 24), 10.4, 2.4 - .082 * i, 87);
     }
-    for (let i = 0; i < 76; i++) {
-      const t = (i + rand()) / 76, y = 15 + t * 229;
+    const count = 42 + Math.floor(rand() * 32);
+    const clear = 18 + rand() * 47;
+    for (let i = 0; i < count; i++) {
+      const t = (i + rand()) / count, y = clear + t * (244 - clear);
       const direction = i % 2 ? -1 : 1;
-      const width = breadth * (.49 + .69 * rand()) * (1 - .91 * t) ** .73;
+      const width = breadth * (.49 + .69 * rand()) * (1 - .96 * t) ** (.58 + .12 * (tile % 4));
       const dx = width * direction, dy = width * (t * .64 - .49 + .19 * rand());
       const x = trunk(y / 247);
-      const light = 126 + 42 * t + rand() * 62;
+      const light = 146 + 39 * t + rand() * 64;
       stroke(x, y, dx, dy, 2.2, light);
       for (let j = 0; j < 13; j++) {
         const u = rand(), fall = (.45 - rand()) * (1.2 - t);
@@ -80,6 +82,9 @@ function needleTexture() {
           fall * width * .62 + 3, 1.35 + rand() * 2, light * (.72 + rand() * .42));
       }
     }
+  }
+  for (let k = 0; k < data.length; k += 4) {
+    if (!data[k + 3]) data.fill(177, k, k + 3);
   }
   sprays = new T.DataTexture(new Uint8Array(data.buffer), 8 * w, h);
   sprays.colorSpace = T.SRGBColorSpace;
@@ -93,10 +98,14 @@ function needleTexture() {
 function forestBatch(rand) {
   const pos = [], colors = [], normals = [], uv = [], index = [];
   function plant(x, y, z, height, shade) {
-    const turn = TAU * rand(), radius = height * (.206 + .11 * rand());
+    const turn = TAU * rand(), radius = height * (.143 + .109 * rand());
     const lean = height * (rand() - .31) * .13;
-    const hue = rand(), k = shade * (.74 + .55 * rand());
-    const red = k * (.048 + .054 * hue), green = k * (.112 + .051 * hue), blue = k * (.069 - .02 * hue);
+    const hue = rand(), k = shade * (.77 + .54 * rand());
+    // Soften contrast across the channel before global sun and fog. This
+    // keeps the second treeline in the same air as the ridge underneath.
+    const air = smoothstep(Math.hypot(x, z), 95, 236);
+    const red = k * (.079 + .081 * hue), green = k * (.165 + .084 * hue), blue = k * (.114 - .04 * hue);
+    const foot = .45 + .21 * air;
     for (let j = 0; j < 3; j++) {
       const a = turn + j * (Math.PI / 3) + (rand() - .5) * .27;
       const dx = radius * cos(a), dz = radius * sin(a);
@@ -106,7 +115,8 @@ function forestBatch(rand) {
         const xx = x + dx * side, zz = z + dz * side;
         const u = side === -1 ? tile : tile + .125;
         pos.push(xx, y, zz, xx + lean, y + top, zz);
-        colors.push(red * .29, green * .29, blue * .29, red, green, blue);
+        colors.push(red * foot + .042 * air, green * foot + .056 * air, blue * foot + .079 * air,
+          red + .03 * air, green + .04 * air, blue + .083 * air);
         normals.push(side * cos(a) * .8, .6, side * sin(a) * .8,
           side * cos(a) * .6, .8, side * sin(a) * .6);
         uv.push(u, 0, u, 1);
@@ -122,7 +132,7 @@ function forestBatch(rand) {
     g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     g.setIndex(index);
     const material = new T.MeshLambertNodeMaterial({
-      map: needleTexture(), alphaTest: .29, vertexColors: true, side: T.DoubleSide,
+      map: needleTexture(), alphaTest: .37, vertexColors: true, side: T.DoubleSide,
     });
     material.normalNode = T.TSL.normalViewGeometry;
     return new T.Mesh(g, material);
@@ -148,8 +158,8 @@ export function makeRanges(seed, tier) {
       const waterway = abs(sin(a - bearing + .21 * sin(2 * a + band * 1.6)));
       const headland = smoothstep(waterway, .08, .83);
       const main = .64 * arc(3.7, 13) + .36 * arc(7.4, 67);
-      const saddle = .28 * (arc(13.4, 84) - .5) + .112 * (arc(31.6, 23) - .5)
-        + .09 * (arc(63.9, 115) - .5) + .052 * (arc(141.6, 26) - .5);
+      const saddle = .204 * (arc(13.4, 84) - .5) + .08 * (arc(31.6, 23) - .5)
+        + .049 * (arc(63.9, 115) - .5) + .018 * (arc(141.6, 26) - .5);
       const crest = .46 + .26 * (arc(6, 163) - .5);
       const edge = inner + (outer - inner) * arc(3.4, 77) * .16;
       const span = outer - edge;
@@ -165,7 +175,7 @@ export function makeRanges(seed, tier) {
         const ridge = Math.pow(max(0, s), .77);
         const gully = noise(x * .033, z * .041 + 17) - .5;
         const warp = arc(8.4, 31 + f * .9) * .69 + .21 * f;
-        let erosion = 0, freq = 8.6, weight = .16;
+        let erosion = 0, freq = 8.6, weight = .121;
         for (let k = 0; k < 5; k++) {
           const n = noise(dx * freq + warp + 51 * band, dz * freq + f * freq * .132 + 28 * k);
           erosion += weight * (.49 - abs(2 * n - 1));
@@ -210,8 +220,9 @@ export function makeRanges(seed, tier) {
       const run = Math.hypot(pos[b] - pos[c], pos[b + 2] - pos[c + 2]);
       const slope = abs(pos[b + 1] - pos[c + 1]) / run;
       if (slope > 1.96 || grove < .26 + rand() * .26 + slope * .084) continue;
-      const height = (2.1 + 3.23 * rand()) * (.62 + .71 * grove);
-      forest.plant(x, y - height * .18, z, height, .46 + .87 * grove);
+      const shelter = noise(x * .037 - 13, z * .039 + 9) * (1 - smoothstep(y, 21, 42));
+      const height = (1.37 + 3.63 * rand()) * (.61 + .54 * grove + .53 * shelter);
+      forest.plant(x, y - height * .17, z, height, .59 + .73 * grove + .13 * shelter);
       planted++;
     }
   }
@@ -230,10 +241,12 @@ export function makeRanges(seed, tier) {
   });
   const { mix, smoothstep: smooth, materialColor, materialNormal, materialRoughness,
     normalViewGeometry, positionLocal, vec3, uv, texture } = T.TSL;
-  const distance = smooth(140, 295, positionLocal.xz.length());
+  const distance = smooth(96, 296, positionLocal.xz.length());
   const outcrop = texture(stone.map, uv().yx.mul(.032).add(positionLocal.xz.mul(.017))).rgb;
-  const albedo = mix(materialColor.rgb, outcrop, .63);
-  material.colorNode = mix(albedo, vec3(.18, .196, .224), distance.mul(.57));
+  const albedo = mix(materialColor.rgb, outcrop, .42);
+  const lowMist = smooth(5, 74, positionLocal.y).oneMinus();
+  const haze = distance.mul(lowMist.mul(.24).add(.38));
+  material.colorNode = mix(albedo, vec3(.162, .199, .247), haze);
   material.normalNode = mix(materialNormal, normalViewGeometry, distance.mul(.64).add(.13)).normalize();
   material.roughnessNode = mix(materialRoughness, .91, .74);
   root.add(new T.Mesh(geometry, material), forest.mesh());
