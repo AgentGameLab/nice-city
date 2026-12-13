@@ -43,12 +43,13 @@ function replaceRequired(input, pattern, replacement) {
 const threeBuild = path.join(desk, 'vendor', 'three', 'build');
 const hashedName = (stem, ext, text) => `${stem}.${createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)}.${ext}`;
 // Static import specifiers of a module, as esbuild parses them (strings and comments never match).
-async function moduleImports(code, label) {
+async function moduleImports(code, label, { skipDynamic = false } = {}) {
   const found = [];
   await esbuild.build({
     stdin: { contents: code, loader: 'js', sourcefile: label }, bundle: true, write: false, format: 'esm', logLevel: 'silent',
     plugins: [{ name: 'collect-imports', setup(build) {
       build.onResolve({ filter: /.*/ }, ({ path: specifier, kind }) => {
+        if (skipDynamic && kind === 'dynamic-import') return { path: specifier, external: true };
         if (kind !== 'import-statement') throw new Error(`${label} has a ${kind} import of ${specifier}`);
         found.push(specifier);
         return { path: specifier, external: true };
@@ -157,11 +158,31 @@ for (const [specifier, target] of Object.entries(imports)) {
 for (const [specifier, module] of [['three', threeWebgpu], ['three/webgpu', threeWebgpu], ['three/tsl', threeTsl]]) {
   if (imports[specifier] !== `./dist/${module.name}`) throw new Error(`Import map entry ${specifier} must resolve to the hashed ${module.name}`);
 }
-// Start the large shared modules and the nested CSM import chain alongside
-// the entry chunk. Leave evaluation to the module script, after the import map is installed.
+// Start the large shared modules and every add-on the entry chunk statically imports, plus their
+// own static relative imports (CSMShadowNode → CSMFrustum), alongside the entry chunk. URLs come
+// from the import map, so each preload is the exact URL the module graph fetches. Dynamic imports
+// stay lazy. Leave evaluation to the module script, after the import map is installed.
+const addonPrefix = 'three/addons/';
+const addonRoot = path.join(desk, imports[addonPrefix]);
+const entryAddons = Object.values(script.metafile.outputs)[0].imports
+  .filter(({ kind, external, path: specifier }) => kind === 'import-statement' && external && specifier.startsWith(addonPrefix))
+  .map(({ path: specifier }) => specifier.slice(addonPrefix.length));
+const addons = new Set();
+for (const queue = [...entryAddons]; queue.length;) {
+  const file = queue.shift();
+  if (addons.has(file)) continue;
+  if (!/^(?:[\w-]+\/)*[\w.-]+\.js$/.test(file)) throw new Error(`Invalid static add-on path: ${file}`);
+  addons.add(file);
+  const source = await fs.readFile(path.join(addonRoot, file), 'utf8');
+  for (const specifier of await moduleImports(source, `${addonPrefix}${file}`, { skipDynamic: true })) {
+    if (specifier.startsWith(addonPrefix)) queue.push(specifier.slice(addonPrefix.length));
+    else if (/^\.\.?\//.test(specifier)) queue.push(path.posix.join(path.posix.dirname(file), specifier));
+    else if (!(specifier in imports)) throw new Error(`${addonPrefix}${file} imports ${specifier}, which the import map does not resolve`);
+  }
+}
 const warmModules = [
-  imports['three/webgpu'], `./dist/${threeCore.name}`,
-  imports['three/tsl'], imports['three/addons/'] + 'csm/CSMShadowNode.js',
+  imports['three/webgpu'], `./dist/${threeCore.name}`, imports['three/tsl'],
+  ...[...addons].sort().map((file) => imports[addonPrefix] + file),
 ];
 let html = replaceRequired(htmlSource, importMapPattern,
   `<script type="importmap">\n${JSON.stringify(importMap, null, 2)}\n</script>`);
