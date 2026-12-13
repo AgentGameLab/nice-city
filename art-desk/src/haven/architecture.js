@@ -130,7 +130,10 @@ function gallery(m,width,y,reach,lodge) {
     box('wood',.83,x,y+.48,reach/2,.105,.085,reach);
     box('wood',.95,x,y+.98,reach/2,.15,.1,reach,.015);
     box('wood',.76,x,y+.53,reach,.14,1.27,.14,.02);
-    beam('wood',.91,[x,y-.82,.05],[x,y-.14,reach],.15,.16,.017);
+    // The diagonal seats on a jack stud by the portal, clear of the glazing.
+    const stud=lodge?side*1.605:x;
+    if(lodge)box('wood',.71,stud,y-.54,.063,.205,.832,.217,.012);
+    beam('wood',.91,[stud,y-.782,.085],[x,y-.14,reach],.15,.16,.017);
   }
   const count=Math.round(width/.26);
   for(let i=1;i<count;i++) {

@@ -326,7 +326,8 @@ export function workshopMesh(T, h, surface) {
             for(let i=first;i<end;i+=3) {
               const rise=Math.max(0,positions[i+1]-base);
               p.array[i+1]=positions[i+1]+rise*lift;
-              p.array[i+2]=positions[i+2]+rise*lean;
+              const curl=slot==='ember' ? .12*Math.sin(rise*16-time*8+phase) : 0;
+              p.array[i+2]=positions[i+2]+rise*(lean+curl);
             }
           }
           p.needsUpdate=true;

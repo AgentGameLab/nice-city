@@ -579,7 +579,7 @@ function hearth(m) {
     box('ashlar',.84-j%3*.056,a,1.41,.667,.155,.23,.065,.011,.48);
     // Carbon and embers beneath the grate, with brighter fractures in the centre.
     const glow=.52+.31*Math.sin(j*4.71);
-    turn('lit',[2.3,.263,.019],a*.93,.24,b,[[0,.076,.038],[.045,.092,glow],[.079,.073,.11],[.106,.051,.022]],6,j);
+    turn('lit',[2.3,.263,.019],a*.93,.215+.029*Math.sin(j*3.61),b,[[0,.076,.038],[.045,.092,glow],[.086,.073,.11],[.106,.051,.022]],6,j);
   }
   for(let j=0;j<3;j++) {
     const z=.103+j*.158;
@@ -605,14 +605,14 @@ function hearth(m) {
   // Low tongues of flame roll around the top split. Each has a hot lower
   // belly, a cool transparent root and a long, thinning trail of gases.
   for(let j=-3;j<=3;j++) {
-    const h=[.18,.323,.206,.397,.277,.16,.21][j+3],x=j*.111,z=.404+.078*Math.sin(j*2);
-    const p=(r,t,i)=>[x+r*Math.sin(i*TAU/6)+.041*t*Math.sin(5.7*t+j),.464+t*h,
-      z+r*.78*Math.cos(i*TAU/6)-.043*t*t];
+    const h=[.18,.323,.206,.397,.277,.16,.21][j+3],x=j*.114+.016*Math.cos(3.87*j),z=.392+.081*Math.sin(j*2);
+    const p=(r,t,i)=>[x+r*Math.sin(i*TAU/6)+.049*t*Math.sin(6.2*t+j),.437+t*h*1.16,
+      z+r*.79*Math.cos(i*TAU/6)-.053*t*t+.043*t*Math.cos(7.1*t+j)];
     const normal=i=>[Math.sin(i*TAU/6),0,Math.cos(i*TAU/6)];
-    const layers=[[.021,0,[0,0,0]],[.084,.191,[2.84,.776,.104]],
+    const layers=[[.042,0,[.14,.015,0]],[.072,.191,[2.84,.776,.104]],
       [.073,.36,[2.21,.478,.049]],[.052,.578,[1.53,.31,.028]],
       [.043,.751,[.362,.049,.004]],[.022,.914,[.084,.014,.001]],[.011,1,[0,0,0]]];
-    m.flicker(.464,j*2.85,()=>{
+    m.flicker(.437,j*2.85,()=>{
       for(let k=1;k<layers.length;k++) for(let i=0;i<6;i++) {
         const [r,t,a]=layers[k-1],[q,u,b]=layers[k];
         m.curvedFace('ember',1,[p(r,t,i),p(r,t,i+1),p(q,u,i+1),p(q,u,i)],

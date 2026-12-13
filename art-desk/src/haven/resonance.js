@@ -162,12 +162,12 @@ function organ(T,h,surface) {
   body.add(...reeds,...ports);
   return {body,update(note,lit,t,attack){
     for(let i=0;i<3;i++){
-      const gain=note===i ? 1.46+attack*2.12 : .089;
+      const gain=note===i ? 1.08+attack*1.73 : .089;
       reeds[i].material.color.setRGB(...light[i]).multiplyScalar(gain);
     }
     for(let i=0;i<7;i++){
       const color=ports[i].material.color;
-      if(i<lit)color.setRGB(4.61,1.801,.274).multiplyScalar(1+.055*Math.sin(t*2.15-i*.513));
+      if(i<lit)color.setRGB(2.71,1.071,.187).multiplyScalar(1+.055*Math.sin(t*2.15-i*.513));
       else color.setRGB(.113,.139,.143);
     }
   }};
@@ -256,8 +256,8 @@ function beacon(T,h,surface) {
   body.add(iris,shutters,...lamps,...rays);
   return {body,update(note,lit,t,attack,dt){
     const tone=note<0?[.53,.836,.895]:light[note];
-    iris.material.color.setRGB(...tone).multiplyScalar(.847+attack*2.24);
-    shutters.material.color.setRGB(...tone).multiplyScalar(1.9+attack*3.37);
+    iris.material.color.setRGB(...tone).multiplyScalar(.614+attack*1.54);
+    shutters.material.color.setRGB(...tone).multiplyScalar(.914+attack*2.1);
     // The lens narrows to an upright shaft or opens to a disc. The three
     // flashing horizontal prisms make the change legible across the water.
     const width=[.93,.736,.469][note]??.674;
@@ -267,7 +267,7 @@ function beacon(T,h,surface) {
     shutters.visible=note!==-1;
     for(let i=0;i<3;i++){
       const ray=rays[i];
-      const goal=note===i ? .76 : 0;
+      const goal=note===i ? .43 : 0;
       ray.material.opacity=dt>0 ? T.MathUtils.damp(ray.material.opacity,goal,12,dt) : goal;
       ray.material.color.setRGB(...light[i]).multiplyScalar(1.13+attack);
       ray.visible=ray.material.opacity>.005;
@@ -436,11 +436,11 @@ function wayLights(T,runtime,sourceWorkId){
       const a=phase*.53+lane*2.39996+u*10;
       const swell=Math.sin(u*Math.PI), spread=(.36+.081*tail)*swell;
       pose.position.set(origin.x+(40-origin.x)*u+spread*Math.sin(a),
-        origin.y+(water+2-origin.y)*u+9.6*swell+spread*Math.cos(a),
+        origin.y+(water+2-origin.y)*u+6.15*swell+spread*Math.cos(a),
         origin.z+(-8-origin.z)*u+spread*Math.sin(2*a));
       // Scale with distance so a crescent of seven separated heads stays
       // readable from the instrument, leaving the sky clear between flights.
-      const k=Math.min(1,swell*5)*(1+2.2*u)*(1-tail*.114);
+      const k=Math.min(1,swell*5)*(.51+.61*u)*(1-tail*.114);
       pose.scale.set(k*.79,k*(tail===0?2.05:.83),k*.79);
       pose.rotation.set(0,a,Math.cos(a)*.24);
       pose.updateMatrix();
