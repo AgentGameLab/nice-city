@@ -279,7 +279,7 @@ function wovenRunner(m) {
 function rolledEdge(m,side,r) {
   // The actual sheet winds into a hollow roll. A narrow rim joins both skins,
   // leaving the centre open to the room and the light at the far end.
-  const count=side>0?107:78, half=.00032;
+  const count=side>0?103:74, half=.00032;
   const sections=[-1,.074,1];
   const angle=t=>(.731*t+.269*t*t)*TAU*(side<0?1.64:2.24);
   function p(t,end,skin) {
@@ -287,8 +287,8 @@ function rolledEdge(m,side,r) {
     const oldFold=t*Math.sin(a*2+end*1.7+side);
     const radius=r*(1-.67*t+.046*bend+.058*oldFold)+half*skin;
     const edge=t*(.00071*Math.cos(5*a+end)+.00016*Math.cos(9*a-end));
-    const curl=t*(1-end*end)*(.0021*Math.sin(1.3*a+side)+.0013);
-    const taper=1+(.096*side-.073)*end+.067*Math.sin(end*5);
+    const curl=t*(1-end*end)*(.0048*Math.sin(.49*a+side)+.0067);
+    const taper=1+(.061*side-.116)*end+.076*Math.sin(end*5);
     return [side*(.509+radius*taper*Math.sin(a)+.003*bend+curl),
       .006+(r-half-radius*Math.cos(a))*taper+.002*oldFold+curl*.41,
       end*(.365-.003*t+.0039*bend+edge)+t*(.005+.006*side)];
@@ -382,9 +382,9 @@ function chart(m) {
     turn('brass',gold,.115,.007,.16,[[0,.102,.46],[.004,.107,.92],[.009,.111],[.029,.111,.72],
       [.033,.113,1.11],[.038,.111],[.04,.105,.63],[.048,.105],[.05,.101,1.3],
       [.05,.093,.87],[.035,.093,.5]],68,0,false,true);
-    turn('glaze','#ba9b69',.115,.038,.16,[[0,.094,.37],[.007,.094]],71);
+    turn('glaze','#d8c294',.115,.038,.16,[[0,.094,.37],[.007,.094]],71);
     // A shallow, clear cover above the balanced needle.
-    turn('glass','#ceefef',.115,.054,.16,[[0,.093,.2],[.004,.092,.71],[.014,.01,.91]],48,0,false,true);
+    turn('glass','#e1eaec',.115,.054,.16,[[0,.093,.2],[.004,.092,.71],[.014,.01,.91]],48,0,false,true);
     for(let j=0;j<96;j++) {
       const a=j*TAU/96,w=j%4?.007:.019;
       const p=(d,t)=>[.115+Math.sin(t)*d,.0455,.16+Math.cos(t)*d];
@@ -564,9 +564,9 @@ function ledgers(m) {
       for(const s of BOTH) m.box('pottery',cover,0,s*(h/2-.003),0,w,.006,d,.002);
       // Each signature is the paper surface itself. No subpixel lines
       // floating over the page block when viewed at a grazing angle.
-      const signatures=Math.max(5,Math.floor(pages*338));
+      const signatures=Math.max(8,Math.floor(pages*716));
       const hash=i=>Math.sin(i*74.931+index*137.457+Math.sin(i*97.341));
-      const trim=(s,v,u)=>s*(edge+.00291*Math.sin(v*821+index)+.00169*Math.cos(v*2057+u)+.00274*Math.cos(v*53));
+      const trim=(s,v,u)=>s*(edge+.00109*Math.sin(v*821+index)+.00072*Math.cos(v*2057+u)+.00233*Math.cos(v*53));
       const seam=k=>pages*(2*(k+(k>0&&k<signatures?.377*hash(k):0))/signatures-1);
       for(const s of BOTH) {
         const cut=(u,k)=>{
@@ -575,13 +575,13 @@ function ledgers(m) {
           return [trim(s,v,u),v+wrinkle,u*s*spine];
         };
         for(let k=0;k<signatures;k++) {
-          const tone=(.93+.25*hash(k+12))*(1-.58*(seam(k)/pages)**4);
+          const tone=(.927+.131*hash(k+12))*(1-.36*(seam(k)/pages)**4);
           // Shade the deckled cut with the broad fore-edge normal rather than
           // catching a separate highlight on every paper-thin ridge.
           const tilt=.094*hash(k)+.133*seam(k)/pages;
           const n=[s*Math.sqrt(1-tilt*tilt),tilt,0];
-          for(let j=-2;j<2;j++) {
-            const u=j/2,v=u+.5;
+          for(let j=-1;j<1;j++) {
+            const u=j,v=u+1;
             const q=[cut(u,k),cut(u,k+1),cut(v,k+1),cut(v,k)];
             const foxing=(t,i)=>tone*(.97-.15*t*t-.126*Math.exp(-((t-.44)**2*9+(i/signatures-.63)**2*22))+
               .029*hash(i+t*43));

@@ -24,7 +24,7 @@ export function buildHaven(T,p) {
   const g=builders[h.kind](T,h,createSurface(T));
   if(h.kind==='lodge'||h.kind==='house'||h.kind==='tideway')
     shelter(T,g,shape,h.kind==='lodge'?8:h.kind==='house'?4:3);
-  if(['lodge','house','spire','bridge'].includes(h.kind))localLamps(T,g);
+  if(['lodge','house','spire','bridge','tideway'].includes(h.kind))localLamps(T,g);
   const root=new T.Group();
   root.scale.set(...shape.map((v,i)=>p.size[i]/v));
   root.add(g);

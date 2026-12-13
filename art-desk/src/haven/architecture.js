@@ -341,15 +341,17 @@ function dwelling(m,lodge) {
 
 export function buildArchitecture(THREE,h,surface) {
   const m=workshopMesh(THREE,h,surface);
+  let hang;
   if(h.kind==='spire') buildBelfry(m);
   else if(h.kind==='lodge') dwelling(m,true);
   else if(h.kind==='house') {
     const type=(h.seed^(h.seed>>>3))&3;
     if (type===0) dwelling(m,false);
-    else waterfrontHouse(m,type,{sash,portal,gallery});
+    else hang=waterfrontHouse(m,type,{sash,portal,gallery});
   }
   else throw new RangeError('Unknown architecture kind');
   const root=m.finish();
+  hang?.(THREE,root);
   if(h.kind==='lodge') interior.finishWorkshop(THREE,root);
   return root;
 }

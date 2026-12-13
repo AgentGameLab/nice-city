@@ -62,6 +62,12 @@ app.whenReady().then(async()=>{
  const waitFor=async (c,timeout=45000)=>{const e=Date.now()+timeout;while(Date.now()<e){if(await js('!!('+c+')'))return;await sleep(160)}throw Error('wait '+c)};
  const problems=new Set();
  wc.on('console-message',(_e,...args)=>{const m=String(args[0]?.message||args[1]);if(/Uncaught|TypeError|validation\s*error|destroyed texture|invalid shader|failed to compile|not loaded|invalid texture|device lost|Basin cliffs unavailable|Basin daylight fallback/i.test(m)&&problems.size<5){problems.add(m.slice(0,250));console.log('ERROR',m.slice(0,250))}});
+ wc.session.webRequest.onErrorOccurred(({url,error})=>{
+   if(!url.startsWith(city.origin+'/art-desk/assets/showcase/haven/'))return;
+   const asset=path.basename(new URL(url).pathname);
+   const message=asset+' '+error;
+   problems.add(message); console.error('ERROR',message);
+ });
  wc.setWindowOpenHandler(()=>({action:'deny'}));
  wc.session.webRequest.onBeforeRequest((d,cb)=>cb({cancel:/^https?:/.test(d.url)&&!d.url.startsWith(city.origin+'/')}));
  win.setBounds({x:-4600,y:28,width:W,height:H});win.showInactive();
@@ -129,8 +135,9 @@ app.whenReady().then(async()=>{
        await play(player,id,event,t);
        await sleep(1250); // real consumer refresh, including ETags
      }
-     if(fps<10)for(let j=1;j<10/fps;j++)await record(t,false,.1);
-     const bytes=Buffer.from(await record(t,true,Math.min(.1,1/fps)),'base64');
+     const substeps=Math.ceil(10/fps),dt=1/(substeps*fps);
+     for(let j=1;j<substeps;j++)await record(t,false,dt);
+     const bytes=Buffer.from(await record(t,true,dt),'base64');
      if(bytes.length<W*H*.015||problems.size)throw Error('Review image at '+t+' '+bytes.length);
      fs.writeFileSync(path.join(out,'f'+String(i).padStart(4,'0')+'.jpg'),bytes);
      timelog.push([i,t,...at(t),bytes.length]);

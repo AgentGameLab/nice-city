@@ -188,9 +188,9 @@ export function bakeLevel(T, pack, level) {
     const offsetX=.041*span.x,offsetZ=-.074*span.z;
     const room=bore*Math.cos(Math.PI/detail.sides)-Math.hypot(offsetX,offsetZ);
     if(room<.095*span.x)continue;
-    const radius=Math.min(room,.261*span.x),width=.061*span.x;
-    const shape=[[radius,-.5],[radius*.82,-.455],[width,-.362],
-      [width*1.24,-.33],[width*.4,-.31],[width*.32,-.119]];
+    const radius=Math.min(room,.288*span.x),width=.08*span.x;
+    const shape=[[radius,-.5],[radius*.924,-.413],[width,-.352],
+      [width*1.826,-.231],[width*.636,-.193],[width*.43,-.093]];
     const burner=new T.LatheGeometry(shape.map(([r,h])=>new T.Vector2(r,h*span.y)),9);
     burner.translate(center.x+offsetX,center.y,center.z+offsetZ);
     groups.get(detail.burner).push(burner);
@@ -255,15 +255,15 @@ function lightMantle(T,material,geometry) {
     return dot(miss,miss).negate().exp();
   };
   const warm=kernel(.134,.193,-.046,.016).mul(.5)
-    .add(kernel(.035,.043,-.092,.006).mul(11.6))
+    .add(kernel(.029,.038,-.079,.006).mul(8.2))
     .add(kernel(.032,.052,-.06,.019,-.003).mul(6.8))
     .add(kernel(.023,.058,-.012,.038,.002).mul(curl.mul(1.86).add(5.7)))
     .add(kernel(.014,.049,.042,.068,.014).mul(curl.mul(1.27).add(4.3)))
-    .add(kernel(.009,.036,.098,.089,.019).mul(curl.mul(.87).add(2.2)));
+    .add(kernel(.009,.029,.087,.117,.016).mul(curl.mul(.87).add(2.2)));
   material.userData.mantle=curl;
-  material.emissiveNode=materialEmissive.add(vec3(1,.626,.236).mul(warm)
+  material.emissiveNode=materialEmissive.mul(.312).add(vec3(1,.507,.153).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
-  material.transmission=.89;
+  material.transmission=.944;
   // Full light path through the rounded chimney. Limit very large
   // shades so that the screening in front of the flame stays clear.
   material.thickness=Math.min(.196,Math.min(size.x,size.z)*.79);
@@ -281,10 +281,10 @@ function lightMantle(T,material,geometry) {
   material.normalNode=normalViewGeometry.add(ripple.mul(.061)).normalize();
   material.ior=1.509;
   material.attenuationColor=new T.Color('#eacb91');
-  material.attenuationDistance=.268;
+  material.attenuationDistance=.413;
   material.clearcoat=.48;
   material.clearcoatRoughness=.079;
-  material.roughness=.068;
+  material.roughness=.047;
   material.envMapIntensity=1.53;
 }
 

@@ -110,6 +110,8 @@ export function lightFirebox(T,root) {
           if(bark+grain*.012<.004){break;}
         }
         let stream=sin(p.z*32.+roll*6.+plume*3.);
+        let holes=hearthNoise(u*3.7+vec3f(5.,phase*.57,.7));
+        let curtain=hearthNoise(u*1.37+vec3f(.7,phase*.33,2.9));
         // Combustion starts in the air channels between the three splits.
         // There is no luminous layer across the front of the nearest log.
         let rise=smoothstep(.017,.293,h);
@@ -118,20 +120,26 @@ export function lightFirebox(T,root) {
         let spread=mix(channel,abs(p.x-.043+drift),rise);
         let core=1.-smoothstep(.004,.083+.079*rise,spread);
         let turbulence=.076*stream+.56*plume+.31*roll+.26*curl+.122*edge;
-        let height=1.18*max(h,0.)/sqrt(power)+.28*abs(p.z);
+        let height=1.22*max(h,0.)/sqrt(power)+.28*abs(p.z);
         let body=.39*core+.31*fuel+turbulence-height-1.32*spread-.39+.29*(power-1.);
-        let flares=smoothstep(-.047,.086,body+.049*edge-.028*curl);
+        // The reaction front is brightest along a thin band where
+        // draught mixes fuel vapour with air. In its wake, soot gives
+        // a softer orange core that breaks up well before the tip.
+        let front=body+(.058+.13*rise)*edge-.037*curl+.131*curtain;
+        let sheet=1.-smoothstep(.008,.123,abs(front+.029));
+        let licks=smoothstep(-.081,.19,plume+.78*curtain+.29*holes+.068);
+        let flares=(sheet*.81+.43*smoothstep(-.016,.084,front))*mix(.33,1.,licks);
         let intake=smoothstep(-.126,-.032,h+.03*roll+.038*plume);
         let cinders=smoothstep(-.45,.35,plume+curl*.63+sin(p.z*49.+p.x*31.)*.76);
         let gate=fuel*intake*mix(.079+.67*cinders,1.,smoothstep(-.068,.059,h))*(1.-smoothstep(.55,.68,h))*
           smoothstep(-.082-.053*rise,-.019-.047*rise,p.x)*(1.-smoothstep(.178,.24,p.x));
-        let heat=smoothstep(.00,.53,body+.109-.21*h);
-        let fire=mix(vec3f(1.21,.112,.003),vec3f(6.07,2.28,.277),heat);
+        let heat=smoothstep(.00,.58,front+.143-.28*h+.13*sheet);
+        let fire=mix(vec3f(1.42,.122,.005),vec3f(9.14,3.78,.637),heat);
         let ash=vec3f(.41,.031,.002)*cinders*smoothstep(.04,.17,-h+plume*.103+.038)
           *smoothstep(-.197,-.135,h);
-        let opacity=1.-exp(-dt*gate*flares*19.2);
+        let opacity=1.-exp(-dt*gate*flares*26.7);
         rgb+=throughput*(opacity*fire+dt*(ash*core*fuel*5.2+
-          vec3f(.36,.032,.006)*smoothstep(-.19,.09,body)*gate));
+          vec3f(.22,.019,.004)*smoothstep(-.12,.09,body)*gate));
         throughput*=1.-opacity*.927;
       }
       return rgb*power;

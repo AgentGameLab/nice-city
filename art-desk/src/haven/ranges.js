@@ -325,11 +325,11 @@ function massif(noise,x,z,ridge,h,band) {
   // their dip over a catchment, not once per tooth on the skyline.
   const layer=u*.47+v*.192+31*skew;
   const slab=.61*sin(layer*.073+1.1)+.33*sin(layer*.151+.26)+.06*sin(layer*.56);
-  const outcrop=.231*divide+.102*face+.057*scree+.7*fault-.024+.081*slab;
+  const outcrop=.26*divide+.132*face+.071*scree+.7*fault-.024+.081*slab;
   const bench=smoothstep(ridge,.08,.88);
   // Flatten parts of the crest and let the flank break into buttresses.
   // Wind-eroded shelves are broad enough to retain a patch of snow.
-  const benchWeight=.29+.29*smoothstep(rake,-.37,.27);
+  const benchWeight=.197+.316*smoothstep(rake,-.37,.27);
   const shoulder=h*((1-benchWeight)*ridge+benchWeight*bench);
   return shoulder+(.51+.59*high)*(band===1?.79:1)*outcrop*sqrt(ridge);
 }
@@ -395,7 +395,7 @@ export function makeRanges(seed, tier) {
         const bluff=.334*fold(.014,3)+.158*fold(.039,83)+.046*fold(.093,12);
         const spur=saddle*ridge**5*.55+.21*gully*(1-ridge**2)+bluff;
         const dome=band===0?ridge*max(.024,profile+spur):
-          massif(noise,x,z,ridge,max(.047,profile+saddle*.33+spur*.169),band);
+          massif(noise,x,z,ridge,max(.047,profile+saddle*.47+spur*.237),band);
         const y=relief*(dome+(incision+ledge)*sqrt(ridge))-4;
         // Project the cliff onto the local cylindrical wall. Cumulative
         // arc lengths diverge on neighbouring scree channels, stretching
@@ -414,16 +414,16 @@ export function makeRanges(seed, tier) {
       // Talus moves along the steepest neighbouring contour. Bound
       // each transfer and copy the seam before computing drainage tint.
       const elevation=new Float32Array(count*stride);
-      for(let pass=0;pass<3;pass++){
+      for(let pass=0;pass<2;pass++){
         for(let i=0;i<count*stride;i++)elevation[i]=pos[3*(base+i)+1];
         for(let i=0;i<=count;i++)for(let j=1;j<steps;j++){
           const p=(i%count)*stride+j;
-          const span=(band===1?1:2)+pass;
+          const span=1+pass;
           const prev=elevation[(p+(count-span)*stride)%elevation.length];
           const next=elevation[(p+span*stride)%elevation.length];
           const mean=(next+prev)*.5;
           const delta=T.MathUtils.clamp(mean-elevation[p],-3.8,3.8);
-          pos[3*(base+i*stride+j)+1]+=delta*(.51-.08*pass);
+          pos[3*(base+i*stride+j)+1]+=delta*(.36-.07*pass);
         }
       }
     }

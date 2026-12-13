@@ -330,6 +330,96 @@ function tavern(m,w,belt,sash,gallery) {
   for(const x of [-1.8,0,1.8]) at(x,0,0,0,()=>sash({...m,chamberDepth:.69},0,belt+.234,.018,1.331,1.928,false));
 }
 
+// Two forged brackets bolted into the upper posts. Compute all the
+// sagged attachment points here so pegs, line and cloth use one curve.
+function washingLine(m,w,d,eave,inn) {
+  const half=w-.208, z=d+(inn?.884:.766), y=eave-(inn?.75:.622);
+  const seed=(m.seed%113)*.783;
+  const point=x=>[x,y-(.184+.054*Math.sin(seed))*(1-(x/half)**2),z];
+  for(const side of BOTH){
+    const x=half*side;
+    m.beam('brass','#56402f',[x,y,d+.017],[x,y,z+.046],.039,.038);
+    m.beam('brass','#493b2d',[x,y-.391,d+.059],[x,y,z-.083],.029,.029);
+    m.box('wood',.78,x,y-.166,d+.137,.111,.564,.119,.009);
+    m.turn('brass','#ad8051',x,y,z,[[-.043,.036],[.071,.029]],8);
+  }
+  const pieces=inn?[
+    [-1.935,-1.528,.69,'#beae8b'],[-1.307,-.42,1.12,'#786c58'],
+    [.686,1.464,.853,'#c8ac81'],[1.545,1.929,.615,'#a67354']
+  ]:[
+    [-2.52,-1.579,.72,'#9e674c'],[-1.475,-1.015,.493,'#c9b595'],[-.537,.631,.797,'#dbd2b2']
+  ];
+  const pins=[-half,half];
+  for (const [a,b] of pieces){
+    for(const x of [a,b]){
+      pins.push(x);
+      const [,h]=point(x);
+      m.box('wood',1.13,x,h-.012,z,.023,.118,.046);
+    }
+  }
+  pins.sort((a,b)=>a-b);
+  // Subdivide long free runs to retain their own weight.
+  for(let i=1;i<pins.length;i++){
+    const a=pins[i-1],b=pins[i],n=Math.ceil((b-a)/.43);
+    for(let j=0;j<n;j++)m.beam('wood','#876952',point(a+(b-a)*j/n),point(a+(b-a)*(j+1)/n),.014);
+  }
+  return (T,root)=>{
+    const positions=[],colors=[],uv=[],indices=[],panels=[];
+    for (const [a,b,drop,hue] of pieces) {
+      const first=positions.length/3,cols=Math.ceil(13*(b-a)),rows=11;
+      const pigment=new T.Color(hue),band=inn?new T.Color('#87493a'):new T.Color('#526658');
+      for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
+        const t=i/cols,v=j/rows,x=a+(b-a)*t, [,top]=point(x);
+        const u=t*(1-t)*4, pleat=Math.sin(24.51*x+seed+.723*v);
+        const depth=drop*v+.084*u*(1-v)+.025*v*Math.sin(x*6.78+seed);
+        const slack=.005+.058*v+.039*u;
+        positions.push(x,top-depth,z);
+        const thread=1+.117*Math.cos(x*17.42+seed)+.047*Math.sin(83*x-7.23*v);
+        const shade=thread*(.81+.131*pleat+.086*v-.16*u*(1-v));
+        colors.push(...pigment.clone().lerp(band,j===rows-1?.67:j===rows-2?.27:.03)
+          .multiplyScalar(shade).toArray());
+        uv.push(x,depth);
+        panels.push({x,y:top-depth,z,v,u,slack,pleat,drop});
+        if(j<rows&&i<cols){
+          const k=first+i+j*(cols+1);
+          indices.push(k,k+cols+1,k+1,k+1,k+cols+1,k+cols+2);
+        }
+      }
+    }
+    const g=new T.BufferGeometry();
+    const p=new T.Float32BufferAttribute(positions,3);
+    p.setUsage(T.DynamicDrawUsage);
+    g.setAttribute('position',p);
+    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    g.setIndex(indices);
+    const mat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.98});
+    const linen=new T.Mesh(g,mat);
+    linen.name='house-linen';
+    linen.castShadow=linen.receiveShadow=true;
+    root.add(linen);
+    const tick=seconds=>{
+      const gust=.58*Math.sin(seconds*1.79+seed)+.33*Math.sin(seconds*.72+4.6+seed);
+      for (let k=0;k<panels.length;k++) {
+        const {x,y,z,v,u,pleat,slack,drop}=panels[k];
+        const a=seconds*3.31+seed-x*2.672-v*3.86;
+        const breeze=(.066*gust+.033*Math.sin(a)+.023*Math.sin(a*1.79+x*11.12))*v;
+        const travel=slack*(.61*pleat+.38*Math.sin(a*.51+9*x))*(u+v)*.58+breeze;
+        // Lift the lower hem as it deflects. Both upper corners remain
+        // fixed, while the hems flutter independently.
+        const height=.51*travel*travel/Math.max(.23,drop*v);
+        p.setXYZ(k,x+v*(gust*.047+.019*Math.sin(.76*a)),y+height,z+travel);
+      }
+      p.needsUpdate=true;
+      g.computeVertexNormals();
+    };
+    root.userData.havenTick=tick;
+    tick(0);
+    g.computeBoundingSphere();
+    g.boundingSphere.radius+=.25;
+  };
+}
+
 export function waterfrontHouse(m,type,{sash:timberSash,portal,gallery}) {
   const sash=roomWindows(timberSash);
   const market=type===1,inn=type===2;
@@ -386,4 +476,5 @@ export function waterfrontHouse(m,type,{sash:timberSash,portal,gallery}) {
     lookout(m,w-.931,eave-1.552,d-.885);
     chimney(m,-1.768,eave+height+.347,-.598,2.41);
   }
+  if(inn||market)return washingLine(m,w,d,eave,inn);
 }

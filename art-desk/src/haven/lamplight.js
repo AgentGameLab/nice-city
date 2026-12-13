@@ -22,6 +22,7 @@ export function localLamps(T,group,individual) {
   for(const mesh of group.children){
     const m=mesh.material;
     if(!m?.isMeshStandardMaterial||m.transparent||m.emissiveNode)continue;
-    m.emissiveNode=materialEmissive.add(diffuseColor.rgb.mul(ambient));
+    const irradiance=m.userData.wrap?ambient.add(m.userData.wrap.mul(ambient)):ambient;
+    m.emissiveNode=materialEmissive.add(diffuseColor.rgb.mul(irradiance));
   }
 }

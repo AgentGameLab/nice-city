@@ -56,7 +56,7 @@ function runner(T) {
 // Reuse the samples across buildings, but keep the GPU resources owned by
 // each material. Retiring a plot must never dispose another plot's glazing.
 const finishes=new Map();
-function handFinish(T,slot) {
+function handFinish(T,slot,peel=false) {
   const glass=slot==='glass', brass=slot==='brass', glaze=slot==='glaze';
   const size=128,key=glass?'glass':'grain';
   if(!finishes.has(key)) {
@@ -91,7 +91,7 @@ function handFinish(T,slot) {
   }:{
     map,roughnessMap:map,roughness:brass?.389:glaze?.247:.696,metalness:brass?.73:0,
   };
-  const Finish=glass && T.MeshStandardNodeMaterial && T.TSL ? T.MeshStandardNodeMaterial : T.MeshStandardMaterial;
+  const Finish=(glass||peel) && T.MeshStandardNodeMaterial && T.TSL ? T.MeshStandardNodeMaterial : T.MeshStandardMaterial;
   const material=new Finish({vertexColors:true,...properties});
   if(glass && material.isNodeMaterial){
     const {normalViewGeometry,positionViewDirection,texture,uv}=T.TSL;
@@ -464,8 +464,37 @@ export function workshopMesh(T, h, surface) {
       else if (slot==='wall' && ['lodge','house','spire','tideway'].includes(h.kind)) material=limewash(T);
       else if (slot==='floral') material=floralMaterial(T);
       else if (slot==='wool') material = runner(T);
-      else if (slot==='glass' || slot==='pottery' || slot==='brass' || slot==='glaze') material=handFinish(T,slot);
+      else if (slot==='glass' || slot==='pottery' || slot==='brass' || slot==='glaze') material=handFinish(T,slot,h.kind==='tideway'&&slot==='pottery');
       else material = surface(slot,{color:'#ffffff',vertexColors:true});
+      // Fruit and ceramics share a batch, but only fruit uses the
+      // curved peel. Keep the wax response off the unglazed jars.
+      if(h.kind==='tideway'&&slot==='pottery'&&T.TSL?.materialRoughness&&curved.length){
+        const mask=new T.BufferAttribute(new Float32Array(positions.length/3),1);
+        for(const [index] of curved)mask.setX(index,1);
+        g.setAttribute('peel',mask);
+        const {positionLocal,normalLocal,materialColor,texture,attribute,vec3,materialRoughness,
+          mix,smoothstep,positionViewDirection,normalViewGeometry}=T.TSL;
+        const skin=attribute('peel','float');
+        const p=positionLocal;
+        // Object-space pigments survive rotation, shelf shadows and
+        // changes in the moving lamp. The small spots soften at distance.
+        const q=p.xz.add(p.y.mul(T.TSL.vec2(.367,.723)));
+        const pore=texture(material.map,q.mul(1.933)).r;
+        const wash=texture(material.map,q.mul(.31)).r;
+        const lenticel=smoothstep(.92,.998,pore).mul(.79);
+        const warm=smoothstep(.735,.951,wash);
+        const fleck=vec3(.71,.48,.19).mul(lenticel);
+        const blush=mix(vec3(.858,.769,.51),vec3(1.27,1.142,.948),warm);
+        const colour=blush.add(fleck).mul(pore.mul(.65).add(.551));
+        const wax=material;
+        wax.colorNode=materialColor.rgb.mul(mix(vec3(1),colour,skin));
+        wax.roughnessNode=mix(materialRoughness,pore.mul(.233).add(.144),skin);
+        const rim=positionViewDirection.dot(normalViewGeometry).abs().oneMinus().pow(3);
+        const turn=normalLocal.y.mul(.44).add(.56);
+        const scatter=vec3(.085,.032,.008).mul(rim).mul(turn).mul(skin);
+        wax.userData.wrap=scatter;
+        wax.userData.managed=true;
+      }
       if(endGrain.has(slot)&&material.map&&T.MeshStandardNodeMaterial) {
         const attr=new T.BufferAttribute(new Float32Array(positions.length),3);
         for(const [i,u,v,w] of endGrain.get(slot))attr.setXYZ(i,u,v,w);
