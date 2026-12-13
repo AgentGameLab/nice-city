@@ -28,7 +28,7 @@ const { smoothstep } = T.MathUtils;
 const bands = [
   [88, 169, 26, 1088, 27, 6120],
   [174, 249, 47, 1458, 20, 2380],
-  [254, 384, 96, 2048, 16, 0],
+  [254, 384, 86, 2048, 16, 0],
 ];
 
 // A distant tree is a small volume of forked, overlapping branch sprays.
@@ -335,7 +335,11 @@ function massif(noise,x,z,ridge,h,band) {
   // Flatten parts of the crest and let the flank break into buttresses.
   // Wind-eroded shelves are broad enough to retain a patch of snow.
   const benchWeight=.197+.316*smoothstep(rake,-.37,.27);
-  const shoulder=h*((1-benchWeight)*ridge+benchWeight*bench);
+  // Change the strike of the ridge through each pass. Long buttresses
+  // fan out into scree at the foot instead of a row of upright ribs.
+  const talus=1.86*ridge-ridge*ridge*.86;
+  const apron=.27+.19*sin(.028*u-.053*v+skew);
+  const shoulder=h*((1-apron)*((1-benchWeight)*ridge+benchWeight*bench)+apron*talus);
   return shoulder+(.51+.59*high)*(band===1?.79:1)*outcrop*sqrt(ridge);
 }
 
@@ -501,12 +505,12 @@ export function makeRanges(seed, tier) {
   const coarse = smooth(.047,.33,stratum.mul(.65).add(breaks.mul(.35)));
   // Metre-space projection across the two cliff aspects. A steep
   // escarpment can span many more metres vertically than in the map.
-  const aspect=positionLocal.x.abs().div(positionLocal.xz.length().max(1));
+  const aspect=T.TSL.normalLocal.x.abs().div(T.TSL.normalLocal.xz.length().max(.12));
   const f=positionLocal.y.mul(.065).add(positionLocal.x.mul(.018)).sub(positionLocal.z.mul(.014))
     .add(T.TSL.sin(positionLocal.x.mul(.116).add(positionLocal.z.mul(.086))).mul(.113));
   const a=texture(stone.map,T.TSL.vec2(positionLocal.x.mul(.057),f)).g;
   const b=texture(stone.map,T.TSL.vec2(positionLocal.z.mul(.057),f)).g;
-  const fracture=mix(a,b,smooth(.47,.89,aspect));
+  const fracture=mix(a,b,smooth(.21,.947,aspect));
   const detail=materialColor.g.mul(.42).add(fracture.mul(2.18)).add(.69);
   material.colorNode = vec3(detail.mul(coarse.mul(.86).add(.673)).min(1.53));
   material.normalNode = mix(materialNormal, normalViewGeometry, distance.mul(.73).add(.23)).normalize();

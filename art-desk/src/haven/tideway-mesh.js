@@ -106,7 +106,7 @@ function paving(m) {
   }
   // A slack handline follows the open west side; the east edge is the arcade.
   const posts=[-7.38,-5.43,-3.58,-1.88,0,1.88,3.58,5.43,7.38];
-  for(let i=1;i<posts.length;i++){
+  for(let i=2;i<posts.length-1;i++){
     const p=t=>{
       const l=posts[i-1],r=posts[i];
       return [-1.86,streetY(l)*(1-t)+streetY(r)*t+.63-.13*Math.sin(Math.PI*t),l+(r-l)*t];
@@ -147,12 +147,12 @@ function lantern(m,x,y,z,style='quay') {
   const metal=hood?'#47604f':cabin?'#987147':oil?'#c28444':dark;
   const r=cabin?.078:hood?.135:oil?.096:.115;
   const tone=oil?[7.24,2.902,.63]:cabin?[1.62,.83,.38]:hood?[1.19,.69,.283]:[2.15,1.02,.372];
-  turn('brass',metal,x,y,z,[[0,r*.89],[.071,r*1.29],[.085,r*1.28],[.109,r*.52]],cabin||oil?26:19,0,'lip',true);
+  turn('brass',metal,x,y,z,[[0,r*.89],[.071,r*1.29],[.085,r*1.28],[.109,r*.52]],cabin||oil?26:18,0,'lip',true);
   const cover=cabin?[[.32,.091],[.339,.146],[.365,.146],[.387,.072],[.453,.047]]:
     hood?[[.347,.169],[.375,.223],[.421,.124],[.469,.083],[.511,.019]]:
     oil?[[.317,.087],[.34,.184],[.374,.129],[.415,.068],[.507,.027]]:
     [[.341,.106],[.359,.148],[.381,.148],[.458,.061],[.507,.034]];
-  turn('brass',metal,x,y,z,cover,cabin||hood?39:oil?32:30,.171*x,true,true);
+  turn('brass',metal,x,y,z,cover,cabin?39:hood?35:oil?32:28,.171*x,true,true);
   const heat=.84+.18*Math.sin(x*4.37+y*9.37+z*7.21);
   const wick=hood?.239:oil?.224:.178;
   turn('lit',tone.map(v=>v*heat),x,y,z,[[.088,r*.768,.11],[.133,r,.35],
@@ -181,6 +181,50 @@ function mooringEye(m) {
   }
 }
 
+// The west handrail ends on the fender eyes, clear of the moving
+// starboard haulage cable. Splice the return into the standing strand.
+function belay(m,end){
+  const low=streetY(5.43)+.63,high=streetY(7.38)+.63;
+  const fore=[];
+  for(let i=0;i<4;i++){
+    const t=i/4;
+    fore.push([end*.009*t,low+(3.577-low)*t-.062*Math.sin(t*Math.PI),1.05-.816*t]);
+  }
+  for(let i=0;i<=9;i++){
+    const a=TAU*i/12,x=.009+.053*i/9;
+    const y=3.697-.16*Math.sqrt(1-(x/.139)**2);
+    fore.push([end*x,y+.037*Math.cos(a),.234-.037*Math.sin(a)]);
+  }
+  fore.push([end*.054,3.532,.332],[end*.049,3.497,.389],[end*.041,3.454,.441],[end*.006,3.392,.524]);
+  const aft=Array.from({length:5},(_,i)=>{
+    const t=i/4;
+    return [0,3.846+(high-3.846)*t-.064*Math.sin(t*Math.PI),-.133-.767*t];
+  });
+  m.face('brass',copper,[[-.042,3.8,-.144],[-.042,3.892,-.144],[.042,3.892,-.144],[.042,3.8,-.144]]);
+  for(const line of [fore,aft]){
+    let length=0;
+    const rings=line.map(([x,y,z],j)=>{
+      const a=line[j-1]??line[j],b=line[j+1]??line[j];
+      const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
+      const d=Math.hypot(dy,dz),l=Math.hypot(d,dx);
+      length+=Math.hypot(x-a[0],y-a[1],z-a[2]);
+      return Array.from({length:6},(_,k)=>{
+        const angle=TAU*k/5,c=Math.cos(angle),s=Math.sin(angle);
+        const n=[c*d/l,(s*dz-c*dx*dy/l)/d,(-s*dy-c*dx*dz/l)/d];
+        const r=j>3&&line===fore?.019:.022;
+        const p=[x+r*n[0],y+r*n[1],z+r*n[2]];
+        return {p,n,uv:[length*1.27,.032*k-length*.48]};
+      });
+    });
+    for(let i=1;i<rings.length;i++)for(let j=0;j<5;j++){
+      const q=[rings[i-1][j],rings[i-1][j+1],rings[i][j+1],rings[i][j]];
+      const occlusion=i>4&&i<14?.72:.94;
+      m.curvedFace('wood','#dfc599',q.map(v=>v.p),q.map(v=>v.n),
+        q.map(()=>occlusion),(_,k)=>q[k].uv);
+    }
+  }
+}
+
 function landings(m){
   const {box,beam,at,turn}=m;
   for(const end of BOTH)for(const side of BOTH){
@@ -196,9 +240,10 @@ function landings(m){
       beam('brass','#f4c874',[0,3.85,.167],[0,3.85,.258],.089,.066,.017);
       for(const u of BOTH)box('brass',copper,u*.085,3.89,.187,.035,.035,.025);
       mooringEye(m);
+      if(side<0)belay(m,end);
       box('brass',copper,0,3.997,0,.307,.084,.316,.022);
       box('wood',.92,0,4.111,0,.368,.098,.371,.017);
-      turn('brass',dark,0,4.158,0,[[0,.19],[.049,.163],[.073,.133]],22,0,false,true);
+      turn('brass',dark,0,4.158,0,[[0,.19],[.049,.163],[.073,.133]],20,0,false,true);
       lantern(m,0,4.229,0,side*end>0?'quay':'sconce');
     });
     m.lights.push({x,y:4.43,z,color:'#ffc277',intensity:2.35,distance:3.7,dayGain:.045});

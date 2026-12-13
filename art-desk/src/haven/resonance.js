@@ -283,7 +283,7 @@ function organ(T,h,surface) {
     reeds.push(reed);
   }
   const body=m.finish();
-  burnish(T,body.getObjectByName('organ-brass'));
+  burnish(T,body.getObjectByName('organ-brass'),true);
   const keys=body.getObjectByName('organ-pottery').material;
   keys.roughness=.41;
   body.add(...reeds,...ports);

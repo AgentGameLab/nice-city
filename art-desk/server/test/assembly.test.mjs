@@ -29,6 +29,16 @@ test('one near diffuser can reuse fine wire triangles without overspending any L
       const mantle=group.children.find(m=>m.material.userData.wickIntensity);
       const y=new Set(Array.from(mantle.geometry.attributes.position.array).filter((_,i)=>i%3===1));
       assert.ok(y.size>params.pack.parts.find(p=>params.pack.materials[p.slot].finish==='wick').points.length);
+      // Look straight down onto the annulus where glass meets the fuel
+      // tank. The return must close the opening all the way around.
+      group.updateMatrixWorld(true);
+      const ray=new T.Raycaster();
+      for(let j=0;j<36;j++){
+        const a=j*Math.PI/18;
+        ray.set(new T.Vector3(.12*Math.cos(a),.129,.12*Math.sin(a)),new T.Vector3(0,-1,0));
+        const hit=ray.intersectObject(group)[0];
+        assert.ok(hit&&Math.abs(hit.point.y-.11)<.00001);
+      }
     }
   }
 });

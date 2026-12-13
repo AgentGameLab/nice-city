@@ -358,15 +358,24 @@ export function workshopMesh(T, h, surface) {
     // Turned stone is unwrapped along its real meridian. In particular a
     // near-horizontal shoulder may be several times wider than its rise.
     let station=0;
+    const spun=slot==='brass'&&h.kind==='organ';
     const courses=slot==='ashlar'||slot==='grit'?wrapLength(slot,TAU*profile.reduce((n,row)=>n+row[1],0)/profile.length):0;
+    // Wrap the machining lines once around the mandrel. Each pipe and
+    // ferrule picks up its own range on the polishing cloth.
+    const spindle=spun?13.34*x+2.289*z+y*7.139+profile[0][0]*41:0;
+    const polish=spun?1.25+.39*Math.cos(spindle):0;
     for (let r=1;r<rings.length;r++) {
       const around=Math.PI*(profile[r][1]+profile[r-1][1]);
-      const advance=courses ? courses/Math.max(around,.01)*
+      const advance=(courses||spun) ? (spun?polish:courses/Math.max(around,.01))*
         Math.hypot(profile[r][0]-profile[r-1][0],profile[r][1]-profile[r-1][1]) : 0;
       const low=rings[r-1], high=rings[r], a=profile[r-1][2]??1, b=profile[r][2]??1;
       for (let i=0;i<sides;i++) {
         const j=(i+1)%sides;
-        const lathe=courses ? (_,k)=>[
+        const lathe=spun ? (_,k)=>{
+          const t=(i+Number(k===1||k===2))/sides;
+          const along=station+(k>1?advance:0);
+          return [t+spindle+.059*along,spindle*.26+along+.015*Math.sin(t*TAU+spindle)];
+        } : courses ? (_,k)=>[
           (i+Number(k===1||k===2))*courses/sides+season,y+station+(k>1?advance:0)
         ]:undefined;
         face(slot,shade,[low[i],low[j],high[j],high[i]],[a,a,b,b],x+i*TAU*profile[r][1]/sides,lathe);
@@ -525,14 +534,18 @@ export function workshopMesh(T, h, surface) {
         g.setAttribute('crosscut',attr);
         const {attribute,materialColor,sin,cos,mix,smoothstep}=T.TSL;
         const q=attribute('crosscut','vec3');
-        const lathe=q.xy.length().mul(q.z).mul(787)
-          .add(sin(q.x.mul(213)).mul(.77)).add(cos(q.y.mul(52)).mul(1.3));
+        // Growth changes between seasons. The same sapwood is exposed at
+        // both cuts, with a trace of the sawn surface through the rings.
+        const radius=q.xy.length();
+        const lean=q.x.mul(q.y).mul(3.1).add(sin(q.y.mul(31)).mul(.0064));
+        const lathe=radius.add(lean).mul(q.z).mul(946)
+          .add(sin(radius.mul(247)).mul(1.04)).add(materialColor.g.mul(11.1));
         const ring=sin(lathe).mul(.5).add(.5).pow(3);
         const weight=smoothstep(0,.68,q.z);
         const cut=new T.MeshStandardNodeMaterial({map:material.map,roughness:material.roughness,
           roughnessMap:material.roughnessMap,normalMap:material.normalMap,vertexColors:true});
         cut.normalScale.copy(material.normalScale);
-        cut.colorNode=materialColor.rgb.mul(mix(1,ring.mul(-.39).add(.836),weight));
+        cut.colorNode=materialColor.rgb.mul(mix(1,ring.mul(-.26).add(.918),weight));
         cut.userData.managed=true;
         material.dispose();
         material=cut;

@@ -21,10 +21,27 @@ function tea(m,x,y,z) {
   }
   m.turn('glaze',glaze,x,y,z,[[0,.051,.42],[.012,.056,.54],[.043,.079,.81],
     [.082,.093],[.114,.099],[.125,.098],[.129,.094,1.22],[.128,.089],[.077,.079,.48]],34,0,false);
-  m.turn('glaze','#62361e',x,y,z,[[.078,.081,.48],[.089,.082,.76]],34);
+  // Only the free surface of the tea is exposed inside the opaque bowl.
+  m.face('glaze','#62361e',Array.from({length:34},(_,i)=>{
+    const a=TAU*i/34;
+    return [x+.082*Math.sin(a),y+.089,z+.082*Math.cos(a)];
+  }),Array(34).fill(.76));
   m.turn('brass','#ba7d41',x,y,z,[[.109,.099],[.113,.1]],34,0,false);
-  const handle=a=>[x+.084+.051*Math.sin(a),y+.074+.042*Math.cos(a),z];
-  for(let i=0;i<16;i++) m.beam('glaze',glaze,handle(i*.215),handle((i+1)*.215),.014,.018,.005);
+  // Sweep one continuous loop into the clay at both ends. Capping each
+  // link separately put a row of flat seams through the glazed highlight.
+  const steps=15,sides=7;
+  const handle=(i,j)=>{
+    const a=.167+3.29*i/steps,b=j*TAU/sides;
+    const u=.042*Math.sin(a),v=.051*Math.cos(a),r=Math.hypot(u,v);
+    const dx=u/r,dy=v/r,h=Math.cos(b),w=Math.sin(b);
+    const p=[x+.084+.051*Math.sin(a)+.007*dx*h,y+.074+.042*Math.cos(a)+.007*dy*h,z+.009*w];
+    const len=Math.hypot(.009*h,.007*w);
+    return {p,n:[.009*dx*h/len,.009*dy*h/len,.007*w/len]};
+  };
+  for(let i=0;i<steps;i++) for(let j=0;j<sides;j++) {
+    const q=[handle(i,j),handle(i,j+1),handle(i+1,j+1),handle(i+1,j)];
+    m.curvedFace('glaze',glaze,q.map(k=>k.p),q.map(k=>k.n));
+  }
 }
 
 function windowStudy(m) {
@@ -381,7 +398,7 @@ function chart(m) {
     // balanced needle, rather than a bar standing proud of the dial.
     turn('brass',gold,.115,.007,.16,[[0,.102,.46],[.004,.107,.92],[.009,.111],[.029,.111,.72],
       [.033,.113,1.11],[.038,.111],[.04,.105,.63],[.048,.105],[.05,.101,1.3],
-      [.05,.093,.87],[.035,.093,.5]],94,0,false,true);
+      [.05,.093,.87],[.035,.093,.5]],96,0,false,true);
     turn('glaze','#d8c294',.115,.038,.16,[[0,.094,.37],[.007,.094]],76,0,'lip');
     // A shallow, clear cover above the balanced needle.
     // The previous chimney had a central hole above the bearing. Close
@@ -405,7 +422,9 @@ function chart(m) {
     const mark=(a,r,z)=>[.115+Math.cos(a)*r,.142+Math.sin(a)*r,z];
     const rim=[[.078,.056,.5],[.082,.059,1.21],[.085,.059,.88],[.086,.057,.47],
       [.09,.057,1.06],[.093,.055,.68],[.093,.047,.61],[.09,.042,.86],[.076,.04,.79]];
-    const rimSteps=91;
+    // Reinvest the small winding knob and needle-pin subdivisions in
+    // the much larger outer rim, including its matching inner seam.
+    const rimSteps=116;
     for(let k=1;k<rim.length;k++) {
       const [r,z,f]=rim[k-1],[q,w,g]=rim[k];
       for(let j=0;j<rimSteps;j++) {
@@ -429,8 +448,8 @@ function chart(m) {
         face('brass','#bd8243',[p(a,0),tip,p(a+.38,.012)]);
       }
     }
-    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],29,0,'lip',true);
-    turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.002,.014],[.009,.015],[.015,.014],[.018,.011]],34,0,true,true);
+    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],24,0,'lip',true);
+    turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.002,.014],[.009,.015],[.015,.014],[.018,.011]],29,0,'lip',true);
     for(const x of [-.241,.046]) {
       const a=[x,.0112,.181],b=[-.157,.0112,.288];
       const q=a.map((v,i)=>v+(b[i]-v)*.23);
@@ -785,9 +804,30 @@ function jamb(m,side) {
 function hearth(m) {
   const {box,beam,turn,face}=m;
   box('stone',.68,0,.116,.297,2.006,.134,1.146,.02);
+  // The fireback is a second skin in front of the black mortar bed.
+  // Stagger the joints and leave an asymmetric soot fan above the grate.
+  box('stone',.053,0,.808,-.191,1.711,1.26,.154);
   for(let i=0;i<5;i++) {
-    const soot=[.145,.183,.123,.081,.036][i];
-    box('stone',soot,0,.304+i*.252,-.184,1.711,.252,.164,.005,.68);
+    const cuts=i%2?[-.855,-.32,.272,.855]:[-.855,.052,.855];
+    for(let j=1;j<cuts.length;j++){
+      const l=cuts[j-1]+.003,r=cuts[j]-.004;
+      const b=.181+i*.252,t=b+.245;
+      const z=-.103+.003*Math.cos(7.52*i+2.1*j);
+      const tint=[.149,.291,.305,.222,.124][i]*(1+.105*Math.sin(4.23*j+i));
+      const corners=(d,h)=>[[l+d,b+d,h],[r-d,b+d,h],[r-d,t-d,h],[l+d,t-d,h]];
+      const front=corners(.005,z),back=corners(0,-.116);
+      const weight=front.map(([x,y])=>{
+        const plume=(x+.137-.081*y)*1.84;
+        return 1-.79*Math.exp(-plume*plume)*Math.min(1,y*y);
+      });
+      const uv=([x,y])=>[x+1.47*i,y+.73*j];
+      face('stone',tint,front,weight,0,uv);
+      for(let k=0;k<4;k++){
+        const n=(k+1)%4;
+        face('stone',tint,[back[k],back[n],front[n],front[k]],
+          [.34,.29,weight[n],weight[k]],0,uv);
+      }
+    }
   }
   box('stone',.19,0,.204,.246,1.301,.064,.68);
   for(const s of BOTH) {
@@ -923,7 +963,7 @@ function hearth(m) {
   }
   // Offset the light toward the left fork, above the grate and away from
   // the polished centreline of the metalwork.
-  const [x,y,z]=m.place([-.216,.573,.302]);
+  const [x,y,z]=m.place([-.212,.601,.234]);
   m.lights.push({x,y,z,color:'#ff9c48',intensity:5.33,distance:4.8,dayGain:.89,firebox:true});
   // Brush, rake and long-handled iron shovel hung from the mantel.
   for(let j=0;j<3;j++) {

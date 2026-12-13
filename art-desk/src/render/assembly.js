@@ -82,6 +82,10 @@ function surface(T, part, level, finish, refinement) {
   }
   if (part.form === 'lathe') {
     const points=part.points.map(v=>new T.Vector2(...v));
+    if(chosen?.returnRadius){
+      const edge=points.at(-1);
+      points.push(new T.Vector2(chosen.returnRadius,edge.y));
+    }
     if(chosen?.price){
       const collar=rollMetal(T,points,slices);
       if(collar)return collar;
@@ -213,6 +217,32 @@ function refineWicks(pack){
       credit-=60;
       break;
     }
+  }
+  // Turn the flange back to the foot of a flared retaining band.
+  // A broad open rim otherwise exposes a culled inside wall. Do this
+  // only for short collars that overlap a coaxial glass at the return.
+  for(const p of collars){
+    const item=chosen.get(p);
+    if(!item||item.open||p.points.length!==3)continue;
+    const [[base,lo],[belly,mid],[rim,hi]]=p.points;
+    const fee=2*p.copies.length;
+    if(!(lo<mid&&mid<hi&&belly>rim&&rim>base&&hi-lo<rim*.4)||fee*item.sides>credit)continue;
+    const seated=p.copies.every(({p:[x,y,z],scale=1})=>pack.parts.some(g=>{
+      if(!chosen.get(g)?.insert)return false;
+      return g.copies.some(({p:[u,v,w],scale:k=1})=>{
+        if(x!==u||z!==w)return false;
+        const h=(y+hi*scale-v)/k;
+        if(h<g.points[0][1]||(y+lo*scale-v)/k>g.points.at(-1)[1])return false;
+        const j=g.points.findIndex(q=>q[1]>h);
+        const [r,a]=g.points[j<0?g.points.length-1:j-1];
+        const contact=j<0?r:r+(g.points[j][0]-r)*(h-a)/(g.points[j][1]-a);
+        return contact*k<=rim*scale&&contact*k>=base*.89*scale;
+      });
+    }));
+    if(!seated)continue;
+    item.returnRadius=base*.89;
+    credit-=fee*item.sides;
+    item.price+=fee;
   }
   for(let i=0;i<28;i++){
     let spent=0;
@@ -395,9 +425,10 @@ function lightMantle(T,material,geometry) {
   material.emissiveNode=materialEmissive.mul(.312).add(vec3(1,.507,.153).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
   material.transmission=.944;
-  // Full light path through the rounded chimney. Limit very large
-  // shades so that the screening in front of the flame stays clear.
-  material.thickness=Math.min(.196,Math.min(size.x,size.z)*.79);
+  // A hollow chimney refracts through two thin walls separated by air.
+  // Keep small variations in the blown glass, not a solid lens the
+  // diameter of the lamp which would bend the metal wick out of shape.
+  material.thickness=Math.min(.016,Math.min(size.x,size.z)*.049);
   // A blown shade has a thick foot, thinner waist and tooling marks.
   // The optical path follows the chord through the actual local shell.
   const contour=dot(normalViewGeometry,positionViewDirection).abs().clamp(.06,1);
@@ -406,10 +437,10 @@ function lightMantle(T,material,geometry) {
   const lens=contour.sqrt().mul(.91).add(.382).add(rib);
   material.thicknessNode=lens.mul(material.thickness);
   const ripple=T.TSL.modelNormalMatrix.mul(grain).normalize();
-  material.normalNode=normalViewGeometry.add(ripple.mul(.061)).normalize();
+  material.normalNode=normalViewGeometry.add(ripple.mul(.021)).normalize();
   material.ior=1.509;
   material.attenuationColor=new T.Color('#eacb91');
-  material.attenuationDistance=.413;
+  material.attenuationDistance=.089;
   material.clearcoat=.48;
   material.clearcoatRoughness=.079;
   material.roughness=.047;

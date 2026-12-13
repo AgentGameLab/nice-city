@@ -9,7 +9,7 @@ export function bridgeHeight(z) {return 4 + .82*(1-z*z/64);}
 // The same brushed alloy on the lamps, instrument and resonator. Use
 // object-space metres for the wear so seams don't repeat at each lathe facet.
 const finishes=new WeakMap();
-export function burnish(T,mesh) {
+export function burnish(T,mesh,turnedUV=false) {
   if(!finishes.has(T)){
     const size=256, rgb=new Uint8ClampedArray(size*size*4), grain=new Uint8ClampedArray(rgb.length);
     let seed=541;
@@ -42,7 +42,7 @@ export function burnish(T,mesh) {
     finishes.set(T,{map,roughnessMap:surface,metalnessMap:surface,bumpMap:surface});
   }
   const {position,uv}=mesh.geometry.attributes;
-  for(let i=0;i<position.count;i++){
+  if(!turnedUV)for(let i=0;i<position.count;i++){
     const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
     // Rolled brass has polishing arcs as well as oxide. Break the
     // repeated diagonal scratches on neighbouring pipes and ferrules.
@@ -114,7 +114,7 @@ function finial(m,x,y,z) {
     const a=controls[n],b=controls[n+1],p=controls[n-1]??a,q=controls[n+2]??b;
     // Reuse the budget of the straight lower kerb on the exposed curve.
     // More rings at the broad shoulder, fewer near the nearly flat crown.
-    const steps=n===1||n>7?2:3;
+    const steps=n===1?2:3;
     for(let k=0;k<steps;k++){
       const t=k/steps;
       section.push(a.map((v,j)=>{
@@ -125,7 +125,7 @@ function finial(m,x,y,z) {
   }
   section.push(controls.at(-1));
   const around=wrapLength('grit',TAU*.153),end=section.length-1,distance=[0];
-  const sides=section.map(([,r])=>Math.round(71*Math.min(1,Math.sqrt(r/.167))));
+  const sides=section.map(([,r],i)=>Math.round((i<5?56:72)*Math.min(1,Math.sqrt(r/.167))));
   for(let j=1;j<section.length;j++){
     distance.push(distance.at(-1)+Math.hypot((section[j][0]-section[j-1][0])*high,section[j][1]-section[j-1][1]));
   }
@@ -135,7 +135,8 @@ function finial(m,x,y,z) {
     const arc=distance[i]*44;
     const stain=Math.max(0,.61*Math.cos(3*a+.1395*arc+z)+.39*Math.sin(7*a+.755*arc+x*.93));
     const scour=Math.max(0,Math.sin(phase+a*2+z*.29)*Math.sin(phase*1.47+arc*.209));
-    const gouge=i>5&&i<end-1 ? .004*Math.max(0,stain-.36)+.0036*scour**4+.0011*(1+Math.cos(5*a+arc*.61)) : 0;
+    const wear=Math.max(0,Math.min(1,(i-4)*.32,(end-i)*.29));
+    const gouge=wear*(.004*Math.max(0,stain-.36)+.0036*scour**4+.0011*(1+Math.cos(5*a+arc*.61)));
     const radius=r-gouge, chip=(i===0?.56:i===5?.47:1)*Math.max(.32,1-65*gouge);
     const dx=(q-p)*high,dy=u-v,n=Math.hypot(dx,dy);
     const moss=Math.min(.84,Math.max(0,(17-i)/14)*stain+.42*scour**2);
@@ -448,9 +449,9 @@ export function buildRelic(T,h,surface) {
     turn('lit',[.21,1.52,1.5],0,0,0,[[.91,.26],[.925,.26]],24);
     return m.finish();
   }
-  turn('grit',.85,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],74,0,'foot',true);
+  turn('grit',.85,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],65,0,'foot',true);
   turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],81,0,'lip',true);
-  turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],52,0,'lip',true);
+  turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],46,0,'lip',true);
   // Both axles bottom out in the central flanged bearing, clear of the
   // swept rim. The onyx point seats below the moving leaf pivots.
   turn('brass',bronze,0,0,0,[[.831,.103],[.849,.104],[.866,.055],[.881,.041],
@@ -473,7 +474,7 @@ export function buildRelic(T,h,surface) {
     const inner=main?.333:.394;
     face('brass',iron,[tick(inner,a-u),tick(inner,a+u),tick(.445,a+u),tick(.445,a-u)]);
     if(main)beam('brass',i%15?gilt:bronze,[Math.cos(a)*.42,1.395+Math.sin(a)*.42,0],
-      [Math.cos(a)*.473,1.395+Math.sin(a)*.473,0],.011,.027,.003);
+      [Math.cos(a)*.473,1.395+Math.sin(a)*.473,0],.011,.027,i%15?0:.003);
   }
   const apex=[0,1.684,0],nadir=[0,1.045,0];
   const v=(i,y,r)=>{
@@ -505,7 +506,7 @@ export function buildRelic(T,h,surface) {
   const gears=root.children.find(c=>c.name==='relic-brass');
   burnish(T,gears);
   for(let j=0;j<3;j++) {
-    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,5,79),
+    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,5,110),
       new T.MeshStandardMaterial({color:j===1?bronze:gilt,roughness:.285,metalness:.79}));
     ring.position.y=1.395;
     ring.rotation.y=j*TAU/6;
@@ -521,8 +522,8 @@ export function buildRelic(T,h,surface) {
   root.add(flower);
   const petal=new T.BufferGeometry();
   const xyz=[],indices=[],rgb=[],pivots=[];
-  // Three longitudinal ribs define a bent strip. Allocate the samples
-  // along its exposed edge, preserving a separate seam on the underside.
+  // A pressed leaf folds to a thin edge. The two skins meet there,
+  // keeping the seam normals independent and the convex rib solid.
   const steps=10, width=3, skin=width*(steps+1);
   for(let i=0;i<16;i++){
     const theta=i*2.39996323, r=.527-i*.011+.021*Math.sin(i*2.74), k=i/15;
@@ -534,7 +535,7 @@ export function buildRelic(T,h,surface) {
         const l=col*2;
         const side=(l-2)*f*(.031+.023*v+.006*Math.cos(i));
         const y=(.53*k-.31)*v+.134*f+.119*v**4+side*side*4.06+Math.sin(theta+v)*side*.61
-          +.013*f*Math.cos(4*v+i)-back*(.001+.011*f*(1-.17*Math.abs(l-2)));
+          +.013*f*Math.cos(4*v+i)-(col===1?back*.012*f:0);
         const a=xyz.length/3,q=.21+v*.77+.064*Math.cos(i*1.72+l*3.3);
         xyz.push(x*v*r-z*side,y,z*v*r+x*side);
         const g=back?.43:.65+.36*Math.sin(2.97*i+v)*Math.cos(l*.45+v);
@@ -543,11 +544,6 @@ export function buildRelic(T,h,surface) {
           // The first and last rows taper to points.
           if(j>1)indices.push(a-width-1,back?a:a-width,back?a-width:a);
           if(j<steps)indices.push(a-width-1,back?a-1:a,back?a:a-1);
-        }
-        if(back && j>0 && (l===0||l===4)){
-          const b=a-skin;
-          if(l===0)indices.push(b-width,b,a,a,a-width,b-width);
-          else indices.push(b-width,a,b,a,b-width,a-width);
         }
       }
     }
