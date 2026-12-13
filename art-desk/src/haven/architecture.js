@@ -37,10 +37,20 @@ function roof(m,w,d,eave,ridge,lodge) {
       }
       const r=Math.min(.72,(ridge-eave)*.17);
       const divisions=48;
-      const circle=Array.from({length:divisions},(_,i)=>[r*Math.cos(i*TAU/divisions),cy+r*Math.sin(i*TAU/divisions),.31]);
-      const shade=i=>.3+.137*Math.sin(i*TAU*4/divisions);
-      for(let j=0;j<divisions;j++) face('window','#c17f48',[[0,cy,.31],circle[j],circle[(j+1)%divisions]],
-        [.96,shade(j),shade(j+1)]);
+      const circle=Array.from({length:divisions},(_,i)=>[r*Math.cos(i*TAU/divisions),cy+r*Math.sin(i*TAU/divisions),.288]);
+      // The loft lamp stands below and to one side of the oculus.
+      // Separate the linen shade from the thin pane and the leadwork.
+      const lampX=r*.42*sign,lampY=cy-r*.56;
+      const through=([x,y])=>{
+        const d=((x-lampX)**2+(y-lampY)**2)/(r*r);
+        return (sign===1?1:.217)*(.049+1.12/(1+4.9*d));
+      };
+      const bulb=[lampX,lampY,.288];
+      for(let j=0;j<divisions;j++){
+        const wedge=[bulb,circle[j],circle[(j+1)%divisions]];
+        face('window','#e9ac65',wedge,wedge.map(through));
+      }
+      face('glass','#afc8cd',circle.map(([x,y])=>[x,y,.312]));
       m.arch('wood',.77,0,cy,.271,r,r,.11,.25,divisions,0,TAU);
       m.arch('brass','#c28d53',0,cy,.352,r*.82,r*.82,.035,.056,divisions,0,TAU);
       for (let i=0;i<6;i++) {

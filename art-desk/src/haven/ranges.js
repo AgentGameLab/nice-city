@@ -262,7 +262,10 @@ function hillsideRoofs(sites, seed, pos, rgb, tex, indices, hollows) {
         rgb.push(k*tint[0],k*tint[1],k*tint[2]);
         tex.push((u+r)*.28,b*.23+r*.15);
         hollows.push(hollows[v/3]);
-        light.push(glow);
+        // Shade the head and the shuttered side of each opening. Keep
+        // the source on the same side of the room as its facade turns.
+        const level=pos.length/3-first>2?.39:1;
+        light.push(glow?glow*level*(.65+.49*sin(.73*x+.29*z+u*.91+r*.72)):0);
       }
       for(let k=2;k<points.length;k++)indices.push(first,first+k-1,first+k);
     };

@@ -68,12 +68,30 @@ export function buildBelfry(m) {
       beam('wood',.8,[sign*x,11.26,2.36],[0,12.65,2.36],.18,.185,.015);
       box('stone',.93,sign*.391,4.357,2.524,.1,1.83,.19,.012);
     }
-    box('wood',.52,0,4.353,2.49,.761,1.8,.089);
-    box('lit','#b97742',0,4.383,2.548,.676,1.755,.021);
+    box('wood',.52,0,4.353,2.469,.761,1.8,.059);
+    // Recess the amber glazing in the jamb. The light source sits on
+    // one side of the spiral stair, with unlit landings between bays.
+    const phase=m.seed*.513+j*TAU/8,lit=.5+.5*Math.cos(phase);
+    const lamp=lit>.31,offset=.237*Math.sin(phase*2.7);
+    const center=4.18+.52*Math.sin(phase+.81);
+    const flux=([x,y])=>{
+      const fall=1/(1+((x-offset)/.42)**2+((y-center)/.51)**2);
+      const reveal=.57+.43*Math.max(0,1-(x/.33)**4);
+      return reveal*(lamp?.078+(.4+1.2*lit)*fall:.011+.031*fall);
+    };
+    const pane=points=>{
+      m.face('lit','#e6a455',points.map(([x,y])=>[x,y,2.513]),points.map(flux));
+    };
+    for(let i=0;i<4;i++)for(let k=0;k<9;k++){
+      const a=(i-2)*.169,b=3.49+.196*k;
+      pane([[a,b],[a+.169,b],[a+.169,b+.196],[a,b+.196]]);
+    }
+    pane([[-.338,5.254],[.338,5.254],[0,5.86]]);
+    m.face('glass','#9fb2bb',[[-.337,3.5,2.544],[.337,3.5,2.544],[.337,5.25,2.544],
+      [0,5.86,2.544],[-.337,5.25,2.544]]);
     box('wood',.7,0,4.383,2.58,.079,1.795,.079);
-    box('wood',.71,0,4.7,2.58,.72,.064,.07);
+    for(const y of [4.06,4.7,5.246])box('wood',.71,0,y,2.58,.72,.049,.07);
     box('stone',.95,0,3.463,2.538,1.01,.15,.377,.015);
-    slab('lit','#c98041',[[-.34,5.25],[.34,5.25],[0,5.86]],2.543,.037);
     for(const sign of BOTH) beam('stone',.96,[0,5.97,2.542],[sign*.396,5.216,2.542],.123,.176);
     if(j%2===0) at(0,7.37,2.673,0,()=>dial(m));
     else {

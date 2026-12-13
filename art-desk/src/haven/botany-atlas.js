@@ -40,11 +40,14 @@ function drawAtlas() {
     stroke(x, y, u, v, 2.2, .8, 120, .3);
     const a = Math.atan2(v - y, u - x);
     for (let i = 0; i < 39; i++) {
-      const t = rng(), theta = a + (i % 2 ? -1 : 1) * range(.35, 1.45) * (1 - .5 * t);
-      const r = range(6, 20) * (1 - .25 * t);
+      // Pair opposing rows along the twig. Distribute their bases
+      // monotonically so isolated clumps do not dissolve at the first mip.
+      const t=(i+1.36*rng())/39.36;
+      const theta=a+(i%2?-1:1)*range(.46,1.34)*(1-.52*t);
+      const r = range(8, 17) * (1 - .28 * t);
       const p = x + t * (u - x), q = y + t * (v - y);
       stroke(p, q, p + Math.cos(theta) * r, q + Math.sin(theta) * r,
-        range(.46, 1.13), .115, light * range(.65, 1.2) + t * 18, range(-.08, .08));
+        range(.81, 1.38), .177, light * range(.65, 1.2) + t * 18, range(-.08, .08));
     }
   }
 

@@ -185,18 +185,20 @@ function setts(m) {
       const seam=Math.min(1,Math.abs(k)/2.18);
       const lum=m.rand(.61,.96)*(.91+.164*foot-.34*seam**3);
       const tone=[lum*(.588+.235*age),lum*(.72+.163*age),lum*(.83+.16*age)];
-      const h=.011+m.rand(-.004,.014)-.006*Math.exp(-k*k*1.54),bed=[],cap=[];
+      // The centre has been pressed level by traffic. A high, square
+      // kerb at every joint casts a row of deep parallel slots at dawn.
+      const h=.0065+m.rand(-.003,.0055)-.0028*foot,bed=[],cap=[];
       for(const [x,z,dx,dz] of [[l,lo,1,1],[l,hi,1,-1],[r,hi,-1,-1],[r,lo,-1,1]]){
-        const chip=m.rand(.006,.027)*worn*(.67+.63*age);
+        const chip=m.rand(.005,.021)*worn*(.67+.63*age);
         const a=x+dx*chip,b=z+dz*chip*(1+.32*Math.cos(k+j*4.73));
-        bed.push([x+dx*.002,bridgeHeight(z)-.013,z+dz*.002]);
-        cap.push([a,bridgeHeight(b)+h-m.rand(0,.009),b]);
+        bed.push([x+dx*.002,bridgeHeight(z)-.006,z+dz*.002]);
+        cap.push([a,bridgeHeight(b)+h-m.rand(0,.0039),b]);
       }
       const off=m.rand(.1,4);
       m.face('grit',tone,cap,[.93,.97,1,.94],off,([x,,z])=>[off+x,z+off]);
       for(let t=0;t<4;t++) {
         const n=(t+1)%4;
-        m.face('grit',tone,[bed[t],bed[n],cap[n],cap[t]],[.33,.29,.83,.85],off);
+        m.face('grit',tone,[bed[t],bed[n],cap[n],cap[t]],[.59,.53,.83,.85],off);
       }
     }
   }
@@ -216,7 +218,7 @@ export function buildBridge(T,h,surface) {
     for(let k=1;k<borders.length;k++){
       const x=borders[k-1],x2=borders[k];
       const wear=x=>.72+.39*Math.sin((x+2.58)*Math.PI/5.16)+.046*Math.cos(x*6.1+a);
-      face('cobble',.234,[ [x,u-.008,a],[x,v-.008,b],[x2,v-.008,b],[x2,u-.008,a] ],
+      face('cobble',.381,[ [x,u-.0038,a],[x,v-.0038,b],[x2,v-.0038,b],[x2,u-.0038,a] ],
         [wear(x),wear(x),wear(x2),wear(x2)],0,([x,,z])=>[z*.93,x*.94]);
     }
     at(0,0,0,-Math.PI/2,()=>{

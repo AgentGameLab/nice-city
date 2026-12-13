@@ -835,8 +835,14 @@ function hearth(m) {
     box('stone',.73,s*.783,1.314,.242,.442,.164,.945,.021);
     box('stone',.61,s*.783,.248,.251,.453,.132,.944,.01);
     box('pottery','#342822',s*.336,.306,.259,.053,.144,.563);
+    // Sample the meridian of the cast finial as well as its azimuth.
+    // A smooth normal alone leaves a straight chord above the shoulder.
+    const crown=Array.from({length:10},(_,i)=>{
+      const a=-.84+i*.249;
+      return [.244+.045*Math.sin(a),.042*Math.cos(a),.93+.07*Math.cos(a)];
+    });
     turn('brass','#50433d',s*.336,.236,.526,[[0,.054,.38],[.016,.061],[.026,.058],
-      [.033,.043],[.189,.023],[.198,.039],[.209,.033],[.226,.042],[.252,.041],[.276,.022],[.282,.012]],31,0,'lip',true);
+      [.033,.043],[.189,.023],[.198,.039],...crown],22,0,'lip',true);
   }
   box('stone',.62,0,1.465,.211,1.959,.221,.902,.022);
   box('stone',.78,0,1.619,.233,2.025,.115,1.012,.023);

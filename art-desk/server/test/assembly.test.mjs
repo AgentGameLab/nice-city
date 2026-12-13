@@ -29,6 +29,21 @@ test('one near diffuser can reuse fine wire triangles without overspending any L
       const mantle=group.children.find(m=>m.material.userData.wickIntensity);
       const y=new Set(Array.from(mantle.geometry.attributes.position.array).filter((_,i)=>i%3===1));
       assert.ok(y.size>params.pack.parts.find(p=>params.pack.materials[p.slot].finish==='wick').points.length);
+      // All four rotated guards must actually widen into a foot at the
+      // tank, including after re-entering the near LOD from the far one.
+      const rod=group.children.find(m=>m.material.color.getHexString()==='bb8846');
+      const p=rod.geometry.attributes.position;
+      for(let j=0;j<4;j++){
+        const a=(90*j+28)*Math.PI/180;
+        const spans=[0,0];
+        for(let i=0;i<p.count;i++){
+          const x=p.getX(i),z=p.getZ(i),y=p.getY(i);
+          if(x*Math.sin(a)+z*Math.cos(a)<.1||y>.11)continue;
+          const k=Number(y>.08);
+          spans[k]=Math.max(spans[k],Math.abs(x*Math.cos(a)-z*Math.sin(a)));
+        }
+        assert.ok(spans[1]>.005 && spans[0]>2*spans[1]);
+      }
       // Look straight down onto the annulus where glass meets the fuel
       // tank. The return must close the opening all the way around.
       group.updateMatrixWorld(true);

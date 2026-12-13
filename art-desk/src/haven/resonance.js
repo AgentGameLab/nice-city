@@ -396,6 +396,12 @@ function beacon(T,h,surface) {
     turn('brass',bronze,s*1.56,0,.84,[[.36,.209],[.442,.229],[.52,.119],[.81,.077],[.881,.129]],8);
     beam('brass',bronze,[s*1.513,.74,.884],[s*.51,.389,.322],.08,.077,.009);
   }
+  // A paved footing under the rail catches the changing light locally.
+  // It fits on the existing blocked strip and uses the pier stone batch.
+  for(let j=0;j<2;j++)for(let i=0;i<8;i++){
+    const x=(i-3.5)*.438, d=.788+j*.305;
+    m.cutStone(.86+.068*Math.sin(i*13.19+j*4.41),x,.037,d,.433,.074,.3,.014);
+  }
   // The metal baffles catch the lenses' contribution directly in their
   // own coordinate frame, without borrowing more dynamic light slots.
   let previous;
@@ -403,9 +409,13 @@ function beacon(T,h,surface) {
     const j=(i-3)/3, x=j*1.536,y=1.225-j*j*.307,d=1.03-.194*j*j;
     if(previous)beam('brass',brass,previous,[x,y,d],.115,.115,.012);
     previous=[x,y,d];
-    turn('brass',bronze,x,y,d,[[0,.199],[.049,.193],[.109,.129],[.156,.129]],24);
-    turn('brass',patina,x,y,d,[[.517,.166],[.563,.225],[.635,.118],[.739,.022]],24);
-    for(const side of BOTH)box('brass',brass,x+side*.153,y+.335,d,.026,.382,.04,.006);
+    turn('brass',bronze,x,y,d,[[0,.199,.59],[.018,.201],[.049,.193],[.109,.129],[.156,.129,.86]],38,0,true,true);
+    turn('brass',patina,x,y,d,[[.517,.166,.48],[.542,.225],[.563,.225],[.635,.118],[.706,.059],[.739,.022]],40,0,true,true);
+    for(const side of BOTH){
+      const u=x+side*.166;
+      box('brass',brass,u,y+.335,d,.026,.396,.04,.006);
+      for(const h of [.146,.522]) box('brass',bronze,u-side*.02,y+h,d,.071,.036,.058,.006);
+    }
     const lamp=luminous(T,h,surface,'beacon-port-'+i,({turn})=>{
       turn('lit',1,x,y,d,[[.126,.116,.4],[.177,.137,.69],[.221,.154],[.327,.159,1.18],
         [.441,.154,.97],[.486,.141,.74],[.531,.116,.47]],36,0,false,true);
@@ -451,7 +461,7 @@ function beacon(T,h,surface) {
   body.add(iris,shutters,...lamps,...rays);
   const spill=[
     {x:0,y:3.213,z:z+.319,color:'#b7e1ff',distance:4.12,intensity:1,dayGain:.1},
-    ...[-1,0,1].map(i=>({x:i*1.107,y:1.58-i*i*.19,z:1.07,color:'#ffbd74',distance:2.35,intensity:1,dayGain:.1}))
+    ...[-1,0,1].map(i=>({x:i*1.107,y:1.43-i*i*.15,z:1.12,color:'#ffb060',distance:2.84,intensity:1,dayGain:.1}))
   ];
   localLamps(T,body,spill);
   const filter=new T.Color(.53,.836,.895), next=new T.Color(), bulbs=new Float32Array(7);
@@ -463,7 +473,7 @@ function beacon(T,h,surface) {
       spill[0].localGain.value=irisGain;
       for(let i=0;i<3;i++){
         const strength=Math.min(1,Math.max(0,(lit-i*2.5)/2));
-        spill[i+1].localGain.value=strength*(.63+.059*Math.sin(2.33*t+i));
+        spill[i+1].localGain.value=strength*(3.06+.18*Math.sin(2.33*t+i));
       }
     }
     const tone=note<0?[.53,.836,.895]:light[note];

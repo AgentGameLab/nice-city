@@ -5,7 +5,7 @@ import { inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contrac
 // A small neck does not need as many vertices as a flared skirt.
 // Distribute segments by projected chord error in object space and
 // stitch adjacent meridians by angle, never by the observing camera.
-function rollMetal(T,points,sides) {
+function rollMetal(T,points,sides,returned) {
   const last=points.length-1, radius=Math.max(...points.map(p=>p.x));
   if(!radius||points.length<3||points.slice(1,-1).some(p=>!p.x))return;
   const n=points.map(p=>p.x?Math.min(8,sides):0);
@@ -16,7 +16,9 @@ function rollMetal(T,points,sides) {
     for(let i=0;i<=last;i++){
       if(!n[i]||n[i]>=64||cost(i)>left)continue;
       const delta=1-Math.cos(Math.PI/n[i]);
-      const error=points[i].x*delta;
+      // On an inturned lip the two ends are seated under other parts.
+      // Spend the available perimeter samples on the outer shoulder.
+      const error=points[i].x*delta*(returned&&(i===0||i===last)?.27:1);
       if(error>score){score=error;winner=i}
     }
     if(!score)break;
@@ -87,7 +89,7 @@ function surface(T, part, level, finish, refinement) {
       points.push(new T.Vector2(chosen.returnRadius,edge.y));
     }
     if(chosen?.price){
-      const collar=rollMetal(T,points,slices);
+      const collar=rollMetal(T,points,slices,chosen.returnRadius);
       if(collar)return collar;
     }
     // Centred differences on a monotone run, clamped at a shoulder.
@@ -136,6 +138,10 @@ function surface(T, part, level, finish, refinement) {
   }
   // A ring at every authored control point, no spline overshoot outside the paid proxy.
   const path = part.points.map(v => new T.Vector3(...v));
+  if(chosen?.socket){
+    const seat=path[0].clone().lerp(path[1],3.91*part.radius/path[0].distanceTo(path[1]));
+    path.splice(1,0,seat);
+  }
   const vertices = [], normals = [], uv = [], indices = [];
   const n = new T.Vector3(), b = new T.Vector3(), dir = new T.Vector3();
   const side = new T.Vector3();
@@ -153,7 +159,7 @@ function surface(T, part, level, finish, refinement) {
       const a = j * 2 * Math.PI / slices;
       side.copy(n).multiplyScalar(Math.cos(a)).addScaledVector(b, Math.sin(a));
       normals.push(side.x, side.y, side.z);
-      side.multiplyScalar(part.radius).add(point);
+      side.multiplyScalar(chosen?.socket&&i===0?part.radius*2.47:part.radius).add(point);
       vertices.push(side.x, side.y, side.z);
       uv.push(j / slices, i / (path.length-1));
       if (i && j) {
@@ -243,6 +249,32 @@ function refineWicks(pack){
     item.returnRadius=base*.89;
     credit-=fee*item.sides;
     item.price+=fee;
+  }
+  // A short swaged foot seats each guard in the fuel tank. Charge one
+  // extra section per rod. Keep its expanded ring inside the bounds of
+  // an actual coaxial shell, including every scaled or rotated copy.
+  for(const [p,item] of chosen){
+    if(p.form!=='rail'||!(pack.materials[p.slot].metalness>=.55)||p.copies.length<2)continue;
+    const fee=2*item.sides*p.copies.length;
+    if(credit<fee)continue;
+    const [[x,y,z],[u,v,w]]=p.points,r=p.radius;
+    const radial=Math.hypot(x,z),length=Math.hypot(u-x,v-y,w-z);
+    if(v-y<.9*length||length<7*r)continue;
+    const supported=p.copies.every(({p:[cx,cy,cz],scale=1})=>collars.some(c=>
+      c.copies.some(({p:[a,b,d],scale:k=1})=>{
+        if(cx!==a||cz!==d)return false;
+        const h=(cy+scale*y-b)/k, gauge=r*scale/k;
+        const j=c.points.findIndex((q,i)=>i&&c.points[i-1][1]<h&&q[1]>h);
+        if(j<1)return false;
+        const [rim,hi]=c.points[j],[base,lo]=c.points[j-1];
+        const edge=base+(rim-base)*(h-lo)/(hi-lo);
+        return base>rim&&h-lo>gauge&&hi-h>gauge&&
+          radial*scale/k+2.49*gauge<=base&&Math.abs(radial*scale/k-edge)<1.7*gauge;
+      })));
+    if(supported){
+      item.socket=true;
+      credit-=fee;
+    }
   }
   for(let i=0;i<28;i++){
     let spent=0;
@@ -424,23 +456,47 @@ function lightMantle(T,material,geometry) {
   material.userData.mantle=curl;
   material.emissiveNode=materialEmissive.mul(.312).add(vec3(1,.507,.153).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
-  material.transmission=.944;
-  // A hollow chimney refracts through two thin walls separated by air.
-  // Keep small variations in the blown glass, not a solid lens the
-  // diameter of the lamp which would bend the metal wick out of shape.
-  material.thickness=Math.min(.016,Math.min(size.x,size.z)*.049);
-  // A blown shade has a thick foot, thinner waist and tooling marks.
-  // The optical path follows the chord through the actual local shell.
-  const contour=dot(normalViewGeometry,positionViewDirection).abs().clamp(.06,1);
-  const rib=sin(p.y.mul(39).add(p.x.mul(2.51))).mul(.079)
-    .add(sin(p.x.mul(43).sub(p.z.mul(17)).add(p.y.mul(9))).mul(.045));
-  const lens=contour.sqrt().mul(.91).add(.382).add(rib);
-  material.thicknessNode=lens.mul(material.thickness);
+  // At an air/glass/air cylinder, the ray diverges at the two inner
+  // surfaces. First order Snell deviation for two walls of gauge h:
+  // 2 h/r sin(i) [1/cos(i) - 1/sqrt(n²-sin²(i))]. Do not fill the
+  // entire chimney with glass. The wick is inside the hollow centre.
+  const {vec2,screenUV,cameraProjectionMatrix,viewportTexture,smoothstep,mix}=T.TSL;
   const ripple=T.TSL.modelNormalMatrix.mul(grain).normalize();
-  material.normalNode=normalViewGeometry.add(ripple.mul(.021)).normalize();
+  const n=normalViewGeometry.add(ripple.mul(.018)).normalize();
+  const v=positionViewDirection,c=n.dot(v).clamp(.015,1);
+  const rib=sin(p.y.mul(39).add(p.x.mul(2.51))).mul(.074)
+    .add(sin(p.x.mul(43).sub(p.z.mul(17)).add(p.y.mul(9))).mul(.061));
+  const ratio=p.y.abs().pow2().mul(.021).add(.014).mul(rib.add(1));
+  const inside=c.pow2().add(1.509**2-1).sqrt();
+  const bend=c.max(.246).reciprocal().sub(inside.reciprocal()).mul(ratio).mul(2);
+  const delta=n.sub(v.mul(c)).mul(bend);
+  const q=cameraProjectionMatrix.mul(vec4(delta,0));
+  const margin=screenUV.min(screenUV.oneMinus());
+  const valid=smoothstep(.001,.084,margin.x.min(margin.y));
+  const uv=screenUV.add(q.xy.mul(vec2(.5,-.5)).mul(valid)).clamp(.001,.999);
+  const distance=ratio.mul(Math.min(size.x,size.z)*1.509).div(inside);
+  const fresnel=c.oneMinus().pow(5).mul(.94).add(.042);
+  const attenuation=vec3(.745,.318,.104).pow(distance.div(.009));
+  // The guard wires in front of the chimney do not have a refracted
+  // image. A flame or burner inside only sees the front wall.
+  const {Fn,viewportDepthTexture,linearDepth,cameraFar,cameraNear}=T.TSL;
+  material.backdropNode=Fn((_,builder)=>{
+    const target=builder.renderer.getRenderTarget();
+    let sample=uv;
+    if(target?.depthTexture && !target.samples){
+      const depth=viewportDepthTexture();
+      const gap=q=>linearDepth(depth.sample(q)).sub(linearDepth()).mul(cameraFar.sub(cameraNear));
+      const sizeZ=Math.min(size.x,size.z);
+      const far=smoothstep(sizeZ*.93,sizeZ*2,gap(screenUV));
+      const projected=mix(screenUV,uv,far);
+      sample=gap(projected).greaterThan(sizeZ*1.14).select(projected,screenUV);
+    }
+    return viewportTexture(sample).rgb.mul(attenuation).mul(fresnel.oneMinus());
+  })();
+  material.backdropAlphaNode=mix(.945,.656,fresnel);
+  material.transparent=true;
+  material.normalNode=n;
   material.ior=1.509;
-  material.attenuationColor=new T.Color('#eacb91');
-  material.attenuationDistance=.089;
   material.clearcoat=.48;
   material.clearcoatRoughness=.079;
   material.roughness=.047;
