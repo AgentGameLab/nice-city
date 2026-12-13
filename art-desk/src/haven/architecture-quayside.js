@@ -82,11 +82,11 @@ export function roomWindows(sash) {
     const key=u*7.315+v*3.29+d*2.67+(m.seed%473)*.821;
     const pick=k=>.5+.5*Math.sin(key+k*3.191+Math.sin(k*7.358));
     const cold=pick(4)<.358;
-    const heat=cold?[.054,.072,.091]:[.87,.367+.088*pick(8),.105+.046*pick(2)];
+    const warmth=pick(13);
+    const heat=cold?[.049,.069,.094]:[.943,.288+.223*warmth,.062+.151*warmth*warmth];
     const source=.23+.56*pick(19);
-    const level=(cold?.43:1)*(.57+.49*pick(7));
+    const level=cold?.37:.246+1.19*pick(7)**1.4;
     const depth=m.chamberDepth;
-    if(depth)chamber(m,x,y,z,w,h,heat,pick,source,level,cold,depth);
     const fall=([a,b])=>{
       const dx=(a-x)/w+.5-source,dy=(b-y)/h-.38;
       return level*(.068+1/(1+18*dx*dx+11*dy*dy));
@@ -98,7 +98,12 @@ export function roomWindows(sash) {
       m.face('glass','#8fa9b3',points.map(([a,b],i)=>[a,b,z+.118+tilt*(i%2)]),
         points.map(([,b])=>.32+.48*(b-y)/h));
     };
-    sash({...m,face},x,y,z,w,h,detail,false);
+    const furnish=()=>{
+      if(depth)chamber(m,x,y,z,w,h,heat,pick,source,level,cold,depth);
+      sash({...m,face},x,y,z,w,h,detail,false);
+    };
+    if(cold)furnish();
+    else m.lamplit(key,furnish);
     // A single occupied room per house may light the outside edge of its
     // sill. This uses the same finite pool of local lights as the street.
     if(!cold && m.kind==='house' && !m.lights.length && y<2) {
@@ -178,7 +183,7 @@ function tiledRoof(m,w,d,y,rise,left,right,setback) {
 
 function chimney(m,x,y,z,height) {
   const {box,turn}=m;
-  m.flue(x,y-height,y,z,.591,.636);
+  m.flue(x,y-height,y,z,.591,.636,[x-.142,y+.311,z]);
   for(const h of [y-.32,y-.083]) box('ashlar',.86,x,h,z,.749,.153,.797,.016);
   for(const side of BOTH) turn('pottery','#985638',x+.142*side,y-.013,z,
     [[0,.132],[.204,.105],[.261,.141],[.324,.141],[.324,.089,.18]],9);
@@ -406,12 +411,12 @@ function washingLine(m,w,d,eave,inn) {
       for (let k=0;k<panels.length;k++) {
         const {x,y,z,v,u,pleat,slack,drop}=panels[k];
         const a=seconds*3.31+seed-x*2.672-v*3.86;
-        const breeze=(.066*gust+.033*Math.sin(a)+.023*Math.sin(a*1.79+x*11.12))*v;
+        const breeze=(.121*gust+.057*Math.sin(a)+.035*Math.sin(a*1.79+x*11.12))*v;
         const travel=slack*(.61*pleat+.38*Math.sin(a*.51+9*x))*(u+v)*.58+breeze;
         // Lift the lower hem as it deflects. Both upper corners remain
         // fixed, while the hems flutter independently.
         const height=.51*travel*travel/Math.max(.23,drop*v);
-        p.setXYZ(k,x+v*(gust*.047+.019*Math.sin(.76*a)),y+height,z+travel);
+        p.setXYZ(k,x+v*(gust*.083+.029*Math.sin(.76*a)),y+height,z+travel);
       }
       p.needsUpdate=true;
       g.computeVertexNormals();
@@ -419,7 +424,7 @@ function washingLine(m,w,d,eave,inn) {
     root.userData.havenTick=tick;
     tick(0);
     g.computeBoundingSphere();
-    g.boundingSphere.radius+=.25;
+    g.boundingSphere.radius+=.36;
   };
 }
 

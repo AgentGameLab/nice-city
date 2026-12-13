@@ -6,6 +6,7 @@ import { moonBearing } from './moon-sky.js';
 import { skyImage, skyLighting, afterglow } from './daylight.js';
 import { makeRanges, exposeRock } from './ranges.js';
 import { makeTide } from './tide.js';
+import { hearthSmoke } from './hearth-smoke.js';
 
 const skyURL='/art-desk/assets/showcase/haven/atmosphere.hdr';
 const up=new T.Vector3(0,1,0);
@@ -117,6 +118,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   const sunDir=new T.Vector3(.63892,.61523,-.46181).normalize().applyAxisAngle(up,yaw);
   const tide=makeTide(quality.preset,sunDir,new T.Color(spec.tint));
   root.add(tide.water);
+  const smoke=tier==='high'?hearthSmoke(T,root):null;
   const banks=moonBay?makeBanks(scene,tier,commons):null;
   if(banks)shorelines.set(runtime,banks);
   const datum=origin.y-2.6;
@@ -189,6 +191,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   }
   function scan() {
     candidates=[];reactions=[];hulls=[];
+    smoke?.clear();
     interiors.length=0;
     jewels.length=0;
     restoreLamps();
@@ -220,6 +223,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       const react=node.content?.userData?.react;
       if(react)reactions.push({react,workId:node.json.meta?.workId});
       node.content?.traverse?.(o=>{
+        smoke?.attach(o);
         const m=o.material;
         if(m?.color && Number.isFinite(m.userData.dayGain))emitters.set(m,m.color.clone());
         else if(m?.userData?.wickIntensity)emitters.set(m,null);
@@ -375,7 +379,10 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   }
   function react(t,signals) {
     if(!anchor.group.visible)return;
-    for(const item of reactions)item.react(item.workId,signals,t);
+    // Use the approaching frame's wave phase before runtime.tick applies
+    // the rig and hull transforms. Reflections sample this same instant.
+    tide.t.value=t;
+    for(const item of reactions)item.react(item.workId,signals,t,tide.waveHeight);
   }
   function tick(t, recording) {
     if(!anchor.group.visible)return;
@@ -415,6 +422,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     tide.t.value=t;
     tide.interact(camera.position,t);
     tide.illuminate(env.sun.intensity,env.sun.color,env.sunDir);
+    smoke?.tick(t,night);
     updateLights(t,night);
     reflectLamps(night);
   }
@@ -433,6 +441,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     camera.fov=prevFov;camera.updateProjectionMatrix();
     scene.remove(sky,root,...bulbs);
     for(const bulb of bulbs)bulb.dispose();
+    smoke?.dispose();
     tide.dispose();
     banks?.dispose();
     shorelines.delete(runtime);

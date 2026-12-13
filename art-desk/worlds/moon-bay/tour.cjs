@@ -102,15 +102,19 @@ app.whenReady().then(async()=>{
    };
    const atInstrument=start<34 && end>walkStart;
    if(atInstrument)await aim(true);
-   const walking=atInstrument && view==='walk';
+   const eyes=view==='walk';
+   const walking=atInstrument && eyes;
    // An entry may start in either view. Check the result, not the
    // return value of the toggle (some clients return void).
-   if(atInstrument){
+   // The same observer owns every shot, even a remote establishing shot.
+   // Use the normal eye view on deck as well as inside the workshop.
+   {
      const eye=await js(`(()=>{const p=artDesk.playMode;
-       if(p.inFirstPerson()!==${walking})p.toggleEyes();
+       if(p.inFirstPerson()!==${eyes})p.toggleEyes();
        return p.inFirstPerson()})()`);
-     if(eye!==walking)throw Error('Requested view unavailable');
-     await sleep(180);
+     if(eye!==eyes)throw Error('Requested view unavailable');
+     if(eyes)await waitFor("artDesk.playMode.inFirstPerson()&&!artDesk.playMode.getHumanAvatar().visible");
+     else await sleep(180);
    }
    const footsteps=[];
    const analog=walking && await js("typeof artDesk.playMode.stickMove==='function'");

@@ -148,7 +148,13 @@ function pavingNodes(T,moss){
   const {texture,normalMap,uv,vec2,parallaxDirection,float,mix,smoothstep,positionView}=T.TSL;
   const [width,depth,strength]=tiles[name];
   const mat={};
-  const start=uv().div(vec2(width,depth));
+  // Preserve continuous joints through a settling pavement. A few
+  // centimetres of deviation gather over several metres of laid setts.
+  const {sin,cos,positionWorld}=T.TSL;
+  const q=uv();
+  const warp=vec2(sin(q.y.mul(1.717).add(cos(q.x.mul(1.19)))),
+    cos(q.x.mul(1.013).add(sin(q.y.mul(1.583))))).mul(.044);
+  const start=q.add(warp).div(vec2(width,depth));
   const profile=texture(scan.heightMap);
   const view=parallaxDirection;
   const reach=smoothstep(2,21,positionView.z.negate()).oneMinus();
@@ -170,9 +176,17 @@ function pavingNodes(T,moss){
   const pocket=profile.sample(p).r;
   const joints=smoothstep(.074,.57,pocket);
   const base=texture(scan.roughnessMap,p).g;
-  mat.colorNode=tint.mul(mix(.48,1.09,joints));
+  // Low places keep a film of water after high tide. Vary the
+  // wetting area independently of the period of the height scan.
+  const w=positionWorld.xz;
+  const run=sin(w.x.mul(.77).add(w.y.mul(.84)).add(sin(w.y.mul(1.68))));
+  const drift=cos(w.x.mul(1.549).sub(w.y.mul(.594)));
+  const low=run.mul(.21).add(drift.mul(.18)).add(.46);
+  const damp=smoothstep(.27,.567,low.sub(pocket.mul(.381)).add(base.mul(.107)));
+  mat.colorNode=tint.mul(mix(.48,1.09,joints)).mul(damp.mul(-.34).add(1));
   mat.normalNode=normalMap(texture(scan.normalMap,p),vec2(strength));
-  mat.roughnessNode=mix(base.mul(.7).add(.11),base.mul(.46).add(.11),joints.oneMinus());
+  mat.roughnessNode=mix(base.mul(.7).add(.11),base.mul(.46).add(.11),joints.oneMinus())
+    .mul(damp.mul(-.45).add(1)).max(.15);
   cache.set(name,mat);
   return mat;
 }

@@ -1,3 +1,4 @@
+import { stackMouth } from './hearth-smoke.js';
 import { wrapLength } from './surfaces.js';
 import { limewash } from './limewash.js';
 import { floralMaterial } from './botany-planter.js';
@@ -121,6 +122,15 @@ export function workshopMesh(T, h, surface) {
 
   const batches = new Map();
   const endGrain=new Map();
+  // One phase for an oil lamp, its shade and all the walls it lights.
+  // Cold openings never pulse. Keep the window batch and its vertices static.
+  const rooms=[];
+  function lamplit(phase,draw) {
+    const first=(batches.get('window')?.positions.length||0)/3;
+    draw();
+    const end=(batches.get('window')?.positions.length||0)/3;
+    if(end>first)rooms.push({first,end,phase});
+  }
   const flames=[];
   function flicker(foot,phase,draw,slot='lit',drift=0) {
     const first=batches.get(slot)?.positions.length || 0;
@@ -359,7 +369,12 @@ export function workshopMesh(T, h, surface) {
   }
 
   // Finish a masonry stack with a charred upper course below the cap.
-  function flue(x,base,top,z,width,depth) {
+  function flue(x,base,top,z,width,depth,mouth) {
+    // Record the outlet in building coordinates, including inset rooms.
+    // Houses without a lit hearth remain cold.
+    if(mouth && (h.kind!=='house'||Math.sin(seed*2.421)>.12)) {
+      group[stackMouth]={at:place(mouth),phase:(seed%871)*.719};
+    }
     const step=(top-base)/5;
     box('stone',.46,x,(base+top)/2,z,width-.031,top-base,depth-.031);
     for(let i=0;i<5;i++) {
@@ -505,8 +520,20 @@ export function workshopMesh(T, h, surface) {
       }
       let material;
       if (slot==='lit' || slot==='window') {
-        const Glow=h.kind==='lodge'&&slot==='lit'&&T.MeshBasicNodeMaterial||T.MeshBasicMaterial;
+        const occupied=slot==='window'&&rooms.length>0&&T.TSL?.attribute&&T.MeshBasicNodeMaterial;
+        const Glow=occupied||h.kind==='lodge'&&slot==='lit'&&T.MeshBasicNodeMaterial||T.MeshBasicMaterial;
         material=new Glow({vertexColors:true});
+        if(occupied){
+          const phase=new Float32Array(positions.length/3);
+          for(const r of rooms)phase.fill(1+(r.phase%17+17)%17,r.first,r.end);
+          g.setAttribute('lampPhase',new T.BufferAttribute(phase,1));
+          const {attribute,uniform,sin,cos,materialColor}=T.TSL;
+          const key=attribute('lampPhase','float'),clock=uniform(0);
+          const breath=sin(clock.mul(3.14).add(key)).mul(.058);
+          const draft=cos(clock.mul(8.61).add(key.mul(2.38)).add(breath.mul(14))).mul(.031);
+          material.colorNode=materialColor.rgb.mul(breath.add(draft).mul(key.min(1)).add(1));
+          updates.push(t=>{clock.value=t});
+        }
         if(slot==='window') material.userData.dayGain=.148;
         else if(['bridge','tideway','ferry','house','spire'].includes(h.kind)) material.userData.dayGain=.082;
         else if(h.kind==='lodge') material.userData.dayGain=.341;
@@ -588,5 +615,5 @@ export function workshopMesh(T, h, surface) {
     };
     return group;
   }
-  return {seed,kind:h.kind,rand,at,place,face,curvedFace,slab,beam,box,cutStone,turn,arch,flicker,flue,block,lights,localEmitters,finish,tint:h.tint||'#ffffff'};
+  return {seed,kind:h.kind,rand,at,place,face,curvedFace,slab,beam,box,cutStone,turn,arch,flicker,lamplit,flue,block,lights,localEmitters,finish,tint:h.tint||'#ffffff'};
 }

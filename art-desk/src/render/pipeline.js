@@ -114,7 +114,11 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     const xy=screenUV.mul(vec2(2,-2)).add(vec2(-1,1));
     const projected=frameTransform.mul(vec4(xy,depth.r,1));
     const shift=projected.xy.div(projected.w.max(.01)).sub(xy).mul(vec2(.5,-.5));
-    const path=shift.mul(float(1).sub(smoothstep(.029,.07,length(shift))));
+    // Retain the normal shutter on slow tracks. Bound the length of
+    // a fast foreground streak in sensor heights, independent of aspect
+    // ratio. Hard cuts already reset the camera transform.
+    const travel=length(shift.div(aspect)).mul(.46/.004);
+    const path=shift.div(travel.mul(travel).add(1).sqrt());
     const near=uniform('float').onRenderUpdate(()=>camera.near);
     // A defocused edge covers rays on BOTH sides of its silhouette. Find
     // nearby foreground pupils, then validate each ray at its own depth.

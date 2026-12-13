@@ -57,7 +57,7 @@ function plankHull(m) {
     if(a===-1)face(slot,shade,p.reverse());
     if(b===1)face(slot,shade,q);
   }
-  const wet=[.17,.22,.256,.275,.415,.869,1,.91,.81,.96,1,.74];
+  const wet=[.33,.385,.459,.532,.684,.945,1,.96,.88,.982,1,.81];
   const timbers=levels.map(()=>rand(.725,1.059));
   for(let i=0;i<stations;i++) {
     const station=k=>{const t=k*2/stations-1;return t*(1.24-.24*t*t)};
@@ -67,7 +67,7 @@ function plankHull(m) {
       for(let j=0;j<top;j++) {
         const planks=[A(j),A(j+1),B(j+1),B(j)];
         const shade=j===9?m.tint:j===8?1.36:timbers[j];
-        const moisture=t=>1-Math.max(0,1-Math.abs(j-4)*.24)*(.15+.16*Math.sin(t*19+s)+.116*Math.cos(t*35));
+        const moisture=t=>1-Math.max(0,1-Math.abs(j-4)*.24)*(.078+.096*Math.sin(t*19+s)+.071*Math.cos(t*35));
         const factors=[wet[j]*.87*moisture(a),wet[j+1]*moisture(a),wet[j+1]*moisture(b),wet[j]*.87*moisture(b)];
         if(s<0) {planks.reverse();factors.reverse();}
         const na=strakeNormal(a,s,j),nb=strakeNormal(b,s,j);
@@ -512,7 +512,14 @@ function wash(T) {
   g.computeVertexNormals();
   const mesh=new T.Mesh(g,new T.MeshBasicMaterial({transparent:true,depthWrite:false,vertexColors:true}));
   mesh.name='boat-wash';
-  function lap(t,heave,heel,pitch) {
+  // The four ribbons intersect the same two sets of hull stations.
+  // Sample once per station and share the result across the ribbons.
+  const waves=new Float32Array((samples+1)*2);
+  function lap(t,heave,heel,pitch,sample) {
+    if(sample)for(let j=0;j<waves.length;j++){
+      const i=(j<samples+1?j:j+3*(samples+1))*9;
+      waves[j]=sample(xyz[i+3],xyz[i+5],0);
+    }
     const {position,color}=g.attributes;
     // Three vertices cross the same ripple. Only the crest has opacity.
     for(let j=0;j<nodes.length;j++) {
@@ -520,21 +527,24 @@ function wash(T) {
       const {s,row,q,t:u,spread,width,lift,fade}=nodes[j];
       const swell=Math.sin(1.62*t+q*2.27)+.51*Math.sin(2.82*t+5.41*q);
       const foam=Math.sin(q*13.07-t*2.04)+.55*Math.cos(q*22.34+t*1.41);
+      const at=(j>=4*(samples+1)?samples+1:0)+j%(samples+1);
+      const height=sample?waves[at]:0;
       let depth;
       for(let k=0;k<3;k++){
         const x=xyz[(i+k)*3];
-        const immersion=-heave-heel*x+pitch*u*3.762-lift;
+        const immersion=height-heave-heel*x+pitch*u*3.762-lift;
         if(k===1)depth=immersion;
         const line=width*(immersion<0?.47:.406)*immersion;
         const offset=(.013+row*.018)*swell+(.009+row*.016)*foam+line;
         position.setX(i+k,x+s*offset*spread);
-        position.setY(i+k,.013+(k===1?.012:0)+.009*swell+.006*foam);
+        position.setY(i+k,height+.013+(k===1?.012:0)+.009*swell+.006*foam);
       }
       const crest=Math.max(0,.28+.21*swell+.363*foam);
       const breaking=Math.max(0,depth*4.1+.18*swell);
       const froth=crest*(.31-.064*row+breaking*.51);
       const gap=Math.max(0,.47+.86*Math.sin(q*3.51+t*2.45)+.42*Math.cos(2.29*q-t*.791));
-      const bright=row===0?.31-.091*foam:froth*gap*(.52+.28*swell);
+      const contact=.087+.47*T.MathUtils.smoothstep(depth,.022,.22);
+      const bright=row===0?.142-.041*foam:froth*gap*(.52+.28*swell)*contact;
       color.setW(i+1,Math.min(.818,bright)*fade);
     }
     position.needsUpdate=true;
@@ -610,7 +620,7 @@ function wettedPlanks(T,hull){
   const wick=smoothstep(.57,.84,p.y.sub(resin).add(sin(w.mul(4.83)).mul(.054))).oneMinus();
   m.roughnessNode=materialRoughness.mul(wick.mul(-.28).add(1))
     .mul(mix(1,.166,film)).add(film.mul(.081));
-  m.colorNode=materialColor.rgb.mul(film.mul(-.24).add(1));
+  m.colorNode=materialColor.rgb.mul(film.mul(-.16).add(1));
   m.userData.managed=true;
   mesh.material=m;
   old.dispose();
@@ -643,6 +653,14 @@ export function buildBoat(T,h,surface) {
   lamp.moving=true;
   const phase=m.rand(0,TAU);
   let level=draft,heave=0,heel=0,seconds=0;
+  // A surface sampler is valid for one simulation step only. When an
+  // author previews the boat out of water it has no ocean dependency.
+  let field=null;
+  root.userData.react=(_id,_signals,_t,surfaceAt)=>{field=surfaceAt};
+  let sx,sz,xx,xz,zx,zz,vertical;
+  function sample(x,z,lag) {
+    return field(sx+xx*x+zx*z,sz+xz*x+zz*z,lag)/vertical;
+  }
   function place(motion=true) {
     hull.position.y=level-draft+heave;
     line.follow(hull);
@@ -652,7 +670,7 @@ export function buildBoat(T,h,surface) {
     // Tide changes translate the wash, while only the hull motion
     // changes its profile. The rope and the wet line use both.
     water.mesh.position.y=level;
-    if(motion)water.lap(seconds,heave,heel,hull.rotation.x);
+    if(motion)water.lap(seconds,heave,heel,hull.rotation.x,field?sample:null);
   }
   root.userData.waterline=y=>{
     if(!Number.isFinite(y)||level===y)return;
@@ -660,6 +678,12 @@ export function buildBoat(T,h,surface) {
     place(false);
   };
   root.userData.havenTick=(t,deferCloth=false)=>{
+    // Pose is an absolute-time evaluation, so an invisible parent can
+    // skip the entire sampling pass without a backlog on re-entry.
+    for(let o=root;o;o=o.parent)if(!o.visible){
+      field=null;
+      return;
+    }
     seconds=t+phase;
     // Pressure moves the sheet, then loads the mast and rolls the hull.
     // A second, delayed term carries momentum through the lull.
@@ -675,11 +699,30 @@ export function buildBoat(T,h,surface) {
     hull.position.x=.127*Math.tanh(.34*Math.sin(.91*seconds)-13.3*Math.sin(yaw));
     hull.position.z=.174*Math.sin(.78*seconds+.71)+.042*Math.sin(seconds*1.77);
     hull.rotation.y=yaw;
+    if(field){
+      // Transform the footprint through the author's scale, yaw and
+      // mooring drift. Heave uses a weighted waterplane integral; opposing
+      // samples produce pitch and roll. Sail pressure can still heel it.
+      root.updateWorldMatrix(true,false);
+      const e=root.matrixWorld.elements,c=Math.cos(yaw),s=Math.sin(yaw);
+      sx=e[12]+e[0]*hull.position.x+e[8]*hull.position.z;
+      sz=e[14]+e[2]*hull.position.x+e[10]*hull.position.z;
+      xx=e[0]*c-e[8]*s; xz=e[2]*c-e[10]*s;
+      zx=e[8]*c+e[0]*s; zz=e[10]*c+e[2]*s;
+      vertical=Math.max(.1,Math.abs(e[5]));
+      const starboard=sample(.91,0,.205),port=sample(-.91,0,.205);
+      const forward=sample(0,2.17,.158),aft=sample(0,-2.17,.158);
+      heave=.28*sample(0,0,.23)+.2*(starboard+port)+.16*(forward+aft);
+      heel=.61*heel+.39*(starboard-port);
+      hull.rotation.z=heel;
+      hull.rotation.x=(aft-forward)/4.34+.008*load;
+    }
     water.mesh.position.x=hull.position.x;
     water.mesh.position.z=hull.position.z;
     water.mesh.rotation.y=hull.rotation.y;
     cloth.wind(seconds,deferCloth);
     place();
+    field=null;
   };
   place();
   return root;

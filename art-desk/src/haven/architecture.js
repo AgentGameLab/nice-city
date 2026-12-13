@@ -13,7 +13,7 @@ function roof(m,w,d,eave,ridge,lodge) {
   for (const sign of BOTH) {
     at(0,0,sign*(d-.16),sign===1?0:Math.PI,()=>{
       slab('wall',.82,[[-w,eave-.02],[w,eave-.02],[0,ridge]],0,.32);
-      box('wood',.88,0,eave+.04,.19,2*w+.19,.24,.24,.018);
+      box('wood',.88,0,eave+.04,.19,2*w-.346,.24,.24,.018);
       for (const side of BOTH) {
         const x=side*w*.47;
         box('wood',.86,x,eave+(ridge-eave)*.25,.19,.18,(ridge-eave)*.53,.16);
@@ -68,15 +68,19 @@ function roof(m,w,d,eave,ridge,lodge) {
         const top=j/rows, bottom=(j+1)/rows;
         const shift=j%2*.5;
         for(let i=0;i<count+(j%2);i++) {
-          const a=Math.max(-span,(i-shift)*step-span)+.003;
-          const b=Math.min(span,(i+1-shift)*step-span)-.003;
+          const seam=k=>{
+            const allot=k<=0||k>=count?0:.162*Math.sin(4.16*k+1.39*j+sign)+.065*Math.cos(2.34*k-.61*j);
+            return Math.max(-span,Math.min(span,(k+allot)*step-span));
+          };
+          const a=seam(i-shift)+.003;
+          const b=seam(i+1-shift)-.003;
           const foot=bottom+rand(-.0023,.0026);
-          const lip=rand(.046,.077), dye=rand(.75,.989);
+          const lip=rand(.025,.059), dye=rand(.622,1.176);
           const wet=Math.max(0,Math.sin(a*2.11+top*1.7+sign)*.62+Math.cos(a*4.9-top*1.22)*.38);
           const shade=[dye*(1-.33*wet),dye*(1-.167*wet),dye*(1-.26*wet)];
-          const skew=.0021*Math.sin(31*a+j*3.71);
+          const skew=.0027*Math.sin(31*a+j*3.71);
           const left=point(foot-skew,a,lip+.007*wet),right=point(foot+skew,b,lip);
-          face('roof',shade,[point(top-.001,a,.018),point(top-.001,b,.018),right,left],[.64,.61,1,.92],a+j*.73);
+          face('roof',shade,[point(top-.001,a,.018),point(top-.001,b,.018),right,left],[.78,.74,1,.96],a+j*.73);
           face('roof',shade,[left,right,point(foot+skew,b,-.004),point(foot-skew,a,-.004)],[.81,.87,.35,.32],a);
         }
       }
@@ -92,7 +96,7 @@ function roof(m,w,d,eave,ridge,lodge) {
   for(let i=0;i<count;i++) box('roof',rand(.82,1.14),0,ridge+.076,(i+.5)*step-span,.35,.23,step-.004,.065);
   const cx=rand(.4,.6)*w*(rand()>.5?-1:1), cz=rand(-.76,-.26)*d;
   const base=ridge-Math.abs(cx)*slope-.64, top=ridge+rand(.12,.36);
-  m.flue(cx,base,top,cz,.69,.8);
+  m.flue(cx,base,top,cz,.69,.8,[cx,top+.37,cz+.22]);
   box('stone',.9,cx,top-.13,cz,.8,.09,.91);
   box('stone',.78,cx,top,cz,.87,.16,1,.025);
   for(const side of BOTH) m.turn('pottery','#8d5440',cx,top+.05,cz+side*.22,
@@ -354,16 +358,19 @@ function dwelling(m,lodge) {
       const upper={...m,chamberDepth:side?.96:1.35};
       const opening=side?[0,1.54,.46,eave-belt-1.06]:[0,half*.61,.31,eave-belt-.87];
       upperWall(m,half,belt,eave,.97,[opening]);
-      for(const y of [belt,eave-.14]) {
+      // The slate plane descends past the side wall. Seat the wall plate
+      // and posts below it, and stop the gable tie inside the two slopes.
+      const seat=eave-(side?.173*(ridge-eave)/w+.032:0);
+      for(const y of [belt,seat-.14]) {
         box('wood',.8,0,y,.055,half*2+.16,.237,.22,.024);
         box('wood',.93,0,y-.145,.065,half*2+.18,.072,.25,.011);
       }
       for(const sign of BOTH) {
-        box('wood',.77,sign*(half-.073),eave/2+.34,.024,.248,eave-.68,.255,.021,.55);
+        box('wood',.77,sign*(half-.073),seat/2+.34,.024,.248,seat-.68,.255,.021,.55);
         const x=half*.37;
-        box('wood',.87,sign*x,(belt+eave)/2,.046,.157,eave-belt,.152,.014);
+        box('wood',.87,sign*x,(belt+seat)/2,.046,.157,seat-belt,.152,.014);
         const dir=sign<0 && side?-1:1;
-        beam('wood',.79,[sign*(half-.12),dir>0?belt:eave,.04],[sign*x,dir>0?eave:belt,.04],.16,.127,.011);
+        beam('wood',.79,[sign*(half-.12),dir>0?belt:seat,.04],[sign*x,dir>0?seat:belt,.04],.16,.127,.011);
         if(lodge||front) {
           // Both ends are seated behind the chamfers of the post and
           // the binder. Keep the midspan proud of the plaster.

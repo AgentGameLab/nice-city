@@ -11,6 +11,7 @@ import { unload } from '../src/haven/deliveries.js';
 import {buildTideway} from '../src/haven/tideway-mesh.js';
 import {buildBotany} from '../src/haven/botany.js';
 import {buildArchitecture} from '../src/haven/architecture.js';
+import {hearthSmoke,stackMouth} from '../src/haven/hearth-smoke.js';
 import {tidalStone} from '../src/haven/surfaces.js';
 
 test('quays share the stone graph without sharing the tide or material',()=>{
@@ -147,6 +148,94 @@ test('the two runs of haulage line turn around the same capstan as the skiff hee
       assert.equal(touched.size,8);
     }
   }
+});
+
+test('exhaust follows the placed chimney, has a fixed cost and leaves no traces after removal',()=>{
+  const scene=new T.Scene(),district=new T.Group(),house=new T.Group();
+  scene.add(district,house);
+  district.position.set(-34,5,7);
+  house.position.set(8,4,-8);
+  house.rotation.y=.63;
+  house.scale.setScalar(1.24);
+  const lodge=buildArchitecture(T,{kind:'lodge',seed:4931,tint:'#394841'},surface);
+  house.add(lodge);
+  const smoke=hearthSmoke(T,district),batch=district.children[0];
+  const foreign=new T.Group();
+  scene.add(foreign);
+  for(const outlet of ['shop',{at:[5,6,7],phase:3}]){
+    foreign.userData.outlet=outlet;
+    smoke.attach(foreign);
+  }
+  smoke.tick(2,false);
+  assert.equal(batch.count,0);
+  const hidden=new T.Group();
+  hidden[stackMouth]=lodge[stackMouth];
+  hidden.visible=false;
+  scene.add(hidden);
+  for(let i=0;i<8;i++)smoke.attach(hidden);
+  smoke.attach(lodge);
+  smoke.tick(2,false);
+  assert.ok(batch.count>0);
+  const first=batch.instanceMatrix.array.slice();
+  const mouth=lodge.localToWorld(new T.Vector3(...lodge[stackMouth].at));
+  const p=new T.Vector3(),mat=new T.Matrix4();
+  let distance=Infinity;
+  for(let i=0;i<batch.count;i++){
+    batch.getMatrixAt(i,mat);
+    distance=Math.min(distance,district.localToWorld(p.setFromMatrixPosition(mat)).distanceTo(mouth));
+  }
+  assert.ok(distance<.2);
+  smoke.tick(3,false);
+  assert.notDeepEqual(batch.instanceMatrix.array,first);
+  smoke.tick(2,true);
+  assert.deepEqual(batch.instanceMatrix.array,first);
+  house.visible=false;
+  smoke.tick(4,false);
+  assert.equal(batch.count,0);
+  house.visible=true;
+  for(let i=0;i<50;i++)smoke.attach(lodge);
+  smoke.tick(4,false);
+  assert.equal(batch.count,batch.instanceMatrix.count);
+  smoke.clear();
+  smoke.tick(5,false);
+  assert.equal(batch.count,0);
+  smoke.dispose();
+  assert.equal(district.children.length,0);
+});
+
+test('water under the rotated cutter drives both the wash and the weighted hull at author scale',()=>{
+  const root=buildBoat(T,{kind:'boat',seed:8,tint:'#394841'},surface);
+  const berth=new T.Group();
+  berth.add(root);
+  berth.scale.setScalar(.74);
+  berth.position.set(-8,1.3,6.8);
+  berth.rotation.y=Math.PI/2;
+  const hull=root.getObjectByName('cutter-waterline');
+  const wash=root.getObjectByName('boat-wash').geometry.attributes.position;
+  const sites=[];
+  const at=fn=>{
+    sites.length=0;
+    if(fn)root.userData.react('cutter',null,1.25,(x,z,lag)=>{
+      sites.push([x,z,lag]);
+      return fn(x,z);
+    });
+    root.userData.havenTick(1.25);
+    return [hull.position.y,wash.getY(1),hull.rotation.x,hull.rotation.z];
+  };
+  const dry=at(),flat=at(()=>0),tall=at(()=>.13);
+  for(let j=0;j<2;j++)assert.ok(Math.abs(.74*(tall[j]-flat[j])-.13)<1e-6);
+  assert.deepEqual(flat.slice(2),tall.slice(2));
+  const centre=hull.getWorldPosition(new T.Vector3());
+  assert.ok(sites.some(([x,z,lag])=>lag>0&&Math.hypot(centre.x-x,centre.z-z)<1e-6));
+  assert.ok(sites.some(([,,lag])=>lag===0));
+  const slope=at((x,z)=>.045*x+.036*z);
+  assert.ok(slope[2]<flat[2]-.03 && slope[3]<flat[3]-.018);
+  berth.visible=false;
+  at(()=>.13);
+  assert.equal(sites.length,0);
+  berth.visible=true;
+  assert.deepEqual(at(),dry);
+  assert.deepEqual(at(()=>.13),tall);
 });
 
 test('cutter shares its sail panels, keeps trim continuous and only rebuilds wash in motion',()=>{
