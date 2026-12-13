@@ -20637,6 +20637,9 @@ class ViewportTextureNode extends TextureNode {
 		if ( cacheTextures.has( reference ) === false ) {
 
 			const framebufferTexture = defaultFramebuffer.clone();
+			// Nice City: Texture.copy shares the source. A reflected camera and
+			// the main view resize independently, even within one submission.
+			framebufferTexture.source = new defaultFramebuffer.source.constructor( { ...defaultFramebuffer.image } );
 
 			cacheTextures.set( reference, framebufferTexture );
 

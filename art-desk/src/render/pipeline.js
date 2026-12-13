@@ -3,7 +3,7 @@
 // Guaranteed driver-safe: any post-FX or CSM failure degrades gracefully to direct AgX forward rendering (never black screen).
 import * as THREE from 'three/webgpu';
 import {
-  pass, renderOutput, uniform, float, vec2, vec3, vec4,
+  pass, renderOutput, rtt, uniform, float, vec2, vec3, vec4,
   mix, clamp, length, smoothstep, screenUV, luminance, abs, max,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -238,7 +238,8 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
       if (preset.fxaa) {
         rp.outputColorTransform = false;
         const tonemapped = renderOutput(hdr);
-        const antiAlias = fxaa(tonemapped);
+        // FXAA reads only colour from this full-screen pass. Keep the scene depth for AO/outline.
+        const antiAlias = fxaa(rtt(tonemapped, null, null, { depthBuffer: false }));
         ownedPasses.push(antiAlias.textureNode, antiAlias);
         rp.outputNode = antiAlias;
       } else {

@@ -28,6 +28,21 @@ test('WGSL shadow comparison uses level zero for every argument layout', async (
   assert.doesNotMatch(await readFile(moduleURL, 'utf8'), /\btextureSampleCompare\s*\(/);
 });
 
+test('a reflection and the main view resize their framebuffer textures independently', async () => {
+  const { TSL } = await import(new URL('three.webgpu.js', build));
+  const node = TSL.viewportMipTexture();
+  const view = {}, reflection = {};
+  const full = node.getTextureForReference(view);
+  const mirror = node.getTextureForReference(reflection);
+  Object.assign(full.image, { width: 2730, height: 1536 });
+  Object.assign(mirror.image, { width: 1310, height: 737 });
+  assert.notEqual(full.source, mirror.source);
+  assert.equal(node.getTextureForReference(view), full);
+  assert.equal(node.getTextureForReference(reflection), mirror);
+  assert.deepEqual([full.image.width, full.image.height], [2730, 1536]);
+  assert.deepEqual([mirror.image.width, mirror.image.height], [1310, 737]);
+});
+
 test('versioned import map resolves Three.js, TSL and add-ons to one WebGPU instance', async () => {
   const html = await readFile(new URL('index.html', desk), 'utf8');
   const { imports } = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
