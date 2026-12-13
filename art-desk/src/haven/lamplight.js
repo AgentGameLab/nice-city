@@ -32,7 +32,7 @@ function lampDepth(T,objects,sockets) {
   // plane must not project backwards onto the opposite wall.
   const triangle=[[],[],[]],clipped=[[],[],[],[]];
   sockets.forEach((s,ch)=>{
-    const origin=[s.x,s.y,s.z],near=s.firebox?.101:.246;
+    const origin=[s.x,s.y,s.z],near=s.near??(s.firebox?.101:.246);
     for(const o of objects){
       if(!o.castShadow||!o.geometry?.index||o.material.transparent||o.material.isMeshBasicMaterial)continue;
       const p=o.geometry.attributes.position.array,ids=o.geometry.index.array;
@@ -101,13 +101,14 @@ function lampVisibility(T,map,origin,s,index) {
 export function localLamps(T,group,individual) {
   if (!T.TSL?.diffuseColor) return;
   const {uniform,positionLocal,normalLocal,vec3,dot,materialEmissive,diffuseColor}=T.TSL;
-  const sockets=individual??(group.userData.lights||[]).filter(s=>s.dayGain!=null&&!s.moving)
+  const sockets=individual??[...group.userData.lights||[],...group.userData.localEmitters||[]].filter(s=>s.dayGain!=null&&!s.moving)
     .sort((a,b)=>b.dayGain*b.intensity-a.dayGain*a.intensity).slice(0,4);
   if(!sockets.length)return;
   const room=!individual&&(group.name==='lodge'||group.name==='tideway');
   const map=room?lampDepth(T,group.children,sockets):null;
   let users=0,ambient=vec3(0);
   for(const s of sockets){
+    if(map)s.fixedShadow=true;
     const colour=new T.Color(s.color);
     const gain=s.localGain=uniform(s.intensity*s.dayGain);
     const origin=vec3(s.x,s.y,s.z);
@@ -117,7 +118,7 @@ export function localLamps(T,group,individual) {
     const falloff=dd.div(s.distance**2).pow2().oneMinus().clamp(0,1).pow2();
     const cosine=dot(normalLocal,delta).div(dd.add(.003).sqrt()).clamp(0,1);
     const visibility=map?lampVisibility(T,map,origin,s,sockets.indexOf(s)):1;
-    const irradiance=falloff.mul(cosine).mul(gain).mul(visibility).div(dd.add(.082)).mul((map?1.08:.84)/Math.PI);
+    const irradiance=falloff.mul(cosine).mul(gain).mul(visibility).div(dd.add(.082)).mul((map?1.19:.84)/Math.PI);
     ambient=ambient.add(vec3(colour.r,colour.g,colour.b).mul(irradiance));
   }
   for(const mesh of group.children){

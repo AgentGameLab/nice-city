@@ -108,7 +108,8 @@ function refineWicks(pack){
   let credit=0;
   for(const p of pack.parts){
     if(p.form!=='rail'||p.radius>.009||p.segments<6)continue;
-    const reduction=p.segments===6&&p.radius<.007?3:2;
+    // Keep at least four sides at the ends of the fine cage rods.
+    const reduction=2;
     chosen.set(p,{sides:p.segments-reduction});
     credit+=2*reduction*(p.points.length-1)*p.copies.length;
   }
@@ -247,20 +248,34 @@ function lightMantle(T,material,geometry) {
   if(!modelWorldMatrixInverse)return;
   const p=positionLocal.sub(vec3(...center.toArray())).div(vec3(...size.toArray()));
   const eye=modelWorldMatrixInverse.mul(vec4(cameraPosition,1)).xyz;
-  const ray=positionLocal.sub(eye).div(vec3(...size.toArray()));
+  const {normalViewGeometry,positionViewDirection,sin}=T.TSL;
+  // The light and the metalwork inside the chimney pass through the
+  // same irregular glass. Bend the ignition column above the fixed wick.
+  const grain=vec3(sin(p.z.mul(16).add(p.y.mul(57))),sin(p.y.mul(34).add(p.x.mul(11))),
+    sin(p.x.mul(39).sub(p.z.mul(7))));
+  const incident=positionLocal.sub(eye).div(vec3(...size.toArray())).normalize();
+  const ray=incident.add(grain.mul(.021));
+
   const curl=uniform(0);
+  const drift=uniform(0);
+  material.userData.drift=drift;
   const kernel=(radius,height,shift,lean,offset=0)=>{
     const scale=vec3(radius,height,radius);
-    const o=p.sub(vec3(curl.mul(lean).add(.041+offset),curl.mul(lean*.433).add(shift),curl.mul(-lean*.52).sub(.074+offset*.77))).div(scale),d=ray.div(scale).normalize();
+    const x=curl.mul(lean).add(drift.mul(lean*lean*4.9)).add(.041+offset);
+    const y=drift.mul(lean*.321).add(shift);
+    const z=drift.mul(lean*.471).sub(curl.mul(lean*.296)).sub(.074+offset*.77);
+    const d=ray.div(scale).normalize(),o=p.sub(vec3(x,y,z)).div(scale);
     const miss=o.sub(d.mul(dot(o,d).min(0)));
     return dot(miss,miss).negate().exp();
   };
   const warm=kernel(.134,.193,-.046,.016).mul(.31)
     .add(kernel(.024,.026,-.081,.006).mul(10.2))
     .add(kernel(.033,.043,-.057,.019,-.003).mul(6.9))
-    .add(kernel(.023,.058,-.012,.038,.002).mul(curl.mul(1.86).add(5.7)))
-    .add(kernel(.016,.055,.042,.116,.019).mul(curl.mul(1.59).add(4.3)))
-    .add(kernel(.011,.046,.101,.176,.024).mul(curl.mul(1.23).add(2.19)));
+    .add(kernel(.028,.053,-.024,.027,.003).mul(curl.mul(1.21).add(5.7)))
+    .add(kernel(.023,.045,.008,.051,.007).mul(drift.mul(1.31).add(4.3)))
+    .add(kernel(.019,.039,.041,.082,.007).mul(curl.mul(.97).add(3.81)))
+    .add(kernel(.014,.035,.072,.107,.003).mul(drift.mul(1.18).add(2.96)))
+    .add(kernel(.009,.034,.103,.132,-.002).mul(curl.mul(1.23).add(2.19)));
   material.userData.mantle=curl;
   material.emissiveNode=materialEmissive.mul(.312).add(vec3(1,.507,.153).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
@@ -270,15 +285,12 @@ function lightMantle(T,material,geometry) {
   material.thickness=Math.min(.196,Math.min(size.x,size.z)*.79);
   // A blown shade has a thick foot, thinner waist and tooling marks.
   // The optical path follows the chord through the actual local shell.
-  const {normalViewGeometry,positionViewDirection,sin}=T.TSL;
   const contour=dot(normalViewGeometry,positionViewDirection).abs().clamp(.06,1);
   const rib=sin(p.y.mul(39).add(p.x.mul(2.51))).mul(.079)
     .add(sin(p.x.mul(43).sub(p.z.mul(17)).add(p.y.mul(9))).mul(.045));
   const lens=contour.sqrt().mul(.91).add(.382).add(rib);
   material.thicknessNode=lens.mul(material.thickness);
-  const undulation=vec3(sin(p.z.mul(16).add(p.y.mul(57))),sin(p.y.mul(34).add(p.x.mul(11))),
-    sin(p.x.mul(39).sub(p.z.mul(7))));
-  const ripple=T.TSL.modelNormalMatrix.mul(undulation).normalize();
+  const ripple=T.TSL.modelNormalMatrix.mul(grain).normalize();
   material.normalNode=normalViewGeometry.add(ripple.mul(.061)).normalize();
   material.ior=1.509;
   material.attenuationColor=new T.Color('#eacb91');

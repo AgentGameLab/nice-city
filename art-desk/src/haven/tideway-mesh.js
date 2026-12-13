@@ -147,7 +147,7 @@ function lantern(m,x,y,z,style='quay') {
   const metal=hood?'#47604f':cabin?'#987147':oil?'#c28444':dark;
   const r=cabin?.078:hood?.135:oil?.096:.115;
   const tone=oil?[7.24,2.902,.63]:cabin?[1.62,.83,.38]:hood?[1.19,.69,.283]:[2.15,1.02,.372];
-  turn('brass',metal,x,y,z,[[0,r*.89],[.071,r*1.29],[.085,r*1.28],[.109,r*.52]],10);
+  turn('brass',metal,x,y,z,[[0,r*.89],[.071,r*1.29],[.085,r*1.28],[.109,r*.52]],cabin||oil?24:16);
   const cover=cabin?[[.32,.091],[.339,.146],[.365,.146],[.387,.072],[.453,.047]]:
     hood?[[.347,.169],[.375,.223],[.421,.124],[.469,.083],[.511,.019]]:
     oil?[[.317,.087],[.34,.184],[.374,.129],[.415,.068],[.507,.027]]:
@@ -157,7 +157,7 @@ function lantern(m,x,y,z,style='quay') {
   const wick=hood?.239:oil?.224:.178;
   turn('lit',tone.map(v=>v*heat),x,y,z,[[.088,r*.768,.11],[.133,r,.35],
     [wick,r*(oil?.92:1),1.16],[.291,r*(hood?1.133:.77),hood?.87:.46],
-    [.357,r*.61,.12]],oil?18:14,0,false,true);
+    [.357,r*.61,.12]],oil?24:cabin?24:16,0,false,true);
   if(cabin||hood) turn('brass',dark,x,y,z,[[.263,r*1.168],[.277,r*1.174]],12,0,false);
   for(let j=0;j<4;j++){
     const a=j*TAU/4+(cabin?.41:0),dx=r*Math.cos(a),dz=r*Math.sin(a);
@@ -262,7 +262,9 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   });
   // A ripe skin flattens over a small patch of the tray. Follow
   // gravity after rotating the fruit, including the contact darkening.
-  const y=bed-Math.min(...rings.flat().map(k=>k.p[1]))-.0035;
+  const low=rings.flat().reduce((a,b)=>a.p[1]<b.p[1]?a:b);
+  const y=bed-low.p[1]-(pear?.006:.004);
+  const foot={x:x+low.p[0],z:z+low.p[2]};
   for(const ring of rings)for(const point of ring){
     const d=Math.max(0,point.p[1]+y-bed);
     point.p[1]=bed-y+d;
@@ -287,7 +289,7 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   const P=(...a)=>place(rotate(...a));
   const tip=P(.011*offset,h+.026,0);
   m.beam('wood',.44,P(0,h*(pear?.953:.823),0),tip,.007);
-  if(!withLeaf)return;
+  if(!withLeaf)return foot;
   // A bent midrib catches the counter light while the two laminae
   // curl away. The stem and narrow tip remain shared on both sides.
   const leaf=(i,s)=>{
@@ -305,6 +307,41 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
     m.face('pottery','#687536',row,tone);
     m.face('pottery','#849143',row.reverse(),tone.reverse().map(k=>k*.76));
   }
+  return foot;
+}
+
+// One solid tray under the fruit. Split its actual top at the contact
+// patches so the darkest area follows the soft underside, even if the
+// fruit is leaning. Grain runs unbroken through the occupied cells.
+function trayBoard(m,x,fruit) {
+  const base=2.2205,top=2.2835;
+  const uv=([a,,z])=>[a+.72,-z];
+  const edge=(i,j)=>[x+[-.4425,-.187,0,.187,.4425][i],top,[-.79,-.592,-.428,-.23][j]];
+  const board=[edge(0,0),edge(0,3),edge(4,3),edge(4,0)];
+  const under=board.map(([x,,z])=>[x,base,z]);
+  for(let i=0;i<4;i++){
+    const j=(i+1)%4;
+    m.face('wood',.59,[under[i],under[j],board[j],board[i]],[.38,.38,.76,.76]);
+  }
+  m.face('wood',.49,under.reverse());
+  for(let i=0;i<4;i++)for(let j=0;j<3;j++){
+    const cell=[edge(i,j),edge(i,j+1),edge(i+1,j+1),edge(i+1,j)];
+    const obj=fruit[j*4+i];
+    if(!obj){
+      m.face('wood',.59,cell,undefined,0,uv);
+      continue;
+    }
+    const {foot,r}=obj,center=[foot.x,top,foot.z];
+    const ring=cell.map(([a,,b])=>{
+      const t=Math.min(.81,.69*r/Math.hypot(a-foot.x,b-foot.z));
+      return [foot.x+(a-foot.x)*t,top,foot.z+(b-foot.z)*t];
+    });
+    for(let k=0;k<4;k++){
+      const l=(k+1)%4;
+      m.face('wood',.59,[center,ring[k],ring[l]],[.068,.49,.49],0,uv);
+      m.face('wood',.59,[ring[k],cell[k],cell[l],ring[l]],[.49,1,1,.49],0,uv);
+    }
+  }
 }
 
 function fruitTray(m,x,kind,bay) {
@@ -316,7 +353,6 @@ function fruitTray(m,x,kind,bay) {
   ][kind];
   const missing=[[2,6,10,11],[0,3,4,5,8,9,10],[0,1,4,5,9,11],[1,4,5,8,9,11],[3,6,7,10,11],[0,1,4,5,6,8]];
   const gaps=missing[kind+(bay>0?3:0)];
-  box('wood',.59,x,2.252,-.51,.885,.063,.56);
   for(const side of BOTH) {
     box('wood',.89,x,2.314,-.51+.268*side,.915,.1,.036,.006,.69);
     box('wood',.77,x+.426*side,2.325,-.51,.035,.128,.502,.006);
@@ -328,9 +364,10 @@ function fruitTray(m,x,kind,bay) {
     const row=Math.floor(i/4),u=x+(i%4-1.5)*.184+(row%2-.5)*.043+.019*a;
     const z=-.51+(row-1)*.164+.022*b, r=.065+.011*b;
     const h=r*(kind===1?2.409:1.85)+.009*a;
-    produce(m,u,z,r,h,kind,peel[(i+row+kind)%4],a+b*3.68,(i+kind)%3===1);
-    fruit[i]={u,z,r,h};
+    const foot=produce(m,u,z,r,h,kind,peel[(i+row+kind)%4],a+b*3.68,(i+kind)%3===1);
+    fruit[i]={u,z,r,h,foot};
   }
+  trayBoard(m,x,fruit);
   if(kind!==1){
     // Nest the upper fruit between three neighbours. Its height comes
     // from the individual supporting radii, not an arbitrary row offset.
@@ -420,7 +457,9 @@ function arcade(m) {
           const row=y<2?0:y<2.8?1:2;
           const vacant=(x>0?[[1,4,5],[2,3,4],[0,5]]:[[2,3,4],[0,4],[1,2,5]])[row];
           if(vacant.includes(j))continue;
-          const u=x-1.32+j*.508+.059*Math.sin(j*7.872+y*14),z=-1.91+.067*Math.cos(k*12);
+          const shift=.084*Math.sin(j*7.872+y*14+x*3.7);
+          const u=x-1.29+j*.509+shift,z=-1.91+.092*Math.cos(k*12+j*.52);
+          const radiusScale=.899+.148*Math.cos(u*23.77+k*6.41);
           if(j===3 && y>2.9 && x>0){
             parcels(m,u,y+.049,z);
             continue;
@@ -441,7 +480,7 @@ function arcade(m) {
           const course=shape.map(([a,r,b],i)=>{
             const ridge=.91+.087*Math.sin(i*6.89+u*5.331+y*11.7);
             const wear=i===shape.length-2 && ware===1?.66:1;
-            return [a*k,r*(1+.019*Math.sin(u*32+i*1.4)),(b??1)*ridge*wear];
+            return [a*k,r*radiusScale*(1+.023*Math.sin(u*32+i*1.4)),(b??1)*ridge*wear];
           });
           const lip=[];
           for(let l=0;l<course.length;l++){
@@ -466,14 +505,14 @@ function arcade(m) {
             return [u+Math.sin(a)*radius,y+.049+rise,z+Math.cos(a)*radius];
           }),Array(sides).fill(.184));
           if(ware===1){
-            turn('brass','#c1904c',u,y+.049+.245*k,z,[[0,.066],[.017,.065]],10,0,false);
-            turn('wood',.724,u,y+.049+.36*k,z,[[0,.039],[.034,.032]],9);
+            turn('brass','#c1904c',u,y+.049+.245*k,z,[[0,.066*radiusScale],[.017,.065*radiusScale]],10,0,false);
+            turn('wood',.724,u,y+.049+.36*k,z,[[0,.039*radiusScale],[.034,.032*radiusScale]],9);
           }
           if(ware===0 && k<.972 && !stacked){
             stacked=true;
-            turn('glaze','#6e594e',u,y+.108,z,shape.map(([a,r,b])=>[a*k,r*.943,b]),14);
+            turn('glaze','#6e594e',u,y+.108,z,shape.map(([a,r,b])=>[a*k,r*.943*radiusScale,b]),14);
           }
-          if(ware===2)turn('wood',.76,u,y+.049+.294*k,z,[[0,.109],[.024,.117],[.056,.069],[.071,.033]],17);
+          if(ware===2)turn('wood',.76,u,y+.049+.294*k,z,[[0,.109*radiusScale],[.024,.117*radiusScale],[.056,.069],[.071,.033]],17);
         }
       }
       // Empty recessed bays remain legible even when the lower shutters close.
@@ -482,15 +521,22 @@ function arcade(m) {
       for(let j=0;j<3;j++){
         if(j===(x<0?0:2))continue;
         const y=3.161-rand(.042,.238),u=x-1.194+j*1.147+.112*Math.cos(x*3+j*2);
+        if(j!==1){
+          // A brass hook on the beam remains free for hanging stock.
+          const eye=[u,3.152,-1.04],bend=[u,3.064-.037*Math.sin(y*32),-.998];
+          beam('brass',dark,eye,bend,.014);
+          beam('brass',copper,bend,[u+.044,bend[1]-.021,-.979],.015);
+          beam('brass',dark,[u+.044,bend[1]-.021,-.979],[u+.071,bend[1]+.026,-.98],.013);
+          turn('brass',copper,u,3.132,-1.04,[[0,.027],[.033,.033]],9);
+          continue;
+        }
         beam('brass',dark,[u,3.224,-1.04],[u,y,-1.04],.018);
         turn('brass',copper,u,3.132,-1.04,[[0,.027],[.033,.033]],8);
         lantern(m,u,y-.506,-1.04,'counter');
-        if(j===1) {
-          const [lx,ly,lz]=m.place([u,y-.284,-1.04]);
-          const lamp={x:lx,y:ly,z:lz,color:'#ffb965',intensity:3.19,distance:3.36,dayGain:.82};
-          counterLamps.push(lamp);
-          m.lights.push(lamp);
-        }
+        const [lx,ly,lz]=m.place([u,y-.284,-1.04]);
+        const lamp={x:lx,y:ly,z:lz,color:'#ffb965',intensity:3.19,distance:3.36,dayGain:.82};
+        counterLamps.push(lamp);
+        m.lights.push(lamp);
       }
       box('wood',.81,x,1.775,-.53,3.18,.787,.77,.024);
       for(const dx of [-1.495,-.763,-.041,.698,1.495]) {
@@ -731,7 +777,7 @@ function towline(T,surface){
   cable.castShadow=cable.receiveShadow=true;
   const fair=new T.Vector3(),end=new T.Vector3(),delta=new T.Vector3();
   const v=new T.Vector3(),w=new T.Vector3();
-  function follow(boat,surge,t,motion){
+  function follow(boat,surge,t,motion,level){
     cable.visible=boat.visible;
     boat.updateMatrix();
     let k=0;
@@ -743,11 +789,16 @@ function towline(T,surface){
       const relief=motion*(.009*Math.sin(t*1.53+1.8*side)+.006*Math.cos(t*2.46+.34*length));
       // The loaded end straightens. The slack side sheds the load into
       // a travelling belly instead of stretching a straight segment.
-      const bow=length*(.048-.029*surge*side+relief)+Math.min(.081,.01*length);
+      // The ferryman hauls in the loose end as the water rises. Limit the
+      // sag using the clearance of both bearings. For a parabolic rope
+      // the limiting sag is (sqrt(a) + sqrt(b))² / 4.
+      const a=Math.max(0,fair.y-level-.089), b=Math.max(0,end.y-level-.068);
+      const limit=.25*(Math.sqrt(a)+Math.sqrt(b))**2;
+      const bow=Math.min(limit,length*(.042-.022*surge*side+relief)+Math.min(.074,.01*length));
       v.set(delta.z,0,-delta.x).normalize();
       for(let j=0;j<=steps;j++){
         const fraction=j/steps;
-        const lift=motion*.059*Math.sin(4.21*t-length*.98*fraction+side)*Math.sin(fraction*Math.PI);
+        const lift=motion*Math.min(.048,.094*limit)*Math.sin(4.21*t-length*.98*fraction+side)*Math.sin(fraction*Math.PI);
         const h=4*bow*fraction*(1-fraction)+lift;
         const flutter=motion*.071*Math.sin(t*2.11-length*.51*fraction)*Math.sin(Math.PI*fraction);
         w.copy(delta);w.y-=4*bow*(1-2*fraction);w.cross(v).normalize();
@@ -853,7 +904,7 @@ export function buildTideway(T,h,surface){
     boat.position.set(0,level+lift+heave,z);
     const yaw=.075*Math.sin(t*.86+.73*z)+.031*Math.sin(t*1.63+.31*z);
     boat.rotation.set(pitch+.021*reach*motion*pull,motion*(yaw+.042*pull),roll-.021*reach*motion*pull);
-    haul.follow(boat,surge,t,motion);
+    haul.follow(boat,surge,t,motion,level);
   }
   setLevel(SILL);
   move(berth(SILL),0,true);

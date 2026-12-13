@@ -281,7 +281,7 @@ function rolledEdge(m,side,r) {
   // leaving the centre open to the room and the light at the far end.
   const count=side>0?103:74, half=.00032;
   const sections=[-1,.074,1];
-  const angle=t=>(.731*t+.269*t*t)*TAU*(side<0?1.64:2.24);
+  const angle=t=>(.647*t+.353*t*t)*TAU*(side<0?1.64:2.24);
   function p(t,end,skin) {
     const a=angle(t),bend=Math.sin(a*.83+end)*t;
     const oldFold=t*Math.sin(a*2+end*1.7+side);
@@ -717,6 +717,10 @@ function bench(m) {
       beam('pottery','#413126',[x,1.077+height,.29],[x+.003,1.099+height,.29],.005);
       flame(m,x+.003,1.094+height,.29,j);
     }
+    // The three small flames illuminate the chart together. Their combined
+    // centre of light is inside the cluster and below the hanging lamp.
+    const [x,y,z]=m.place([-1.127,1.322,.29]);
+    m.localEmitters.push({x,y,z,color:'#ffae56',intensity:1.37,distance:1.69,dayGain:.88,near:.076});
     tea(m,1.393,1.0005,-.187);
     ledgers(m);
     chart(m);
@@ -900,7 +904,7 @@ function hearth(m) {
   for(let j=0;j<3;j++) {
     const x=.669+j*.108;
     beam('brass','#604634',[x,1.566,.716],[x,1.566,.851],.026,.026,.005);
-    m.arch('brass','#9e6f46',x,1.514,.811,.041,.059,.01,.014,24,0,TAU);
+    m.arch('brass','#9e6f46',x,1.514,.811,.041,.059,.01,.014,16,0,TAU);
     beam('brass','#4d4034',[x,.537+j*.089,.81],[x,1.46,.811],.017,.017,.005);
     box('wood',.84,x,1.335,.811,.034,.234,.034,.005);
   }
@@ -932,22 +936,26 @@ function cabinet(m) {
           const r=.091+.033*Math.cos(i*4.31+row);
           turn('glaze',colors[i],x,y,0,[[0,r*.74,.36],[.018,r*.83],[.056,r],[h*.55,r*.98],
             [h*.69,r*.92],[h*.77,r*.76],[h*.83,r*.48],[h*.88,.038],[h-.017,.038],
-            [h-.012,.046],[h,.045]],16);
-          turn('wood',1.09,x,y+h,0,[[0,.032],[.019,.036],[.023,.033]],11);
+            [h-.012,.046],[h,.045]],15);
+          turn('wood',1.09,x,y+h,0,[[0,.032],[.019,.036],[.023,.033]],9);
         }
       } else {
         let x=x0;
         for(let book=0;book<19 && x<x0+1.81;book++) {
           const w=rand(.067,.149),h=rand(.247,.432),z=rand(0,.046);
-          box('pottery',colors[Math.floor(rand(0,6))],x+w/2,y+h/2,z,w-.006,h,.326,book%4===0?.009:0,.48);
-          if(rand()>.3) {
+          const dye=colors[Math.floor(rand(0,6))],lettered=rand()>.3;
+          // Some volumes are on the worktable. Leave different gaps on
+          // each shelf, preserving the order and widths of the remaining set.
+          if((book+row*3)%6<2){x+=w;continue}
+          box('pottery',dye,x+w/2,y+h/2,z,w-.006,h,.326,book%4===0?.009:0,.48);
+          if(lettered) {
             const l=x+.008,r=x+w-.008,t=y+h-.062,u=z+.164;
             for(const b of [t-.016,y+.037]) {
               m.face('brass','#ba8d57',[[l,b,u],[r,b,u],[r,b+.013,u],[l,b+.013,u]],[.55,.79,1,.9]);
             }
             const paper=book%4===2?'#bfa173':'#382a24';
             m.face('pottery',paper,[[l,t-.104,u],[r,t-.104,u],[r,t-.028,u],[l,t-.028,u]],[.41,.64,.93,.81]);
-            for(let i=0;i<4;i++) {
+            for(let i=0;i<2+book%2;i++) {
               const a=l+.007,b=r-.009-.004*Math.sin(i*7+book),c=t-.045-.012*i;
               m.face('brass',paper==='#382a24'?'#b27f4b':'#533d2c',
                 [[a,c,u+.001],[b,c,u+.001],[b,c+.002,u+.001],[a,c+.002,u+.001]]);

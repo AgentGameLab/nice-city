@@ -110,6 +110,7 @@ export function workshopMesh(T, h, surface) {
   const group = new T.Group();
   group.name = h.kind;
   const lights = group.userData.lights = [];
+  const localEmitters = group.userData.localEmitters = [];
   const colliders = group.userData.colliders = [];
   const block = (minX,maxX,minZ,maxZ) => colliders.push({minX,maxX,minZ,maxZ});
   let state = h.seed >>> 0;
@@ -532,5 +533,5 @@ export function workshopMesh(T, h, surface) {
     };
     return group;
   }
-  return {seed,kind:h.kind,rand,at,place,face,curvedFace,slab,beam,box,cutStone,turn,arch,flicker,flue,block,lights,finish,tint:h.tint||'#ffffff'};
+  return {seed,kind:h.kind,rand,at,place,face,curvedFace,slab,beam,box,cutStone,turn,arch,flicker,flue,block,lights,localEmitters,finish,tint:h.tint||'#ffffff'};
 }

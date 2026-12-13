@@ -245,6 +245,31 @@ function fieldstone(m,left,right) {
   }
 }
 
+// The stone foundation exposed below the workshop window uses longer,
+// split-faced blocks inside. The sill and floor close the top and bottom.
+function windowApron(m,span) {
+  const cut=t=>Math.sin(47.33*t+.71*(m.seed%257)+1.51*Math.cos(11*t));
+  for(let row=0;row<3;row++){
+    const n=[6,8,5][row], y=.017+.257*row;
+    const seam=i=>i===0?-span:i===n?span:span*(2*(i+.231*cut(i+row*3.8))/n-1);
+    for(let i=0;i<n;i++){
+      const seed=row*13+i, l=seam(i)+.004, r=seam(i+1)-.004;
+      const b=y+.008*cut(seed), t=y+.246+.005*cut(seed+.3);
+      const d=.041+.012*cut(seed+1.6),chip=.037+.024*cut(seed-1.8);
+      const shape=[[l,b+chip],[l+.034,b],[r,b+.011],[r,t-chip],[r-.053,t],[l,t-.013]];
+      const front=shape.map(([x,y],k)=>[x,y,d+.007*cut(seed+.81*k)]);
+      const rear=shape.map(([x,y])=>[x,y,-.003]);
+      const grain=([x,y,z])=>[x+cut(seed)+y*.077,y+z*.44+cut(seed+.42)];
+      const shade=.83+.184*cut(seed+.91);
+      m.face('grit',shade,front,[.67,.63,.68,1,.96,.91],0,grain);
+      for(let k=0;k<6;k++){
+        const j=(k+1)%6;
+        m.face('grit',shade,[front[j],front[k],rear[k],rear[j]],[.86,.81,.29,.38]);
+      }
+    }
+  }
+}
+
 function lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through}) {
   const varied=roomWindows(sash);
   const {box}=m;
@@ -267,7 +292,8 @@ function lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through}) {
     else box('wall',1,x,(belt+.82)/2,-.18,pier,belt-.82,.36);
   }
   if(back && lodge) {
-    box('stone',.85,0,.4,-.19,gap*2,.8,.36);
+    box('stone',.69,0,.4,-.19,gap*2,.8,.36);
+    m.at(0,0,-.37,Math.PI,()=>windowApron(m,gap));
     box('wall',.81,0,3.76,-.18,gap*2,.48,.36);
     return;
   }

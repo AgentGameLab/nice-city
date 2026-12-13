@@ -244,14 +244,16 @@ function hillsideRoofs(sites, seed, pos, rgb, tex, indices, hollows) {
   const light=new Array(hollows.length).fill(0);
   const rand=mulberry32(seed ^ 0x7a291);
   for(const {x,y,z,a,low,v} of sites) {
-    const theta=a+(rand()<.46?Math.PI/2:0), c=cos(theta), s=sin(theta);
-    const w=2.51+rand()*1.12,d=2.83+rand()*.9;
-    const h=(rand()<.71?5.39:3.01)+rand()*.93, peak=h+w*(.57+.42*rand());
+    const dye=mulberry32(v^seed);
+    const theta=a+(rand()<.46?Math.PI/2:0)+.28*(dye()-.5), c=cos(theta), s=sin(theta);
+    const w=2.43+rand()*1.34,d=2.46+rand()*1.37;
+    const h=(rand()<.71?5.21:3.03)+rand()*1.15, peak=h+w*(.46+.61*rand());
     const wall=rand()<.21?[.177,.116,.079]:rand()<.72?[.62,.536,.409]:[.49,.322,.203];
     const roof=rand()<.22?[.23,.104,.064]:[.074,.068,.063];
     const stone=[.215,.192,.164], dark=[.061,.041,.031], pane=[.052,.066,.075];
     const patina=.56+rand()*.47;
-    const dye=mulberry32(v^seed);
+    const retired=dye()<.213, occupied=.23+.5*dye();
+    const reach=.29+dye()*.52, stack=(dye()-.5)*2.86, rise=.18+.74*dye();
     const face=(tint,points,glow=0)=>{
       const first=pos.length/3;
       for (const [u,b,r] of points) {
@@ -273,33 +275,36 @@ function hillsideRoofs(sites, seed, pos, rgb, tex, indices, hollows) {
         face(dark,plane(-width,depth+.025,width,h-.29,h));
         if(h>5)face(dark,plane(-width,depth+.038,width,2.69,2.892));
         for(const j of [-1,1])face(dark,plane(j*(width-.105)-.095,depth+.048,j*(width-.105)+.095,.26,h));
-        for(let k=0;k<(h>5?2:1);k++)for(const j of [-1,0,1]) {
-          const u=j*width*.62, level=.97+k*2.53;
+        const openings=dye()<.35?[-1,1]:[-1,0,1], spacing=.48+.21*dye();
+        const breadth=.412+.279*dye();
+        for(let k=0;k<(h>5?2:1);k++)for(const j of (k?openings:[-1,0,1])) {
+          const u=j*width*spacing, level=.89+k*2.61;
           const entry=plane===end && j===0 && k===0;
-          const l=level-.081*dye(),t=level+1.08;
-          const glow=!entry && rand()<.51?.21+rand()*.96:0;
+          const l=level-.113*dye(),t=level+.89+.47*dye();
+          const source=!entry && rand()<.51?.21+rand()*.96:0;
+          const glow=!entry&&!retired&&dye()<occupied?.18+source*.67+.34*dye():0;
           // A hood and shutters make a dark reveal. A partly drawn
           // curtain changes the width of the actual emitting surface.
-          face(dark,plane(u-.611,depth+.078,u+.611,entry?.25:l-.084,t+.14));
+          face(dark,plane(u-breadth,depth+.078,u+breadth,entry?.25:l-.084,t+.14));
           if(entry)continue;
-          const r=dye()<.4?.13+.247*dye():.428;
-          face(pane,plane(u-.417,depth+.105,u+r,l,t),glow*.74);
+          const r=breadth*(dye()<.46?.13+.45*dye():.73);
+          face(pane,plane(u-breadth*.736,depth+.105,u+r,l,t),glow*.74);
           if(glow)face(dark,plane(u-.093,depth+.134,u+.015,l,t));
         }
       }
       face(wall,[[-f*w,h,f*d],[f*w,h,f*d],[0,peak,f*d]]);
-      const r=d+.46,b=w+.43, e=h-.43*(peak-h)/w;
+      const r=d+reach,b=w+.43, e=h-.43*(peak-h)/w;
       face(roof,[[0,peak,-f*r],[0,peak,f*r],[f*b,e,f*r],[f*b,e,-f*r]]);
       face(dark,side(-r,b,r,e-.19,e));
       for(const j of [-1,1]) {
         const p=[[0,peak-.16,f*r],[f*j*b,e-.16,f*r],[f*j*b,e,f*r],[0,peak,f*r]];
         face(dark,j>0?p:p.reverse());
       }
-      const p=1.24;
-      face(stone,end(-.26,.3+f*p,.26,h-.23,peak+.62).map(([l,t,u])=>[l+.98,t,u]));
-      face(stone,side(-.3,.26+f*.98,.3,h-.23,peak+.62).map(([l,t,u])=>[l,t,u+p]));
+      const p=stack;
+      face(stone,end(-.26,.3+f*p,.26,h-.23,peak+rise).map(([l,t,u])=>[l+.98,t,u]));
+      face(stone,side(-.3,.26+f*.98,.3,h-.23,peak+rise).map(([l,t,u])=>[l,t,u+p]));
     }
-    face(dark,[[.72,peak+.62,.94],[.72,peak+.62,1.54],[1.24,peak+.62,1.54],[1.24,peak+.62,.94]]);
+    face(dark,[[.72,peak+rise,stack-.3],[.72,peak+rise,stack+.3],[1.24,peak+rise,stack+.3],[1.24,peak+rise,stack-.3]]);
   }
   return light;
 }
