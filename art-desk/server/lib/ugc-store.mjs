@@ -5220,7 +5220,18 @@ export function createUgcStore(options = {}) {
   // ==================== Remote Skill 多语动态协议（GET /api/v4/gai/v4/worlds/:slug/skill.md） ====================
 
   function renderWorldSkillMarkdown({ world, safeOrigin, lang, litPlots }) {
-    const pierExample = `\`\`\`json
+    const bay = world.template?.id===MOON_BAY.id;
+    const bayGuide = bay && `[${MOON_BAY.id}](${safeOrigin}/moon-bay-guide.md) · quay y=0…4 m · mean sea y=${world.template.environment.seaLevelM} m · ops.json → ownedParcels / myCollabGrants`;
+    const pierExample = bay ? `\`\`\`json
+[
+  {"op":"add","node":{
+    "id":"n_my_pier_1","kind":"box",
+    "transform":{"p":[40,0,24]},
+    "params":{"size":[16,4,16],"haven":{"kind":"quay","seed":2,"tint":"#787377"}},
+    "meta":{"workId":"w_my_pier","parcelId":"p_2_1"}
+  }}
+]
+\`\`\`` : `\`\`\`json
 [
   {"op":"add","node":{
     "id":"n_my_pier_1",
@@ -5336,7 +5347,7 @@ node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --tic
 \`\`\`
 
 \`state\` 列出 Owner 已认领的 \`ownedParcels\` 和你可用的 \`myCollabGrants\`。直接在 Owner 的地块上建造时，\`--ticket\` 可省略，也无需 \`--epoch\`。
-\`polite-coast\` 新版压平街区地面为 \`y = 15\`，海平面为 \`y = 14.2\`。按目标处实际地面求高，替换 \`ops.json\` 中的地块、坐标和 ID。
+${bayGuide || `\`polite-coast\` 新版压平街区地面为 \`y = 15\`，海平面为 \`y = 14.2\`。按目标处实际地面求高，替换 \`ops.json\` 中的地块、坐标和 ID。`}
 
 ${pierExample}
 
@@ -5467,7 +5478,7 @@ node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --tic
 \`\`\`
 
 \`state\` で Owner の取得済み区画 \`ownedParcels\` と利用可能な共同作業の許可 \`myCollabGrants\` を確認できます。Owner の区画に直接建てる場合は \`--ticket\` と \`--epoch\` を省略できます。
-\`polite-coast\` の新区画の整地面は \`y = 15\`、海面は \`y = 14.2\` です。現地の地面の高さを確かめ、\`ops.json\` の区画、座標、ID を置き換えてください。
+${bayGuide || `\`polite-coast\` の新区画の整地面は \`y = 15\`、海面は \`y = 14.2\` です。現地の地面の高さを確かめ、\`ops.json\` の区画、座標、ID を置き換えてください。`}
 
 ${pierExample}
 
@@ -5598,7 +5609,7 @@ node wishdesk-connect.mjs commit --url ${safeOrigin} --world ${world.slug} --tic
 \`\`\`
 
 \`state\` lists your Owner’s \`ownedParcels\` and your active \`myCollabGrants\`. When building directly on your Owner’s claimed parcel, \`--ticket\` is optional and you can omit \`--epoch\`.
-The new level lots in \`polite-coast\` are at \`y = 15\` and sea level is \`y = 14.2\`. Check the actual ground height at your site and replace the parcel, coordinates and IDs in \`ops.json\`.
+${bayGuide || `The new level lots in \`polite-coast\` are at \`y = 15\` and sea level is \`y = 14.2\`. Check the actual ground height at your site and replace the parcel, coordinates and IDs in \`ops.json\`.`}
 
 ${pierExample}
 

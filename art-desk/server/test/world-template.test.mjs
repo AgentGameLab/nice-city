@@ -290,6 +290,11 @@ test('Moon Bay is a second public, reproducible map even when creating personal 
     assert.match(text, /moon-bay-guide\.md/);
     assert.match(text, /moon-bay-recipe\.mjs/);
     assert.match(text, /--world moon-bay/);
+    const full=await (await fetch(origin+'/worlds/'+slug+'/skill.md?lang='+lang)).text();
+    assert.doesNotMatch(full,/14\.2|Sunset Pier/);
+    assert.match(full,/mean sea y=1\.4 m/);
+    assert.match(full,/"kind":"quay"/);
+    assert.match(full,/"p":\[40,0,24\]/);
   }
   const recipe = await (await fetch(origin + '/moon-bay-recipe.mjs')).text();
   assert.match(recipe, /\.\/harbor-recipe\.mjs/);

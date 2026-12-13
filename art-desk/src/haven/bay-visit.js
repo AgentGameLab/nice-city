@@ -29,7 +29,7 @@ export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,m
     <button type="button" data-action="reprise"></button>
     <button type="button" data-action="home"></button></div></details>
     <aside hidden><b aria-hidden="true">↑</b><span></span></aside>
-    <nav><button type="button" data-action="board"></button>
+    <nav><button type="button" data-action="board"><b aria-hidden="true">↑</b><span></span></button>
     <button type="button" data-action="pause"></button>
     <button type="button" data-action="dock"></button></nav>`;
   const find=key=>node.querySelector('[data-'+key+']');
@@ -39,18 +39,36 @@ export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,m
   const guide=node.querySelector('aside');
   const needle=guide.querySelector('b'), distance=guide.querySelector('span');
   const berth=camera.position.clone();
+  const boatArrow=action('board').querySelector('b');
+  const frontier=node.querySelector('aside').cloneNode(true);
+  guide.after(frontier);
+  const islandArrow=frontier.querySelector('b'), islandLabel=frontier.querySelector('span');
   function directions(s) {
     const lane=runtime.nodes.get('moon_tideway');
     const obj=lane?.content;
+    const player=playMode.getState();
+    function point(arrow,label,key,x,z){
+      const dx=x-player.x, dz=z-player.z;
+      arrow.style.transform='rotate('+(player.yaw-Math.atan2(dx,dz))+'rad)';
+      if(!label)return;
+      const text=tr(key)+' · '+Math.round(Math.hypot(dx,dz))+' m';
+      if(label.textContent!==text)label.textContent=text;
+    }
+    frontier.hidden=!opened||details.open||s.aboard;
+    // Bearing to the centre of the permanent p_2_-1 easement, independent
+    // of what its eventual owner builds or moves there.
+    if(!frontier.hidden)point(islandArrow,islandLabel,'area-shared-island',40,-8);
+    const boat=obj?.userData.passage?.boat;
+    boatArrow.hidden=!isBay||!s.available||!boat;
+    if(!boatArrow.hidden){
+      boat.getWorldPosition(berth);
+      point(boatArrow,null,null,berth.x,berth.z);
+    }
     guide.hidden=!isBay||s.near||details.open||!obj?.userData.passage||!lane.group.visible;
     if(guide.hidden)return;
-    const player=playMode.getState();
     const side=obj.worldToLocal(berth.set(player.x,player.y,player.z)).z>0?1:-1;
     obj.localToWorld(berth.set(0,0,side*9.25));
-    const dx=berth.x-player.x, dz=berth.z-player.z;
-    needle.style.transform='rotate('+(player.yaw-Math.atan2(dx,dz))+'rad)';
-    const text=tr('place-lower-street')+' · '+Math.round(Math.hypot(dx,dz))+' m';
-    if(distance.textContent!==text)distance.textContent=text;
+    point(needle,distance,'place-lower-street',berth.x,berth.z);
   }
   let last='',preview=null,replayUntil=0,timeout=0;
   let opened=world?.firstMoon===true;
@@ -115,7 +133,7 @@ export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,m
     action('home').hidden=!s.present;
     buttons.hidden=!s.available&&!s.aboard;
     action('board').hidden=!s.available;
-    action('board').textContent=tr('boat-action-board');
+    action('board').querySelector('span').textContent=tr('boat-action-board');
     action('pause').hidden=action('dock').hidden=!s.aboard;
     action('pause').textContent=tr(s.paused?'boat-action-resume':'boat-action-pause');
     action('dock').textContent=tr('boat-action-dock');
