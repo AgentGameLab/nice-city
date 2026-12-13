@@ -1,12 +1,12 @@
 // Native Electron playback through the regular public map renderer.
-// Usage: electron tour.cjs <new-output-directory> [width] [samples/s] [start] [end] [clock-offset] [quality]
+// Usage: electron tour.cjs <new-output-directory> [width] [samples/s] [start] [end] [clock-offset] [quality] [walk|shoulder]
 const {app,BrowserWindow}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const {at}=require('./path.cjs');
 for(const fd of [process.stdout,process.stderr])fd.on('error',e=>{if(e.code!=='EPIPE')throw e});
-const [take,w='1600',rate='1',from='0',until='60',stamp='4824',quality='high']=process.argv.slice(2);
+const [take,w='1600',rate='1',from='0',until='60',stamp='4824',quality='high',view='walk']=process.argv.slice(2);
 const W=+w,H=W*9/16,fps=+rate,start=+from,end=+until;
-if(!take||![960,1152,1280,1440,1600,1920,2560,3840].includes(W)||!Number.isFinite(fps)||fps<=0||fps>60||
+if(!['walk','shoulder'].includes(view)||!take||![960,1152,1280,1440,1600,1920,2560,3840].includes(W)||!Number.isFinite(fps)||fps<=0||fps>60||
    !Number.isFinite(+stamp)||!(start>=0&&start<end&&end<=60)||!['high','medium','low'].includes(quality))throw Error('Invalid settings');
 const root=path.resolve(__dirname,'../../..'),out=path.resolve(take);
 fs.mkdirSync(out);
@@ -85,27 +85,67 @@ app.whenReady().then(async()=>{
    const info=await js("(()=>{const c=document.getElementById('view'),a=artDesk;return [c.width,c.height,a.stats().backend,a.runtime.nodes.size,a.env.cityTime.hour,a.env.cityTime.tideM,a.quality.preset.tier]})()");
    console.log('NATIVE',info.join(' '));if(info[2]!=='webgpu'||info[6]!==quality)throw Error('Renderer or tier');
    const aim=async indoor=>{
-     const point=indoor?[8,-8]:[8,26];
-     await js('artDesk.playMode.landOnDeck({x:'+point[0]+',z:'+point[1]+',yaw:Math.PI});true');
+     // The observer stands to one side in the reverse angle. For
+     // the walk, start at the bridge landing and take the centre aisle.
+     const entrance={x:8,z:3.38-1.44*Math.min(6.5,Math.max(0,start-19.5)),yaw:Math.PI};
+     const point=indoor?(view==='walk'?entrance:{x:9.14,z:-9.74,yaw:-2.12}):{x:8,z:26,yaw:Math.PI};
+     if(!await js('artDesk.playMode.landOnDeck('+JSON.stringify(point)+')'))throw Error('Deck unavailable');
      await sleep(500);
    };
-   if(start<34&&end>31)await aim(true);
+   const atInstrument=start<34 && end>19.5;
+   if(atInstrument)await aim(true);
+   const walking=atInstrument && view==='walk';
+   // An entry may start in either view. Check the result, not the
+   // return value of the toggle (some clients return void).
+   if(atInstrument){
+     const eye=await js(`(()=>{const p=artDesk.playMode;
+       if(p.inFirstPerson()!==${walking})p.toggleEyes();
+       return p.inFirstPerson()})()`);
+     if(eye!==walking)throw Error('Requested view unavailable');
+     await sleep(180);
+   }
+   const footsteps=[];
+   const analog=walking && await js("typeof artDesk.playMode.stickMove==='function'");
+   let lensPose, moving=false;
    // A postprocessing PassNode updates once per Three animation frame.
    // Multiple canvas reads inside that frame can reuse an old world pass
    // even though the camera has advanced and final sensor samples differ.
    phase='exposure';
    const renderFrames=[],drawLog=[],rollLog=[];
    let previousFrame=-1;
-   const record=async(t,grab,dt=1/24)=>{
+   const record=async(t,grab,dt=1/24,walkStep=0)=>{
      const lens={roll:0},pose=at(t,lens);
-     const [frame,image,draw]=await js(`new Promise((resolve,reject)=>{
+     const [frame,image,draw,actual,step]=await js(`new Promise((resolve,reject)=>{
        const a=artDesk, render=()=>{
          try {
            const frame=a.env.renderer.info.frame;
            if(frame<=${previousFrame}){requestAnimationFrame(render);return}
-           a.exposeFrame(...${JSON.stringify(pose)},${dt},${t>=26&&t<36?3.8:t>=8&&t<14?5.1:4.5},${lens.roll});
+           const shot=${JSON.stringify(pose)}, play=a.playMode;
+           let footprint=null;
+           if(${walkStep>0}){
+             // Use the public walking controller, including its deck,
+             // stride and wall collisions, before pointing the lens.
+             const update=delta=>play.update(delta,a.runtime.elapsed,a.env.cityTime.night);
+             if(${analog})update(${walkStep});
+             else{
+               // Keyboard-only clients have no partial stick axis.
+               // Press W for the moving fraction of this timestep.
+               const press=${walkStep}*(1.44/2.72);
+               update(${walkStep}-press);
+               const key={code:'KeyW',key:'w',cancelable:true};
+               if(!play.handleKeyDown(new KeyboardEvent('keydown',key)))throw Error('Walk input rejected');
+               try{update(press)}finally{window.dispatchEvent(new KeyboardEvent('keyup',key))}
+             }
+             const p=play.getState();
+             if(!play.inFirstPerson() || !p.grounded)throw Error('Lost footing');
+             if(${t>=19.5})shot[0]=a.camera.position.toArray();
+             footprint=[p.x,p.y,p.z,p.speed];
+           }else if(${atInstrument && !walking && t<34}){
+             play.getHumanAvatar().userData.avatarApi.update(${dt},a.runtime.elapsed,{speed:0});
+           }
+           a.exposeFrame(...shot,${dt},${t>=26&&t<36?3.8:t>=8&&t<14?5.1:4.5},${lens.roll});
            const {drawCalls,triangles}=a.env.renderer.info.render;
-           resolve([frame,${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null,[drawCalls,triangles]]);
+           resolve([frame,${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null,[drawCalls,triangles],shot,footprint]);
          }catch(error){reject(error)}
        };
        requestAnimationFrame(render);
@@ -113,6 +153,8 @@ app.whenReady().then(async()=>{
      if(!Number.isSafeInteger(frame)||frame<=previousFrame)throw Error('Stale render at '+t);
      previousFrame=frame;
      if(grab&&dt>0){
+       lensPose=actual;
+       if(step)footsteps.push([t,...step]);
        renderFrames.push(frame);
        drawLog.push(draw);
        rollLog.push(lens.roll);
@@ -128,31 +170,43 @@ app.whenReady().then(async()=>{
    const stats=await js('(()=>{const {backend,viewport,dpr}=artDesk.stats();return {backend,viewport,dpr}})()');
    for(let i=Math.round(start*fps);i<Math.round(end*fps);i++){
      const t=i/fps;
+     const advance=analog && t+1/fps>19.5 && t<26;
+     if(advance!==moving){
+       moving=advance;
+       await js(moving
+         ? 'artDesk.playMode.stickStart(0,0);artDesk.playMode.stickMove(0,-31.45);true'
+         : 'artDesk.playMode.stickEnd();true');
+     }
      if(i===43*fps && info[5]>1){
        if(!await js('artDesk.playMode.landOnDeck({x:24,z:16.12,yaw:Math.PI})')) throw Error('Pier unavailable');
        await record(t,false);
        await js("document.querySelector('.mb-harbor [data-action=board]').click();true");
        if(!await js('artDesk.harborStatus.aboard'))throw Error('Boat not boarded');
      }
-     if(start<34&&end>49&&i===Math.ceil(48*fps))await aim(false);
+     if(start<34&&end>49&&i===Math.ceil(48*fps)&&!await js('!!artDesk.harborStatus?.aboard'))await aim(false);
      if(cue<schedule.length && t>=schedule[cue][0]){
        const [,id,event]=schedule[cue++];
        await play(player,id,event,t);
        await sleep(1250); // real consumer refresh, including ETags
      }
      const substeps=Math.ceil(10/fps),dt=1/(substeps*fps);
-     for(let j=1;j<substeps;j++)await record(t,false,dt);
-     const bytes=Buffer.from(await record(t,true,dt),'base64');
+     // Intersect each simulation step with the walking interval.
+     // A 1 Hz preview also has to cover the half second before t=20.
+     const interval=j=>walking?Math.max(0,Math.min(t+(j+1)*dt,26)-Math.max(t+j*dt,19.5)):0;
+     for(let j=0;j<substeps-1;j++)await record(t,false,dt,interval(j));
+     const bytes=Buffer.from(await record(t,true,dt,interval(substeps-1)),'base64');
      if(bytes.length<W*H*.015||problems.size)throw Error('Review image at '+t+' '+bytes.length);
      fs.writeFileSync(path.join(out,'f'+String(i).padStart(4,'0')+'.jpg'),bytes);
-     timelog.push([i,t,...at(t),bytes.length]);
+     timelog.push([i,t,...lensPose,bytes.length]);
      if(i%Math.ceil(fps*5)===0){let line=[i,t,bytes.length,(Date.now()-t0)/1000];console.log('FRAME',...line);fs.appendFileSync(path.join(out,'progress.txt'),line.join(' ')+'\n')}
    }
+   if(moving)await js('artDesk.playMode.stickEnd()');
+   if(walking && start<=19.5 && end>=26 && !(footsteps.at(-1)?.[3]<-5.6))throw Error('Doorway blocked');
    await js('artDesk.releaseLens()');
    if(problems.size||renderFrames.length!==timelog.length)throw Error('Incomplete render pass');
    stats.peakDrawCalls=Math.max(...drawLog.map(a=>a[0]));
    stats.peakTriangles=Math.max(...drawLog.map(a=>a[1]));
-   fs.writeFileSync(path.join(out,'camera.json'),JSON.stringify({info,stats,milliseconds:Date.now()-t0,timelog,renderFrames,rollLog,drawLog,acts,problems:[...problems]}));
+   fs.writeFileSync(path.join(out,'camera.json'),JSON.stringify({info,stats,view,footsteps,milliseconds:Date.now()-t0,timelog,renderFrames,rollLog,drawLog,acts,problems:[...problems]}));
    console.log('FINISH',timelog.length,Date.now()-t0);
  }finally{win.destroy();await city.close()}
  app.quit();

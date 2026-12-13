@@ -469,15 +469,30 @@ function lightMantle(T,material,geometry) {
   material.backdropNode=Fn((_,builder)=>{
     const target=builder.renderer.getRenderTarget();
     const {color,depth}=diffuserView(T.TSL,builder.renderer);
-    let sample=uv;
-    if(target?.depthTexture && !target.samples){
-      const gap=q=>linearDepth(depth.sample(q)).sub(linearDepth()).mul(cameraFar.sub(cameraNear));
-      const sizeZ=Math.min(size.x,size.z);
-      const far=smoothstep(sizeZ*.93,sizeZ*2,gap(screenUV));
-      const projected=mix(screenUV,uv,far);
-      sample=gap(projected).greaterThan(sizeZ*1.14).select(projected,screenUV);
+    const transmit=light=>light.mul(attenuation).mul(fresnel.oneMinus());
+    if(!target?.depthTexture || target.samples)return transmit(color.sample(uv).rgb);
+    const gap=q=>linearDepth(depth.sample(q)).sub(linearDepth()).mul(cameraFar.sub(cameraNear));
+    // Compare view-space distances in the scaled object's units. The
+    // casing, the wick and the background pass through different walls.
+    const diameter=T.TSL.modelWorldMatrix.mul(vec4(size.x,0,0,0)).xyz.length().max(.0001);
+    const far=smoothstep(.93,2,gap(screenUV).div(diameter));
+    const projected=mix(screenUV,uv,far);
+    const sample=gap(projected).greaterThan(diameter.mul(1.14)).select(projected,screenUV);
+    const centerLight=color.sample(sample).rgb;
+    // A narrow transmission lobe through blown glass. The footprint
+    // grows behind the shade, without spreading light from foreground
+    // wires over the paving. Use the one shared pass, not a mip chain.
+    const spread=smoothstep(1.29,11,gap(sample).div(diameter)).mul(far)
+      .mul(c.oneMinus().mul(.0013).add(.0021));
+    const extent=cameraProjectionMatrix.mul(vec4(spread,spread,0,0)).xy.abs().mul(.5);
+    let light=centerLight.mul(2);
+    for(let i=0;i<8;i++){
+      const a=i*2.3999632, radius=Math.sqrt((i+.5)/8);
+      const tap=sample.add(extent.mul(vec2(Math.cos(a)*radius,Math.sin(a)*radius))).clamp(.001,.999);
+      const behind=gap(tap).greaterThan(diameter.mul(1.04));
+      light=light.add(behind.select(color.sample(tap).rgb,centerLight));
     }
-    return color.sample(sample).rgb.mul(attenuation).mul(fresnel.oneMinus());
+    return transmit(light.mul(.1));
   })();
   material.backdropAlphaNode=mix(.945,.656,fresnel);
   material.transparent=true;

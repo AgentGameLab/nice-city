@@ -287,15 +287,25 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
     const a=u*ct+v*st;
     return [a*dx-w*dz,v*ct-u*st,a*dz+w*dx];
   };
+  // Put the extra parallels where the neck turns and the dimple
+  // rolls over. Fewer longitudes are needed at the two small poles.
   const profile=pear?
-    [[.009,.24,8],[.052,.624,12],[.141,.876,17],[.271,1,20],[.388,.999,20],
-      [.51,.89,19],[.67,.64,17],[.82,.501,15],[.93,.43,12],[1,.229,9],[.984,.061,6]]:
-    [[.03,.17,7],[.011,.411,11],[.083,.669,15],[.202,.853,17],[.366,.982,20],
-      [.52,1,20],[.686,.971,20],[.861,.824,18],[.965,.637,15],[.982,.427,12],[.857,.151,7]];
-  const rings=profile.map(([v,u],j)=>{
-    const [a,b]=profile[Math.max(0,j-1)],[c,d]=profile[Math.min(j+1,profile.length-1)];
-    const ny=(b-d)*r,nx=(c-a)*h,len=Math.hypot(nx,ny);
-    const n=profile[j][2]+(j===3||j===5||j===7?3:0)+(j>1&&j<9?(pear?6:kind===2?8:1):0);
+    [[.011,.213,5],[.043,.531,9],[.113,.815,14],[.219,.966,19],
+      [.318,1,22],[.41,.974,23],[.526,.85,21],[.645,.668,20],
+      [.756,.538,18],[.878,.46,16],[.964,.373,15],[1,.219,11],[.977,.053,7]]:
+    [[.03,.17,6],[.011,.411,9],[.083,.669,12],[.202,.853,16],[.366,.982,18],
+      [.52,1,19],[.686,.971,20],[.812,.888,19],[.909,.753,18],[.965,.637,14],
+      [.989,.492,11],[.965,.332,7],[.857,.151,5]];
+  const rings=profile.map(([v,u,count],j)=>{
+    // Bisect the neighbouring unit tangents, independent of row spacing.
+    const tangent=k=>{
+      const [y1,r1]=profile[k], [y2,r2]=profile[k+1];
+      const x=(y2-y1)*h,y=(r1-r2)*r,d=Math.hypot(x,y);
+      return [x/d,y/d];
+    };
+    const [a,b]=tangent(Math.max(0,j-1)),[c,d]=tangent(Math.min(j,profile.length-2));
+    const nx=a+c,ny=b+d,len=Math.hypot(nx,ny);
+    const n=count+(kind===2 && j>=2 && j<=10 ? 5 : 0);
     return Array.from({length:n},(_,i)=>{
       // Lopsided growth is strongest around the calyx. Keep the foot
       // and the stem centred, and give each crown its own five lobes.
@@ -304,7 +314,10 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
       const w=u*r*(1+(.013+crown*.035)*fluting+.026*Math.sin(t*2+v*3.7));
       const split=(pear?.009:.028)*crown**2*(fluting+.48*Math.sin(3*t+seed));
       const p=rotate(w*Math.cos(t)+.036*r*Math.sin(v*3.14+angle),h*(v+split),w*Math.sin(t));
-      const normal=rotate(nx*Math.cos(t)/len,ny/len,nx*Math.sin(t)/len);
+      const rise=.065+crown*(pear?.112:.175);
+      const turn=rise*Math.sin(5*t+angle+.457*v)-.052*Math.cos(t*2+v*3.7);
+      const d=1/Math.hypot(len,turn*nx);
+      const normal=rotate(nx*(Math.cos(t)-turn*Math.sin(t))*d,ny*d,nx*(Math.sin(t)+turn*Math.cos(t))*d);
       const shade=(.48+.56*Math.min(1,v*1.84))*(j===profile.length-1?.46:1);
       const ripe=.54+.36*Math.cos(angle+t)+.11*Math.sin(i*1.86+seed);
       return {p,normal,tint:[shade*(.84+.37*ripe),shade*(1.13-.49*ripe),shade*(1-.32*ripe)]};
@@ -344,17 +357,19 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   if(!withLeaf)return foot;
   // A bent midrib catches the counter light while the two laminae
   // curl away. The stem and narrow tip remain shared on both sides.
+  const spans=8, length=.076+.012*dx;
   const leaf=(i,s)=>{
-    const v=i/5,arch=Math.sin(v*Math.PI),width=.018*arch**.67;
+    const v=i/spans,arch=Math.sin(v*Math.PI),width=.019*arch**.75;
     if(i===0)return tip;
-    return P(.011*offset+.079*v,h+.026+.016*arch+.013*v*offset
-      -Math.abs(s)*width*.51+s*width*(v-.51),s*width+.012*v*v);
+    return P(.016*offset+length*v+.005*arch,
+      h+.018+.009*dx+.018*arch+.018*v*offset-Math.abs(s)*width*.46+s*width*(v-.51),
+      s*width+.008*dz+.017*v*v*offset);
   };
-  for(const side of BOTH)for(let i=0;i<5;i++){
+  for(const side of BOTH)for(let i=0;i<spans;i++){
     const row=[leaf(i,0),leaf(i+1,0)];
-    if(i<4)row.push(leaf(i+1,side));
+    if(i<spans-1)row.push(leaf(i+1,side));
     if(i)row.push(leaf(i,side));
-    const tone=row.map((_,j)=>j<2?.98:.54+.32*i/5);
+    const tone=row.map((_,j)=>j<2?.98:.54+.32*i/spans);
     if(side===1){row.reverse();tone.reverse()}
     m.face('pottery','#687536',row,tone);
     m.face('pottery','#849143',row.reverse(),tone.reverse().map(k=>k*.76));

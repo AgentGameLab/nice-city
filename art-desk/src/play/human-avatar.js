@@ -33,6 +33,59 @@ const sides = [-1, 1];
 const halfPi = Math.PI / 2;
 const clamp = THREE.MathUtils.clamp;
 
+// One mipmapped swatch for all wardrobe instances. The diagonals lift
+// alternate threads. Keep the roll and the stitch spacing on the garment
+// as it turns, rather than projecting the grain along a fixed world axis.
+let swatch;
+function twill() {
+  if (swatch) return swatch;
+  const n = 128, data = new Uint8Array(n*n*4);
+  let seed = 4215;
+  const fiber = () => ((seed = Math.imul(seed,1664525)+1013904223 >>> 0) / 4294967296) - .5;
+  const warp = Array.from({length:n}, fiber), weft = Array.from({length:n}, fiber);
+  for (let y=0; y<n; y++) for (let x=0; x<n; x++) {
+    const yarn = ((x-y)&7)<4 ? warp[x]*38 + (x&1)*20 : weft[y]*36 + (y&1)*19;
+    const light = Math.min(255, 196 + yarn + 48*fiber() + 11*warp[x>>2] + 9*weft[y>>3]);
+    const i = (x+y*n)*4;
+    data[i]=data[i+1]=data[i+2]=light;
+    data[i+3]=255;
+  }
+  swatch = new THREE.DataTexture(data,n,n);
+  swatch.wrapS = swatch.wrapT = THREE.RepeatWrapping;
+  swatch.magFilter = THREE.LinearFilter;
+  swatch.minFilter = THREE.LinearMipmapLinearFilter;
+  swatch.generateMipmaps = true;
+  swatch.needsUpdate = true;
+  return swatch;
+}
+
+// LatheGeometry duplicates its last meridian. Weld only its shading
+// normals after fitting the cloth, keeping both UVs at the join.
+function fitted(mesh, rows, adjust, open = false) {
+  const geo=mesh.geometry, {position:p,uv}=geo.attributes;
+  const columns=p.count/rows - 1;
+  const tint = geo.attributes.color.array;
+  for (let i=0; i<p.count; i++) {
+    const k=i%rows, x=p.getX(i), z=p.getZ(i);
+    const a=Math.atan2(x,z), y=p.getY(i);
+    const [r,dy,shade,dz=0,dx=0] = adjust(k,a,y);
+    p.setXYZ(i,x*r+dx,y+dy,z*r+dz);
+    tint.fill(shade,i*3,i*3+3);
+    uv.setY(i,(y+dy)*4);
+  }
+  geo.computeVertexNormals();
+  if (!open) {
+    const normal=geo.attributes.normal, join=new THREE.Vector3(), end=new THREE.Vector3();
+    for(let i=0; i<rows; i++) {
+      const j=i+columns*rows;
+      join.fromBufferAttribute(normal,i).add(end.fromBufferAttribute(normal,j)).normalize();
+      normal.setXYZ(i,join.x,join.y,join.z);
+      normal.setXYZ(j,join.x,join.y,join.z);
+    }
+  }
+  return mesh;
+}
+
 function group(parent, name, x = 0, y = 0, z = 0) {
   const g = new THREE.Group();
   g.name = name;
@@ -42,6 +95,10 @@ function group(parent, name, x = 0, y = 0, z = 0) {
 }
 
 function part(parent, material, geometry, x = 0, y = 0, z = 0) {
+  if (material.vertexColors && !geometry.hasAttribute('color')) {
+    const tint = new Float32Array(geometry.attributes.position.count*3).fill(1);
+    geometry.setAttribute('color',new THREE.BufferAttribute(tint,3));
+  }
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.set(x, y, z);
   parent.add(mesh);
@@ -58,6 +115,11 @@ function oval(parent, mat, x, y, z, rx, ry, rz, n = 8, rows = 5) {
 function turn(parent, mat, x, y, z, depth, profile, n = 12, gap = 0) {
   const points = profile.map(([r, h]) => new THREE.Vector2(r, h));
   const m = part(parent, mat, new THREE.LatheGeometry(points, n, gap, 2 * Math.PI - 2 * gap), x, y, z);
+  if (mat.map === swatch && swatch) {
+    const {uv,position}=m.geometry.attributes;
+    const repeats=Math.max(1,Math.round(Math.max(...profile.map(row=>row[0]))*24));
+    for(let i=0; i<uv.count; i++)uv.setXY(i,uv.getX(i)*repeats,position.getY(i)*4);
+  }
   m.scale.z = depth;
   return m;
 }
@@ -68,8 +130,9 @@ function cord(parent, mat, radius, points, steps = 5, closed = false) {
 }
 
 function rib(parent, mat, y, r, h, depth = 1) {
+  const bevel=Math.min(.007,h*.24);
   return turn(parent, mat, 0, y, 0, depth, [
-    [r * .82, 0], [r, .007], [r, h - .007], [r * .9, h],
+    [r * .82, 0], [r, bevel], [r, h - bevel], [r * .9, h],
   ]);
 }
 
@@ -97,7 +160,15 @@ function dressHead(g, m, id) {
   const hat = ['cap', 'beanie', 'bucket_hat'].includes(id);
   const phones = id === 'headphones';
   // Shorter occipital mass and compressed fringe under the three hat shells.
-  oval(g, m.hair, 0, hat ? .004 : .019, -.069, .249, hat ? .18 : .215, .183, 14, 8);
+  const locks=[[0,-.166],[.108,-.153],[.152,-.136],[.195,-.103],
+    [.223,-.059],[.238,-.014],[.246,.032],[.236,.078],[.187,.139],[0,.188]];
+  fitted(turn(g,m.hair,0,.004,-.071,.755,locks,38),locks.length,(k,a,y)=>{
+    const t=(y+.166)/.354;
+    const curl=Math.sin(a*13+4*t+.52*Math.cos(6*a));
+    const density=.5+.5*Math.cos(4*a-3*t);
+    const strand=(.018+.014*density)*curl+.012*Math.sin(7*a+t*9);
+    return [1+strand, (1-t)*(.01*curl+.015*Math.sin(3*a+1)),.78+strand*5+.16*density];
+  }).scale.y=hat?1:1.14;
   if (!hat) oval(g, m.hair, 0, .112, -.014, .256, .139, .237, 16, 7);
   for (const s of sides) {
     oval(g, m.hair, s * .202, .052, .087, .042, .104, .067).rotation.z = s * .23;
@@ -168,11 +239,27 @@ function jacket(g, m, { hoodie, tech, beach }) {
   const waist = hoodie ? .625 : beach ? .659 : .703;
   const width = hoodie ? .263 : .238;
   const gap = beach ? .43 : hoodie || tech ? 0 : .16;
+  // The hem gathers under the shell, with a wider fold above the
+  // waistband. Relief tapers out near the open zip and at the neck.
   const profile = [
-    [width-.026,waist],[width,waist+.022],[width+.012,.802],[width-.004,.938],
-    [width,1.054],[.215,1.119],[.152,1.163],[.087,1.177],[0,1.17],
+    [width-.026,waist],[width-.009,waist+.019],[width+.009,waist+.027],
+    [width+.016,waist+.046],[width+.01,waist+.067],[width+.002,waist+.079],
+    [width+.009,waist+.104],[width,.944],[width+.002,1.045],
+    [.227,1.108],[.19,1.144],[.105,1.177],[0,1.173],
   ];
-  turn(g, m.primary, 0,0,0,.8, profile, 18, gap);
+  const shell = turn(g,m.primary,0,0,0,.8,profile,24,gap);
+  fitted(shell,profile.length,(k,a,y) => {
+    const t=(y-waist)/(1.173-waist);
+    const w = Math.min(1,t*12,(1-t)*5)*Math.min(1,Math.max(0,Math.abs(a)-gap)*2.6);
+    const drape = Math.sin(6*a+2*t) + .58*Math.sin(9*a-4*t+.4);
+    const sag = Math.sin(a+.7)*.008 + Math.cos(3*a+t*3)*.014;
+    const pleat = .027*drape*(1-t) + .019*Math.sin(a*3-t*7);
+    const contact = .32*Math.abs(Math.sin(a))**6 + .38*t**6;
+    const gather = Math.sin(a)**2;
+    const seam = k===1 ? .7 : k===5 ? 1-.27*gather : 1;
+    const pinch = (k===5 ? .022 : k===4 ? .01 : 0)*gather;
+    return [1+w*(pleat-pinch),w*sag,seam*(1-contact+pleat*2.4)];
+  },gap>0);
   if (gap) {
     turn(g, m.secondary, 0,0,0,.8, profile.map(([r,y]) => [Math.max(0,r-.019),y-.004]), 16);
     for (const s of sides) {
@@ -181,8 +268,8 @@ function jacket(g, m, { hoodie, tech, beach }) {
     }
   }
   if (!beach) {
-    rib(g, hoodie ? m.primary : m.dark, waist-.032,width-.008,.055,.81);
-    if (!hoodie) rib(g, m.accent, waist-.025,width-.004,.025,.81);
+    rib(g, hoodie ? m.primary : m.dark, waist-.031,width-.009,.061,.84);
+    if (!hoodie) rib(g, m.accent, waist-.018,width-.005,.012,.84);
   }
   if (hoodie) {
     oval(g, m.primary, 0,1.094,-.15,.239,.149,.132, 14, 7);
@@ -229,28 +316,64 @@ function limbs(arm, leg, m, s, { hoodie, tech, beach }) {
   const cuff = beach ? -.196 : -.379;
   const r = hoodie ? .118 : .103;
   if (beach) part(arm,m.skin,new THREE.CapsuleGeometry(.063,.171,3,9),0,-.291,0);
-  turn(arm,tech ? m.dark : m.primary,0,0,0,1,[
-    [.072,cuff],[r-.009,cuff+.032],[r,cuff+.081],[r-.008,cuff*.44],
-    [r,0],[r*.84,.058],[r*.46,.092],[0,.102],
-  ], 10);
-  rib(arm,m.secondary,cuff-.03,beach ? .103 : .085,.05);
-  rib(arm,tech ? m.light : m.accent,cuff-.022,beach ? .105 : .087,.024);
-  part(arm,m.skin,new THREE.CapsuleGeometry(.059,.047,3,9),0,-.458,.009);
-  oval(arm,m.skin,-s*.034,-.444,.052,.029,.044,.029);
+  const sleeve = [
+    [.072,cuff],[r-.026,cuff*.953],[r-.004,cuff*.926],[r+.001,cuff*.856],
+    [r-.011,cuff*.785],[r-.004,cuff*.736],[r-.003,cuff*.66],
+    [r-.016,cuff*.58],[r-.007,cuff*.508],[r-.012,cuff*.43],
+    [r,-.033],[r,.018],[r*.94,.061],[r*.62,.086],[0,.105],
+  ];
+  fitted(turn(arm,tech ? m.dark : m.primary,0,0,0,1,sleeve,16),sleeve.length,(k,a,y) => {
+    const t = y/cuff;
+    const w = Math.max(0,Math.min(1,(1-t)*6,(t+.1)*4));
+    const p = a*s + t*1.5 + .14*s;
+    const pinch = Math.sin(4*p+.9)*.04 + Math.cos(5*a-2*t)*.023;
+    const rise = Math.cos(p*2+t*4)*.013+Math.sin(p)*.018;
+    const side = Math.sin(a)*s, join = clamp((y+.115)/.225,0,1);
+    const seam = k===4 || k===7 ? -.2 : k===1 ? -.24 : 0;
+    const pit = Math.max(0,-side);
+    const fall = -.027*side*join;
+    return [1+w*pinch,w*rise*(beach?.4:1)+fall,1+w*pinch*2+seam-.47*pit**3,-.016*w,-s*.064*join**2];
+  });
+  rib(arm,m.secondary,cuff-.03,beach ? .098 : .079,.054);
+  rib(arm,tech ? m.light : m.accent,cuff-.016,beach ? .102 : .083,.013);
+  turn(arm,m.skin,0,-.458,.009,1.1,[
+    [0,-.079],[.027,-.074],[.043,-.06],[.05,-.029],
+    [.053,.009],[.046,.038],[.044,.054],[.047,.078],[0,.08],
+  ],12).rotation.x=-.095;
+  oval(arm,m.skin,-s*.043,-.459,.042,.029,.042,.029).rotation.z=-s*.26;
 
   // Hip pivot is at 0.69 m. Keep the outsole plane exact even with toe-out.
   const hem = beach ? .319 : tech ? .226 : .177;
   const pants = beach ? m.secondary : m.pants;
-  const ankle = hoodie || beach ? .116 : .092;
+  const ankle = hoodie || beach ? .103 : .081;
   const knee = group(leg,'knee',0,-.31,0);
   const shin = group(knee,'shin',0,.31,0);
-  turn(shin,pants,0,-.69,0,1.12,[
-    [.069,hem],[ankle,hem+.015],[ankle+.009,hem+.05],[ankle,.38],[ankle*.72,.45],[0,.479],
-  ], 10);
-  turn(leg,pants,0,-.69,0,1.12,[
-    [0,.292],[ankle*.8,.325],[ankle,.38],[ankle,.421],
-    [.118,.565],[.121,.676],[.09,.727],[0,.75],
-  ], 10);
+  // The two pieces follow their respective pivots but the drape
+  // runs diagonally across the knee, above the overlap on the calf.
+  const calf = [
+    [.067,hem],[ankle-.004,hem+.012],[ankle+.012,hem+.026],
+    [ankle+.014,hem+.041],[ankle+.003,hem+.053],[ankle+.012,hem+.069],
+    [.096,.341],[.097,.382],[.082,.417],[.042,.44],[0,.451],
+  ];
+  const shorts=[[.082,hem],[ankle,hem+.01],[ankle+.006,.369],[ankle,.41],[0,.435]];
+  const lower = beach ? shorts : calf;
+  fitted(turn(shin,pants,0,-.69,0,1.12,lower,14),lower.length,(k,a,h)=>{
+    const v = Math.min(1,(h-hem)*32), ripple = Math.sin(3*a+s+h*15);
+    const back = Math.max(0,-Math.cos(a));
+    const drag = Math.sin(a+.9*s)*.021 + ripple*.009;
+    const shade = k===4&&!beach ? .76 : 1;
+    return [1+.034*ripple,drag*v,shade*(k<2?.68:1)-.22*back*(h>.33),-.009*v];
+  });
+  const thigh = [
+    [0,.302],[.087,.326],[.099,.353],[.102,.381],[.099,.393],
+    [.109,.412],[.104,.437],[.114,.47],[.117,.549],[.121,.673],[.096,.728],[0,.75],
+  ];
+  fitted(turn(leg,pants,0,-.69,0,1.12,thigh,14),thigh.length,(k,a,h)=>{
+    const weight=Math.max(0,1-Math.abs(h-.403)*7);
+    const back=Math.max(0,-Math.cos(a));
+    const fold=Math.sin(2*a+s+.7*h)*.012+Math.sin(a-.6*s)*.023;
+    return [1+.027*Math.sin(4*a-h*8),fold*weight,(k===4?1-back*.34:1)-.23*(h>.64),-.009*weight];
+  });
   rib(shin,beach ? m.primary : m.dark,hem-.719,ankle,.048,1.1);
   if (beach) rib(shin,m.skin,-.566,.068,.225);
   if (!beach && !hoodie) {
@@ -308,14 +431,17 @@ export function buildHumanAvatar(config = {}) {
   function vinyl(baseColor, roughness = .62, metalness = .02, sssWarmth = .025) {
     return createStylizedCharMaterial({
       baseColor, roughness, metalness, sssWarmth,
-      clearcoat: roughness > .58 ? .05 : .24, rimStrength: .11,
+      clearcoat: roughness > .58 ? .015 : .16, rimStrength: .025, bounceWarmth: .012,
     });
   }
+  const cloth = (color,roughness=.84) => new THREE.MeshStandardMaterial({
+    color, roughness, map:twill(), vertexColors:true,
+  });
   const m = {
-    primary: vinyl(palette.primary), secondary: vinyl(palette.secondary),
-    accent: vinyl(palette.accent,.38), skin: vinyl(palette.skin,.49,.02,.18),
-    hair: vinyl(palette.hair,.55), pants: vinyl('#384153',.73), dark: vinyl('#212839'),
-    silver: vinyl('#efdbc0',.29,.69), cream: vinyl('#fff7e9',.47),
+    primary: cloth(palette.primary,.72), secondary: cloth(palette.secondary),
+    accent: cloth(palette.accent,.61), skin: vinyl(palette.skin,.66,.01,.038),
+    hair: cloth(palette.hair,.57), pants: cloth('#384153'), dark: cloth('#212839'),
+    silver: vinyl('#efdbc0',.29,.69), cream: vinyl('#fff7e9',.76),
     rose: vinyl('#eb917e'), ink: vinyl('#271925',.19),
     shade: vinyl('#273041',.14,.33),
     lens: new THREE.MeshStandardMaterial({ color: '#53dbe7', transparent: true, opacity: .32, depthWrite: false, roughness: .14 }),
@@ -410,7 +536,8 @@ export function buildHumanAvatar(config = {}) {
     body.rotation.x = lie ? -halfPi : lean ? -.22 : 0;
     body.position.set(0, seated ? -.42 : sit ? -.565 : lie ? .19 : 0, lie ? .69 : 0);
     upper.position.y = 0;
-    upper.rotation.y = 0;
+    upper.rotation.set(0, 0, 0);
+    head.rotation.set(0,0,0);
     ring.rotation.z = 0;
     ring.material.opacity = .4;
     for (let i=0; i<2; i++) {
@@ -442,7 +569,19 @@ export function buildHumanAvatar(config = {}) {
     if (pose !== 'standing') return;
     const speed = options.moving === false ? 0 : Math.abs(options.speed ?? (options.moving ? 3 : 0));
     if (speed < .15) {
-      upper.position.y = Math.sin(time*2.45)*.006;
+      const breath=Math.sin(time*2.45+.26*Math.sin(time*.89));
+      upper.position.y = breath*.005;
+      // Shift at the shoulders without skating the feet or displacing
+      // any carried item. Ease back to the walk pose at the speed gate.
+      if (!options.holding && !options.reaching) {
+        const weight=(1-speed/.15), sway=Math.sin(.94*time+.62*Math.sin(time*1.46));
+        upper.rotation.z = weight*.012*sway;
+        upper.rotation.y = weight*.036*Math.sin(time*.87);
+        head.rotation.y = weight*(.139*sway+.027*breath);
+        head.rotation.x = weight*(.066+.084*Math.sin(time*1.32+.8));
+        arms[0].rotation.x = weight*(-.13+.04*breath);
+        arms[1].rotation.x = weight*(.064+.045*sway);
+      }
       return;
     }
     phase += dt*clamp(speed*1.45,4,14);

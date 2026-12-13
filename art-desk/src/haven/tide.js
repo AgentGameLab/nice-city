@@ -441,8 +441,20 @@ export function makeTide(quality, sun, tint) {
     const incoming=eye.negate();
     const change=reflect(incoming,n).sub(reflect(incoming,vec3(0,1,0)));
     const view=T.TSL.cameraViewMatrix.mul(T.TSL.vec4(change,0));
-    const offset=view.xy.mul(vec2(-.113,-.174)).mul(float(1).sub(forward.mul(.74)));
-    mirror.uvNode=clamp(vec2(screenUV.x.oneMinus(),screenUV.y).add(offset),.001,.999);
+    // The distance a reflected ray can travel falls to zero as the
+    // reflecting point reaches the hull. Keep wave slopes for Fresnel
+    // and specular light but don't sample sky across that silhouette.
+    const reach=smoothstep(.15,.64,occlusion).oneMinus();
+    const offset=view.xy.mul(vec2(-.113,-.174)).mul(float(1).sub(forward.mul(.74))).mul(reach);
+    // The reflected camera is clipped at mean level. On crests the
+    // object in contact is already above it. Reproject this height in
+    // the mirrored view instead of looking into the clipped half-space.
+    const {cameraProjectionMatrix, cameraViewMatrix, vec4, positionView}=T.TSL;
+    const shift=cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(0,positionLocal.z.max(0).mul(2),0,0)));
+    const baseUV=vec2(screenUV.x.oneMinus(),screenUV.y);
+    const lift=shift.xy.mul(.5).add(baseUV.sub(.5).mul(shift.w))
+      .div(positionView.z.negate().sub(shift.w).max(.08));
+    mirror.uvNode=clamp(baseUV.add(offset).add(lift.mul(reach.oneMinus())),.001,.999);
     water.add(mirror.target);
     // Subpixel ripple glints should not turn a reflected sky into a solid white stripe.
     reflected=mirror.rgb.div(mirror.rgb.mul(.139).add(1));

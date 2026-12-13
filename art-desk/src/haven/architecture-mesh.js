@@ -363,7 +363,10 @@ export function workshopMesh(T, h, surface) {
     // Wrap the machining lines once around the mandrel. Each pipe and
     // ferrule picks up its own range on the polishing cloth.
     const spindle=spun?13.34*x+2.289*z+y*7.139+profile[0][0]*41:0;
-    const polish=spun?1.25+.39*Math.cos(spindle):0;
+    // The longest barrel stays within one length of sheet. Keep the
+    // angular seam closed as each blank takes a different cut of it.
+    const polish=spun?.469+.071*Math.cos(spindle):0;
+    const bias=spun?.32*Math.sin(1.74*spindle+.67):0;
     for (let r=1;r<rings.length;r++) {
       const around=Math.PI*(profile[r][1]+profile[r-1][1]);
       const advance=(courses||spun) ? (spun?polish:courses/Math.max(around,.01))*
@@ -374,7 +377,7 @@ export function workshopMesh(T, h, surface) {
         const lathe=spun ? (_,k)=>{
           const t=(i+Number(k===1||k===2))/sides;
           const along=station+(k>1?advance:0);
-          return [t+spindle+.059*along,spindle*.26+along+.015*Math.sin(t*TAU+spindle)];
+          return [t+spindle+bias*along,spindle*.423+along+.009*Math.sin(t*TAU+spindle)];
         } : courses ? (_,k)=>[
           (i+Number(k===1||k===2))*courses/sides+season,y+station+(k>1?advance:0)
         ]:undefined;
