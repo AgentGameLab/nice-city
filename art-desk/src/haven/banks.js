@@ -7,13 +7,100 @@ import { rockNoise } from './ranges.js';
 import { bankCells } from './water-survey.js';
 import { buildBotany, foliageMaterial, buildHedgerows } from './botany.js';
 
+// Plant in the actual triangles of the eroded shoulder. A tuft is a
+// handspan across, regardless of the distance from the turf to the water.
+function sewVerge(rim,dx,dz,blades,leaves,rnd,low){
+  const n=rim.length-1;
+  const sample=(s,d)=>{
+    const i=Math.floor(s),u=s-i;
+    const a=rim[i],b=rim[i+1];
+    const start=d+u<=1?a[0]:b[1];
+    const t=d+u<=1?1-d-u:u+d-1;
+    return start.map((p,j)=>p*t+b[0][j]*Math.min(u,1-d)+a[1][j]*Math.min(d,1-u));
+  };
+  for(let i=0;i<(low?15:44);i++){
+    const s=(.043+.914*rnd())*n;
+    if(rim[Math.floor(s)][2]<.28)continue;
+    const beard=rnd()<.32;
+    const [x,y,z]=sample(s,beard?.98:.23+.75*rnd());
+    const h=.117+.48*rnd()**1.59, dry=rnd()<.26;
+    if(beard){
+      // Secondary rootlets split off the parent, exposed by a washout.
+      // Only the free ends deflect in the wind.
+      const fall=.12+rnd()*.61,reach=.084+.39*rnd(),sweep=rnd()-.5;
+      const at=t=>{
+        const a=reach*t**.64,b=t*sweep+.037*Math.sin(t*9);
+        return [x+dx*a-dz*b,y-.011-fall*t*t,z+dz*a+dx*b];
+      };
+      for(let j=0;j<3;j++){
+        const begin=j?.16+rnd()*.51:0;
+        const [u,v,w]=at(begin);
+        const lateral=j?(j-1.4)*.32:0,drop=.074+.19*rnd();
+        const a=j?.006:.015;
+        let prev;
+        for(let k=0;k<=4;k++){
+          const t=k/4;
+          const [px,py,pz]=j?[u+(.087*dx-dz*lateral)*t,v-t**1.42*drop,w+(.087*dz+dx*lateral)*t]:at(t);
+          const width=a*(1-.88*t),tint=.041+.12*t;
+          const front=[tint,tint*.73,tint*.39],back=[tint*.37,tint*.28,tint*.17];
+          const g=j?.014*t*t:0;
+          const k0=blades.point(px+dz*width,py,pz-dx*width,back,0,0,g,dx,.37,dz);
+          blades.point(px+dx*width,py,pz+dz*width,front,0,0,g,dx,.51,dz);
+          blades.point(px-dz*width,py,pz+dx*width,back,0,0,g,dx,.37,dz);
+          if(k){
+            blades.quad(prev,k0,k0+1,prev+1);
+            blades.quad(prev+1,k0+1,k0+2,prev+2);
+          }
+          prev=k0;
+        }
+      }
+      continue;
+    }
+    const az=rnd()*Math.PI*2;
+    for(let j=0;j<(low?3:6);j++){
+      const a=az+2.4*j,tall=h*(.56+.65*rnd()),over=.16+.84*rnd();
+      const ux=Math.cos(a),uz=Math.sin(a),w=.005+.013*rnd();
+      const px=ux*tall*over,pz=uz*tall*over;
+      const l=.097+.19*rnd();
+      const color=dry?[l*1.3,l,l*.48]:[l*.65,l,l*.23];
+      const k=blades.point(x,y-.029,z,[.027,.036,.013],0,0,0,-ux,.36,-uz);
+      for(const t of [.36,.73]){
+        for(const sign of [-1,1]){
+          const b=w*sign*(1.49-t);
+          blades.point(x+px*t*t-uz*b,y+t*tall*(1.46-t*over),z+pz*t*t+ux*b,
+            color.map(c=>c*(t+.16)),0,0,t*t*h*.106,ux*(over*t*2-1.46)-uz*.3*sign,.41+t*over,uz*(over*t*2-1.46)+ux*.3*sign);
+        }
+      }
+      blades.point(x+px,y+tall*(1.46-over),z+pz,color,0,0,h*.106,ux*(over*2-1.46),1,uz*(over*2-1.46));
+      blades.tri(k,k+1,k+2);blades.quad(k+1,k+3,k+4,k+2);blades.tri(k+3,k+5,k+4);
+    }
+    if(low||dry)continue;
+    const u=.25*Math.floor(rnd()*4),v=.75;
+    const ax=Math.cos(az)*h*.35,az0=Math.sin(az)*h*.35;
+    const base=[.037,.049,.013],green=[.127,.206,.047];
+    const k=leaves.point(x-ax,y-.016,z-az0,base,u,v,0,-az0,.23,ax);
+    leaves.point(x+ax,y-.016,z+az0,base,u+.25,v,0,az0,.23,-ax);
+    leaves.point(x+ax*.81,y+h,z+az0*.81,green,u+.25,v+.25,h*.073,dx,.8,dz);
+    leaves.point(x-ax*.81,y+h,z-az0*.81,green,u,v+.25,h*.073,-dx,.83,-dz);
+    leaves.quad(k,k+1,k+2,k+3);
+  }
+}
+
 function batch(root,material,blades=false) {
   const position=[],color=[],uv=[],indices=[],flex=[],normals=[];
   return {
-    point(x,y,z,c,u,v,f){
+    point(x,y,z,c,u,v,f,nx,ny,nz){
       position.push(x,y,z);
       color.push(...c);
-      if(blades){flex.push(f);normals.push(.19,.97,.15)}
+      if(blades){
+        flex.push(f);
+        if(nx===undefined){
+          const angle=x*1.43+z*.89+2.97*Math.sin(z*3.43+x*3.79);
+          nx=Math.cos(angle);nz=Math.sin(angle);ny=.89+.47*Math.sin(1.91*x-1.79*z);
+        }
+        const length=Math.hypot(nx,ny,nz);
+        normals.push(nx/length,ny/length,nz/length);
+      }
       if(!blades || blades==='sprig')uv.push(u,v);
       return position.length/3-1;
     },
@@ -219,23 +306,28 @@ export function makeBanks(scene,tier,commons){
           const spread=(open?head:0)*T.MathUtils.smoothstep(8-Math.abs(u),0,.95);
           return {x,z,f,v,spread,shelf};
         };
+        const rim=[];
         let walk=0,prev=0;
         for(let j=0;j<=steps;j++){
           const u=16*(j/steps-.5),{x,z,f,v,spread,shelf}=verge(u);
           walk+=Math.hypot(16/steps,.71*(spread-prev));
           prev=spread;
           const salt=noise(x*1.41,z*1.23);
-          const crown=spread>0?y+.17*shelf-.36*f-.18*salt:y-.14;
+          const pocket=noise(.317*x-.171*z,.226*z+.43*x);
+          const crown=spread>0?y+.51*shelf-.47*f-.24*salt+.58*(pocket-.5):y-.14;
+          const lip=[[x,y,z],null,spread];
+          rim.push(lip);
           // Unroll across the shoulder as well as down the cliff. World
           // height alone collapses the texture on level ledges.
           let i=0,lastY=y,lastD=0,length=0;
           for(const [alt,r,w,green] of [[y,0,.72,.89],[crown,.36+.21*shelf,.94,.72],
-            [3.23-f*.52,.69,.83,.39],[2.14-v*.47,.79-.17*f,.59,.2],[1.26-f*.41,.97,.36,.12],[-1.65,1.05,.19,0]]){
+            [3.08-f*.56+.55*(pocket-.5),.53+pocket*.28,.83,.39],[2.14-v*.47,.68+.23*salt-.14*f,.59,.2],[1.26-f*.41,.97,.36,.12],[-1.65,1.05,.19,0]]){
             const b=w*(.66+f*.51+random()*.24);
             const seam=noise(.39*x+.25*alt,.4*z-.17*alt);
             const out=r*spread*(.83+.27*seam);
             length+=Math.hypot(alt-lastY,out-lastD);
             lastY=alt;lastD=out;
+            if(i===1)lip[1]=[x+dx*out,alt,z+dz*out];
             const k=edge.point(x+dx*out,alt,z+dz*out,
               [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],walk*1.71+centreX*.21+centreZ*.31+.29*length+.32*seam,
               y-1.64*length+.5*v+.43*Math.sin(u*.79+f*2.4));
@@ -243,6 +335,7 @@ export function makeBanks(scene,tier,commons){
           }
         }
         if(!open)continue;
+        sewVerge(rim,dx,dz,shoots,creepers,mulberry32(gx*71723^gz*29267^dx*417^dz*1697),low);
         // Angular blocks with worn shoulders and dark, submerged feet.
         // A belt of smaller fragments breaks up the larger escarpments.
         const r=mulberry32((gx*38191+gz*3671)^((dx+dz*3)*9871));
@@ -293,13 +386,13 @@ export function makeBanks(scene,tier,commons){
         }
         // Clumps taper out on paths and reach slightly over the water.
         // Root them on the level deck rather than on the changing tide.
-        for(let i=0;i<(low?128:337);i++){
+        for(let i=0;i<(low?113:219);i++){
           const u=(r()-.5)*15.5,{x,z,f,v}=verge(u);
           const patch=noise(x*.29+97,z*.27+34);
           const d=(.11+2.89*patch**1.29)*r()**1.55;
           const baseX=x-dx*d,baseZ=z-dz*d;
           if(road(baseX,baseZ)<1.27||r()>.28+patch)continue;
-          const h=(.22+1.23*patch**1.63)*(.51+.98*r());
+          const h=(.167+1.02*patch**1.87)*(.46+1.08*r());
           const wind=.49*noise(x*.34,z*.27);
           if(i%3!==0){
             const a=r()*Math.PI*2;
@@ -308,27 +401,22 @@ export function makeBanks(scene,tier,commons){
             const hue=noise(x*.21,z*.24+66);
             const light=.19+.24*r();
             const shade=[.041,.049,.015],color=[light*(.63+.33*hue),light,light*.31];
-            const point=(x0,y0,z0,x1,y1,z1)=>{
-              const k=creepers.point(x0-ax,y0,z0-az,shade,u0,v0,0);
-              creepers.point(x0+ax,y0,z0+az,shade,u0+.25,v0,0);
-              creepers.point(x1+ax,y1,z1+az,color,u0+.25,v0+.25,.082*h);
-              creepers.point(x1-ax,y1,z1-az,color,u0,v0+.25,.082*h);
-              creepers.quad(k,k+1,k+2,k+3);
-            };
-            point(baseX,y-.017,baseZ,baseX+dx*h*wind,y+h,baseZ+dz*h*wind);
-            if(d<.44){
-              const drape=verge(u).spread*.87+.17;
-              point(x,y-.002,z,x+dx*drape,y-h*.69,z+dz*drape);
-            }
+            const x0=baseX,y0=y-.017,z0=baseZ,x1=x0+dx*h*wind,y1=y+h,z1=z0+dz*h*wind;
+            const k=creepers.point(x0-ax,y0,z0-az,shade,u0,v0,0);
+            creepers.point(x0+ax,y0,z0+az,shade,u0+.25,v0,0);
+            creepers.point(x1+ax,y1,z1+az,color,u0+.25,v0+.25,.082*h);
+            creepers.point(x1-ax,y1,z1-az,color,u0,v0+.25,.082*h);
+            creepers.quad(k,k+1,k+2,k+3);
           }
           const autumn=r()<.077;
           for(let j=0;j<3;j++){
             const a=r()*Math.PI*2,bx=baseX+.06*Math.cos(a),bz=baseZ+.06*Math.sin(a);
             const L=h*(.52+.67*r()),side=.014+.017*r();
             const light=.11+.26*v+.18*r();
-            const k=shoots.point(bx-side,y-.018,bz,[.048,.056,.016],0,0,0);
-            shoots.point(bx+side,y-.018,bz+side,[.035,.044,.021],0,0,0);
-            shoots.point(bx+L*(.22+.31*Math.cos(a)),y+L,bz+.46*L*Math.sin(a),
+            const ux=side*Math.cos(a),uz=side*Math.sin(a);
+            const k=shoots.point(bx-uz,y-.018,bz+ux,[.048,.056,.016],0,0,0);
+            shoots.point(bx+uz,y-.018,bz-ux,[.035,.044,.021],0,0,0);
+            shoots.point(bx+L*(.066+.41*Math.cos(a)),y+L,bz+.46*L*Math.sin(a),
               [light*(autumn?1.3:.61+f*.18),light*.94,light*(autumn?.44:.23)],0,0,L*.22);
             shoots.tri(k,k+1,k+2);
           }

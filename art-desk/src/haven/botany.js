@@ -22,20 +22,28 @@ export function foliageMaterial(T) {
     const world = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz;
     const gust = time.mul(1.76).sub(world.x.mul(.75)).sub(world.z.mul(.35));
     const lull = time.mul(.49).sub(world.x.mul(.23)).add(world.z.mul(.14)).sin().mul(.32).add(.68);
-    const wave = gust.sin().mul(.52).add(gust.mul(2.38).add(world.y.mul(.94)).sin().mul(.23)).add(.25);
+    const flutter = world.x.mul(5.3).add(world.z.mul(3.7)).add(world.y.mul(4.73)).sub(time.mul(5.18)).sin();
+    const wave = gust.sin().mul(.52).add(gust.mul(2.38).add(world.y.mul(.94)).sin().mul(.23))
+      .add(flutter.mul(.16)).add(.25);
     const amplitude = attribute('flex', 'float').mul(wave).mul(lull);
     const offset = vec3(amplitude, 0, amplitude.mul(.46));
     return positionGeometry.add(modelWorldMatrixInverse.mul(vec4(offset, 0)).xyz);
   })();
   // A sprig has many leaf normals. Shade by their mean, including the
   // transmitted skylight on the reverse, independent of card winding.
-  material.normalNode = normalViewGeometry;
+  // Needles grouped on one twig point in many directions. Only the
+  // visible hemisphere contributes to the specular lobe. Using a mean
+  // normal pointing behind the eye gave entire tufts white Fresnel.
+  const view=T.TSL.positionViewDirection;
+  const toward=normalViewGeometry.dot(view);
+  const lit=normalViewGeometry.add(view.mul(toward.negate().add(.33).max(0))).normalize();
+  material.normalNode = lit;
   const blades = new T.MeshStandardNodeMaterial({
     vertexColors: true, side: T.DoubleSide, roughness: .82,
   });
   blades.userData = { managed: true, sharedMaterial: true };
   blades.positionNode = material.positionNode;
-  blades.normalNode = normalViewGeometry;
+  blades.normalNode = lit;
   const result = { material, blades, time };
   shared.set(T, result);
   return result;
@@ -162,7 +170,8 @@ export function buildBotany(THREE, h, surface) {
     }
   }
 
-  let ridges = h.kind==='grove' ? 1710 : h.kind==='crag' ? 362 : 0;
+  let elbowBudget = 147;
+  let ridges = h.kind==='grove' ? 1550 : h.kind==='crag' ? 362 : 0;
   function spray(p, q, span, n, tile, color, bend, anchor = 0, fork = false) {
     const u = (tile % 4) * .25, v = (tile >> 2) * .25;
     const base = color.clone().multiplyScalar(.61);
@@ -173,9 +182,9 @@ export function buildBotany(THREE, h, surface) {
       // Drape the side shoots below the midrib. The midrib stays attached
       // to the wood while the thinner ends twist in wind above the branch.
       ridges--;
-      const ridge = n.clone().multiplyScalar(span.length()*.64);
+      const ridge = n.clone().multiplyScalar(span.length()*(.41+.26*sin(q.y*13.62+p.x*39.7)));
       const tip = q.clone().addScaledVector(span,.17*cos(p.y*6.7+q.z)).add(ridge);
-      const fold = span.clone().multiplyScalar(.49+.33*cos(8*p.z+q.x));
+      const fold = span.clone().multiplyScalar(.79+.16*cos(8*p.z+q.x));
       fold.y += .41*span.length()*sin(p.x*7+q.y);
       leaves.point(p,n,base,u+.125,v,anchor);
       leaves.point(p.clone().add(span),right,base,u+.25,v,anchor);
@@ -264,18 +273,32 @@ export function buildBotany(THREE, h, surface) {
         const elbow = around(root, a, .55 * length, length * (pitch * .78 - .058));
         const end = around(root, a + range(-.11, .11), length,
           length * (pitch + (dead ? -.14 : .184)) + (tip ? height * .022 : 0));
-        limb([root, elbow, end], [length * .025, length * .014, .003], 4);
+        // Lay the load through the bend. Join the shoots to this same
+        // centreline, so a drooping branch carries the needles with it.
+        const bow=h.kind==='grove' && !dead && !tip && elbowBudget>0;
+        let stem;
+        if(bow){
+          elbowBudget--;
+          const axis=end.clone().sub(root),dip=elbow.clone().sub(root).addScaledVector(axis,-.55);
+          stem=[0,1/3,2/3,1].map(t=>{
+            const arc=root.clone().addScaledVector(axis,t).addScaledVector(dip,4*t*(1-t));
+            arc.y+=.016*length*sin(t*Math.PI*2)*cos(5*a);
+            return arc;
+          });
+          limb(stem,[length*.028,length*.019,length*.012,.0027],3);
+        }else limb([root,elbow,end],[length*.025,length*.014,.003],4);
         if (dead) continue;
         const bough = hue.clone().lerp(C(0x88994a), .21 * t).multiplyScalar(range(.61, 1.19)*(.67+.51*t));
         for (let s = 0; s < shoots; s++) {
           const u = .119 + .881*(s + rng()) / shoots;
-          const from = u < .55 ? root.clone().lerp(elbow, u / .55) : elbow.clone().lerp(end, (u - .55) / .45);
+          const station=Math.min(2,Math.floor(3*u));
+          const from = bow?stem[station].clone().lerp(stem[station+1],3*u-station):u < .55 ? root.clone().lerp(elbow, u / .55) : elbow.clone().lerp(end, (u - .55) / .45);
           const side = s % 2 ? 1 : -1;
           const az = a + side * range(.63, 1.78) * (1 - .61 * u);
           const len = (length * .33 + height * .029) * range(.59, 1.38) * (1 - .34 * u);
           const fall = range(-1.167, .29) + .21 * u + (tip ? .32 : 0);
           const to = around(from, az, len * (.84 - .28 * Math.abs(fall)), fall * len);
-          const span = radial(az + Math.PI / 2, range(-1.16, 1.16)).multiplyScalar((.216+.056*sin(a*7+u*14.6)) * len);
+          const span = radial(az + Math.PI / 2, range(-1.16, 1.16)).multiplyScalar((.302+.097*sin(a*7+u*14.6)) * len);
           const color = bough.clone().multiplyScalar((.61 + .69 * u) * range(.79, 1.21));
           spray(from, to, span, radial(az, 1.21+fall*.47).normalize(), Math.floor(rng() * 4),
             color, len * .084,0,h.kind==='grove' ? s%3!==1 : s%6===1);

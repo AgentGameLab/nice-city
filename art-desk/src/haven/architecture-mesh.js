@@ -309,7 +309,12 @@ export function workshopMesh(T, h, surface) {
     const l=x-w*.5,r=x+w*.5,front=z+d*.5,back=z-d*.5;
     const shape=[[l+k,back],[l,back+k],[l,front-k],[l+k,front],
       [r-k,front],[r,front-k],[r,back+k],[r-k,back]];
+    // Sample two independent offsets. Tying vertical stone placement
+    // linearly to the course height repeats the same fossil up a jamb.
     const width=[0],bias=.7*Math.cos(7.819*phase);
+    const u0=.825*Math.sin(3.71*phase+4.27*b+1.71*a),v0=.825*Math.cos(1.671*phase-7.73*c);
+    const tilt=.61*Math.sin(4.156*phase);
+    const map=(u,v)=>[u0+u*Math.cos(tilt)+v*Math.sin(tilt),v0+v*Math.cos(tilt)-u*Math.sin(tilt)];
     for(let i=0;i<8;i++){
       const [u,v]=shape[i],[s,t]=shape[(i+1)%8];
       width.push(width[i]+Math.hypot(u-s,v-t));
@@ -328,7 +333,7 @@ export function workshopMesh(T, h, surface) {
       const r=(i+1)%8,p=layers[j],q=layers[j+1];
       const tone=(i%2?.922:1)*(.936+.101*Math.cos(phase+1.82*i));
       face('grit',shade,[p[i],p[r],q[r],q[i]],j?[tone,tone,.914,1]:[.577,.613,tone,tone],
-        0,([,h],v)=>[width[i+Number(v===1||v===2)]+bias+a*.81+c*.61,h+phase*.231]);
+        0,([,h],v)=>map(width[i+Number(v===1||v===2)],h-y));
     }
     face('grit',shade,layers[0].slice().reverse(),undefined,0,([u,,v])=>[u+phase*.53,v]);
     face('grit',shade,layers[2],undefined,0,([u,,v])=>[u+phase*.53,v]);

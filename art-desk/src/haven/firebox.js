@@ -68,32 +68,66 @@ export function lightFirebox(T,root) {
       return mix(u.x,u.y,w.y)-.5;
     }
   `);
+  // Fissures glow on the same opaque wood seen by a visitor, the brass
+  // reflections and the depth pass. Measure the bands along the two grain
+  // directions, with a slower bed response than the rising gas.
+  const embers=wgslFn(`
+    fn scorchedWood(at:vec3<f32>,normal:vec3<f32>,phase:f32,power:f32) -> vec3<f32> {
+      let p=at-vec3f(3.09,.702,1.135);
+      if(abs(p.x)>.316||abs(p.z)>.535||p.y>-.074||p.y<-.395){return vec3f(0.);}
+      let across=p.y>-.219;
+      let x=select(p.x+.023*p.z,p.x+.487*p.z,across);
+      let v=vec3f(x,p.y,p.z);
+      let a=hearthNoise(v*vec3f(66.,59.,14.));
+      let b=hearthNoise(v*vec3f(131.,161.,61.));
+      let c=hearthNoise(v*vec3f(357.,397.,155.));
+      let d=hearthNoise(v*vec3f(18.,14.,6.));
+      let ridge=abs(a+.29*b+.14*c);
+      let line=1.-smoothstep(.009,.058,ridge);
+      let cross=1.-smoothstep(.004,.037,abs(hearthNoise(v*vec3f(28.,34.,30.))+.16*b));
+      let breakage=smoothstep(-.22,.27,b+.55*c-.22*a);
+      let split=max(line,.66*cross)*breakage;
+      let under=1.-smoothstep(-.71,.74,normal.y);
+      let heat=smoothstep(-.13,.41,d+.113*under+.081*sin(phase*1.91+p.z*9.)+.061*a);
+      let age=mix(.53,1.,1.-smoothstep(-.34,-.13,p.y));
+      let charred=.41+.74*b+.27*c;
+      let ash=vec3f(.109,.068,.044)*max(0.,charred)*smoothstep(.038,.26,ridge)*(.71+.51*d);
+      let hot=(.017+heat*(.097+.26*max(-.24,a))+split*heat*(.25+1.42*heat))*
+          (.21+.49*age+.53*under)*(.83+.17*power);
+      return ash+vec3f(1.,.107+.073*heat,.007)*hot;
+    }
+  `,[noise]);
+  const bark=root.getObjectByName('lodge-wood');
+  bark.material.userData.coals=embers(positionLocal,T.TSL.normalLocal,clock,power);
   const integral=wgslFn(`
-    fn hearthLight(entry:vec3<f32>,eye:vec3<f32>,phase:f32,blue:f32,power:f32) -> vec3<f32> {
+    fn hearthLight(entry:vec3<f32>,eye:vec3<f32>,phase:f32,blue:f32,power:f32,solid:f32) -> vec3<f32> {
       if(blue<.5 || entry.x<0.){return vec3f(1.);}
       let d=normalize(entry-eye);
       let origin=entry-vec3f(3.09,.702,1.135);
       let exit=(select(-1.,1.,d.x>0.)*vec3f(.245,0.,0.)+
         vec3f(0.,select(-.495,.403,d.y>0.),0.)+
         select(-1.,1.,d.z>0.)*vec3f(0.,0.,.536)-origin)/(d+vec3f(.000001));
-      let far=max(.0,min(exit.x,min(exit.y,exit.z)));
+      let bounds=max(.0,min(exit.x,min(exit.y,exit.z)));
+      let far=select(bounds,min(bounds,solid),solid>=0.);
       let dt=far/40.;
       var rgb=vec3f(0.);
       var throughput=1.;
       for(var j=0; j<40; j++){
         let p=origin+d*((f32(j)+.5)*dt);
         let h=p.y+.288;
-        // Opaque splits terminate the ray. Their irregular outer skins are
-        // slightly wider than these cores and still pick up light at the edges.
-        let t=(p.z+.464)/.918;
-        let dx=vec3f(.226,.069,-.088)-.021*t-p.x;
-        let dy=p.y+.283-.012*t-.021*sin(vec3f(0.,2.,4.)+4.4*t);
-        let distances=sqrt(dx*dx+dy*dy);
-        let nearest=select(1.,min(distances.x,min(distances.y,distances.z))-.067,t>0. && t<1.);
-        let uLog=(p.z+.33)/.694;
-        let crossDistance=select(1.,length(p.xy-vec2f(.158-.283*uLog,-.167+.081*uLog))-.055,
-          uLog>0. && uLog<1.);
-        let bark=min(nearest,crossDistance);
+        // The solid depth is the actual split, including its bark and
+        // splintered ends. For probes without opaque depth keep a
+        // conservative core to avoid lighting straight through a billet.
+        if(solid<0.){
+          let t=(p.z+.464)/.918;
+          let dx=vec3f(.226,.069,-.088)-.021*t-p.x;
+          let dy=p.y+.283-.012*t-.021*sin(vec3f(0.,2.,4.)+4.4*t);
+          let d2=dx*dx+dy*dy;
+          let uLog=(p.z+.33)/.694;
+          let side=p.xy-vec2f(.204-.338*uLog,-.153-.018*uLog);
+          if((t>.04 && t<.96 && min(d2.x,min(d2.y,d2.z))<.0032) ||
+            (uLog>.07 && uLog<.93 && dot(side,side)<.0016)){break;}
+        }
         let fuel=1.-smoothstep(.31,.51,abs(p.z));
         let r=vec3f(p.x*12.,h*6.7-phase*3.41,p.z*11.6);
         let roll=hearthNoise(r*.62+vec3f(0.,phase*1.6,0.));
@@ -101,14 +135,6 @@ export function lightFirebox(T,root) {
         let plume=hearthNoise(u);
         let curl=hearthNoise(u*2.43+vec3f(phase*.35,-phase,0.));
         let edge=hearthNoise(u*5.4-vec3f(0.,phase,0.));
-        if(bark<.018){
-          let grain=hearthNoise(p*vec3f(119.,213.,93.));
-          let underside=1.-smoothstep(-.099,.011,h);
-          let shell=1.-smoothstep(.0,.018,bark+grain*.012);
-          let contact=smoothstep(-.174,-.036,p.x)+underside*.51;
-          rgb+=throughput*vec3f(.099,.012,.001)*shell*contact*fuel;
-          if(bark+grain*.012<.004){break;}
-        }
         let stream=sin(p.z*32.+roll*6.+plume*3.);
         let holes=hearthNoise(u*3.7+vec3f(5.,phase*.57,.7));
         let curtain=hearthNoise(u*1.37+vec3f(.7,phase*.33,2.9));
@@ -146,7 +172,17 @@ export function lightFirebox(T,root) {
     }
   `,[noise]);
   const eye=modelWorldMatrixInverse.mul(vec4(cameraPosition,1)).xyz;
-  mesh.material.colorNode=integral(positionLocal,eye,clock,vertexColor().b,power);
+  const {Fn,positionView,linearDepth,viewportDepthTexture,cameraNear,cameraFar}=T.TSL;
+  const solid=Fn((_,builder)=>{
+    const target=builder.renderer.getRenderTarget();
+    if(!target||target.samples>0||!target.depthTexture)return float(-1);
+    // Convert the separation along the optical axis to the length of this
+    // camera ray in room metres, including a scaled or rotated workshop.
+    const depth=linearDepth(viewportDepthTexture()).sub(linearDepth());
+    const scale=positionLocal.sub(eye).length().div(positionView.z.negate().max(.0001));
+    return depth.mul(cameraFar.sub(cameraNear)).mul(scale).max(0);
+  })();
+  mesh.material.colorNode=integral(positionLocal,eye,clock,vertexColor().b,power,solid);
   mesh.material.maskNode=T.TSL.frontFacing;
   const path=T.TSL.normalViewGeometry.dot(T.TSL.positionViewDirection).abs().pow(1.79);
   const particle=vertexColor().b.lessThan(.4).select(path.pow(1.56),float(1));

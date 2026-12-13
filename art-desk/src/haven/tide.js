@@ -245,10 +245,8 @@ export function makeTide(quality, sun, tint) {
       if(side<1e-4||reach<1e-4){wake.position.value.w=0;continue}
       wake.position.value.set(b.p.x,b.p.z,b.speed,1-T.MathUtils.smoothstep(b.distance,1200,3025));
       wake.axis.value.set(e[0]/side,e[2]/side,b.r*side,b.s*reach);
-      if(b.skiff){
-        wake.skiff.value=1;
-        wake.bilge.value.copy(b.object.matrixWorld).invert();
-      }
+      wake.skiff.value=b.skiff?1:0;
+      wake.bilge.value.copy(b.object.matrixWorld).invert();
     }
   }
   function survey(runtime,origin,datum,commons) {
@@ -352,14 +350,35 @@ export function makeTide(quality, sun, tint) {
     // Measure the wet perimeter at the instantaneous wave height. The
     // closing stem blends into the outer ellipse beyond the timber.
     const chine=abs(q.x).sub(shell).mul(a.z.div(.47));
-    const gap=mix(standard,chine,wake.skiff.mul(smoothstep(.87,1,keel).oneMinus()));
+    // The big boat's strakes widen with draught. At the waterline a
+    // roll of only a few degrees shifts the contact by several centimetres.
+    // Invert the raked stations in cutter.js at the displaced water point.
+    const immersion=q.y.clamp(0,1.553).div(1.553);
+    const station=q.z.div(immersion.pow(1.55).mul(.958).add(3.61)).clamp(-1,1);
+    const aft=abs(station);
+    const rise=aft.pow(3.45).mul(immersion.mul(immersion).mul(station.mul(.087).add(.509)).add(.067));
+    const height=q.y.sub(rise);
+    const width=float(.29).add(smoothLinear(height,0,.13).mul(.244))
+      .add(smoothLinear(height,.13,.261).mul(.158)).add(smoothLinear(height,.261,.398).mul(.085))
+      .add(smoothLinear(height,.398,.551).mul(.064)).add(smoothLinear(height,.551,.723).mul(.069))
+      .add(smoothLinear(height,.723,.907).mul(.056));
+    const halfBeam=aft.pow(1.86).oneMinus().max(0).pow(.81)
+      .mul(station.mul(-.074).add(1)).mul(1.477).add(.063).mul(width);
+    const cutter=abs(q.x).sub(halfBeam).mul(a.z.div(1.26));
+    const seam=mix(cutter,chine,wake.skiff);
+    const gap=mix(seam,standard,smoothstep(.91,1.04,mix(end,keel,wake.skiff)));
     const radial=axis.mul(u).add(along.mul(v.mul(a.z).div(a.w)));
     const grad=radial.div(length(radial).max(.001));
     const envelope=b.w.mul(smoothstep(-.42,-.04,gap)).mul(exp(gap.max(0).mul(-1.43)));
     const eddy=sin(q.z.mul(7.7).add(t.mul(3.3)).add(r2.z.mul(4.73)));
-    const curl=abs(gap.sub(.01)).mul(-18).exp().mul(b.w).mul(wake.skiff);
+    const curled=gap.sub(.017).add(r3.z.sub(.5).mul(.043));
+    const curl=abs(curled).mul(-16.4).exp().mul(b.w);
+    const runup=height.sub(.423).mul(4.71).clamp(0,1);
+    const aeration=runup.mul(.94).add(.18).mul(smoothstep(.22,.78,r2.z.add(eddy.mul(.18))));
+    spindrift=max(spindrift,curl.mul(aeration).mul(wake.skiff.oneMinus()));
     const compression=smoothstep(.61,1.28,eddy.add(r1.z)).mul(curl);
     spindrift=max(spindrift,compression.mul(.72));
+    contact=contact.add(grad.mul(curl).mul(.22).mul(wake.skiff.oneMinus()));
     contact=contact.add(grad.mul(curl).mul(eddy.mul(.22).add(.19)));
     const phase=gap.mul(22.8).sub(t.mul(5.6)).add(v.mul(2.3)).add(r2.z.mul(2.34)).add(r1.z.mul(2.73));
     const pulse=sin(phase).add(sin(phase.mul(.62).add(t.mul(1.05))).mul(.55));

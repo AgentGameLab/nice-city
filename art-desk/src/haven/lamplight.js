@@ -159,6 +159,7 @@ export function localLamps(T,group,individual) {
     if(m.metalness>.48||mesh.name==='lodge-glaze'){
       for(const specular of highlights)radiance=radiance.add(specular);
     }
+    if(m.userData.coals)radiance=radiance.add(m.userData.coals);
     m.emissiveNode=radiance;
   }
   if(map&&!users)map.dispose();

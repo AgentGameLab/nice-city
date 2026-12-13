@@ -39,12 +39,12 @@ function drawAtlas() {
   function needles(x, y, u, v, light) {
     stroke(x, y, u, v, 2.2, .8, 120, .3);
     const a = Math.atan2(v - y, u - x);
-    for (let i = 0; i < 49; i++) {
+    for (let i = 0; i < 39; i++) {
       const t = rng(), theta = a + (i % 2 ? -1 : 1) * range(.35, 1.45) * (1 - .5 * t);
       const r = range(6, 20) * (1 - .25 * t);
       const p = x + t * (u - x), q = y + t * (v - y);
       stroke(p, q, p + Math.cos(theta) * r, q + Math.sin(theta) * r,
-        range(.7, 1.6), .15, light * range(.65, 1.2) + t * 18, range(-.08, .08));
+        range(.46, 1.13), .115, light * range(.65, 1.2) + t * 18, range(-.08, .08));
     }
   }
 
@@ -80,7 +80,7 @@ function drawAtlas() {
         const value = range(156, 219) + t * 20;
         if (tile < 4) {
           needles(x, y, x + dx, y + dy, value);
-          if (j % 3) needles(x + dx * .4, y + dy * .4, x + dx * .65, y + dy * 1.25, value);
+          if ((j+tile) % 3===1) needles(x + dx * .4, y + dy * .4, x + dx * .65, y + dy * 1.25, value);
         } else {
           stroke(x, y, x + dx, y + dy, 1.5, .6, 135, .32);
           for (let k = 0; k < 9; k++) {

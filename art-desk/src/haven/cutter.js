@@ -481,6 +481,35 @@ function ridingLine(T,surface) {
   return {rope,follow};
 }
 
+// A film of water retains a reflection as a plank lifts clear of a
+// wave. Its height is measured in boat space against the instantaneous
+// water plane. The weathering above the draft stays fixed to the wood.
+function wettedPlanks(T,hull){
+  const mesh=hull.getObjectByName('boat-wood'),old=mesh?.material;
+  if(!old?.map || !T.TSL?.materialRoughness || !T.MeshStandardNodeMaterial)return;
+  const {positionLocal,uniform,smoothstep,sin,mix,materialColor,materialRoughness}=T.TSL;
+  const plane=uniform(new T.Vector4(0,1,0,-draft));
+  const m=new T.MeshStandardNodeMaterial({map:old.map,roughness:old.roughness,
+    roughnessMap:old.roughnessMap,normalMap:old.normalMap,vertexColors:true});
+  m.normalScale.copy(old.normalScale);
+  const p=positionLocal,w=p.z.add(p.x.mul(.81));
+  const resin=materialColor.r.mul(.181).add(sin(w.mul(16.73)).mul(.018))
+    .add(sin(w.mul(37.11).add(sin(w.mul(6.78)).mul(4.3))).mul(.013));
+  const clear=p.dot(plane.xyz).add(plane.w).sub(resin);
+  const film=smoothstep(.041,.198,clear).oneMinus();
+  const wick=smoothstep(.57,.84,p.y.sub(resin).add(sin(w.mul(4.83)).mul(.054))).oneMinus();
+  m.roughnessNode=materialRoughness.mul(wick.mul(-.28).add(1))
+    .mul(mix(1,.166,film)).add(film.mul(.081));
+  m.colorNode=materialColor.rgb.mul(film.mul(-.24).add(1));
+  m.userData.managed=true;
+  mesh.material=m;
+  old.dispose();
+  return height=>{
+    const e=hull.matrix.elements;
+    plane.value.set(e[1],e[5],e[9],e[13]-height);
+  };
+}
+
 const sailLoad=t=>.44+.45*Math.sin(1.43*t-.57*Math.cos(2.31*t))+.19*Math.sin(3.46*t+.35);
 
 export function buildBoat(T,h,surface) {
@@ -494,7 +523,7 @@ export function buildBoat(T,h,surface) {
   const wick=hull.getObjectByName('boat-lit');
   if(wick)wick.material.userData.dayGain=.13;
   hull.add(cloth.mesh);
-  const line=ridingLine(T,surface);
+  const line=ridingLine(T,surface),wet=wettedPlanks(T,hull);
   root.add(hull,water.mesh,line.rope);
   root.userData.lights=m.lights;
   const phase=m.rand(0,TAU);
@@ -502,6 +531,7 @@ export function buildBoat(T,h,surface) {
   function place() {
     hull.position.y=level-draft+heave;
     line.follow(hull);
+    wet?.(level);
     water.lap(seconds,level,heave,heel,hull.rotation.x);
   }
   root.userData.waterline=y=>{

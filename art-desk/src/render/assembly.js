@@ -2,6 +2,69 @@ import { scanned } from '../haven/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
+// A small neck does not need as many vertices as a flared skirt.
+// Distribute segments by projected chord error in object space and
+// stitch adjacent meridians by angle, never by the observing camera.
+function rollMetal(T,points,sides) {
+  const last=points.length-1, radius=Math.max(...points.map(p=>p.x));
+  if(!radius||points.length<3||points.slice(1,-1).some(p=>!p.x))return;
+  const n=points.map(p=>p.x?Math.min(8,sides):0);
+  const cost=i=>!i||i===last?1:2;
+  let left=n.reduce((total,k,i)=>total+cost(i)*(k?sides-k:0),0);
+  while(left){
+    let winner,score=0;
+    for(let i=0;i<=last;i++){
+      if(!n[i]||n[i]>=64||cost(i)>left)continue;
+      const delta=1-Math.cos(Math.PI/n[i]);
+      const error=points[i].x*delta;
+      if(error>score){score=error;winner=i}
+    }
+    if(!score)break;
+    n[winner]++;
+    left-=cost(winner);
+  }
+  const position=[],normal=[],uv=[],indices=[];
+  const slope=points.slice(1).map((p,i)=>new T.Vector2(p.y-points[i].y,points[i].x-p.x).normalize());
+  const ring=(i,j)=>{
+    const p=points[i],steps=n[i]||n[j];
+    let axis=slope[Math.min(i,j)];
+    if(i && i<last && slope[i].dot(slope[i-1])>.23)
+      axis=slope[i].clone().add(slope[i-1]).normalize();
+    const start=position.length/3;
+    for(let k=0;k<=steps;k++){
+      const a=k*2*Math.PI/steps,x=Math.sin(a),z=Math.cos(a);
+      position.push(p.x*x,p.y,p.x*z);
+      normal.push(axis.x*x,axis.y,axis.x*z);
+      uv.push(k/steps,i/last);
+    }
+    return start;
+  };
+  for(let k=0;k<last;k++){
+    const a=ring(k,k+1),b=ring(k+1,k),lo=n[k],hi=n[k+1];
+    if(!lo||!hi){
+      for(let j=0;j<(lo||hi);j++){
+        if(!lo)indices.push(a+j,b+j+1,b+j);
+        else indices.push(a+j,a+j+1,b+j);
+      }
+      continue;
+    }
+    let i=0,j=0;
+    while(i<lo||j<hi){
+      if(j===hi || i<lo&&(2*i+1)*hi<=(2*j+1)*lo){
+        indices.push(a+i,a+i+1,b+j);i++;
+      }else{
+        indices.push(a+i,b+j+1,b+j);j++;
+      }
+    }
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(position,3));
+  g.setAttribute('normal',new T.Float32BufferAttribute(normal,3));
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  g.setIndex(indices);
+  return g;
+}
+
 function surface(T, part, level, finish, refinement) {
   const chosen=refinement?.get(part);
   const slices = chosen?.sides??Math.max(6, Math.round(part.segments * PACK_CAPABILITIES.levels[level]));
@@ -19,6 +82,10 @@ function surface(T, part, level, finish, refinement) {
   }
   if (part.form === 'lathe') {
     const points=part.points.map(v=>new T.Vector2(...v));
+    if(chosen?.price){
+      const collar=rollMetal(T,points,slices);
+      if(collar)return collar;
+    }
     // Centred differences on a monotone run, clamped at a shoulder.
     // The cut profile stays inside its author-supplied box.
     if(chosen?.insert){
@@ -161,10 +228,53 @@ function refineWicks(pack){
   return chosen;
 }
 
+// On a coated service the screw heads and incised lines are a small
+// part of the silhouette. Keep their centre lines, spend two sides
+// of each fine rail and the degenerate pole fans on the turned rims.
+function refineGlaze(pack){
+  // Colour-packed groups have fixed vertex spans and exact LOD billing.
+  if(pack.vertexColors)return null;
+  if(!pack.parts.some(p=>p.form==='lathe' && p.segments>=24 &&
+      pack.materials[p.slot].clearcoat>=.32 && !pack.materials[p.slot].finish))return null;
+  const chosen=new Map(),edges=[];
+  let credit=0;
+  for(const p of pack.parts){
+    const scale=Math.max(...p.copies.map(c=>c.scale??1));
+    if(p.form==='rail' && p.radius*scale<.005 && p.segments>=6){
+      chosen.set(p,{sides:p.segments-2});
+      credit+=4*p.copies.length*(p.points.length-1);
+    }
+    if(p.form!=='lathe'||p.segments<24||pack.materials[p.slot].finish)continue;
+    const open=Number(!p.points[0][0])+Number(!p.points.at(-1)[0]);
+    const perTurn=p.copies.length*(2*(p.points.length-1)-open);
+    if(!perTurn)continue;
+    const radius=Math.max(...p.points.map(v=>v[0]))*scale;
+    if(!radius)continue;
+    credit+=open*p.segments*p.copies.length;
+    const gloss=pack.materials[p.slot].clearcoat??0;
+    const edge={open,sides:p.segments,perTurn,radius:radius*(1+12*gloss)};
+    chosen.set(p,edge);
+    edges.push(edge);
+  }
+  // Increase the edge with the largest remaining chord error. Rolled
+  // porcelain receives more light along its grazing edge than a dark foot.
+  while(credit>0){
+    let choice,error=0;
+    for(const e of edges){
+      const loss=e.radius*(1-Math.cos(Math.PI/e.sides));
+      if(e.perTurn<=credit && e.sides<80 && loss>error){choice=e;error=loss}
+    }
+    if(!choice)break;
+    choice.sides++;
+    credit-=choice.perTurn;
+  }
+  return chosen;
+}
+
 // Static instances share one draw per material even across different surface types.
 export function bakeLevel(T, pack, level) {
   const groups = new Map();
-  const refinement=level===0?refineWicks(pack):null;
+  const refinement=level===0?(refineWicks(pack)??refineGlaze(pack)):null;
   for (const part of pack.parts) {
     let list = groups.get(part.slot);
     if (!list) groups.set(part.slot, list = []);

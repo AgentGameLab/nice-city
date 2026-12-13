@@ -172,13 +172,18 @@ function portal(m,lodge) {
   for (const sign of BOTH) {
     const x=sign*(radius+(lodge?.087:.116));
     const joints=lodge?8:6;
+    const joint=i=>spring*i/joints+(i && i<joints?.046*Math.sin(i*7.77+sign*3.47):0);
     for(let j=0;j<joints;j++) {
       const wear=.5+.5*Math.sin(j*5.717+x*7.342);
-      m.cutStone(rand(.79,1.024),x+.009*sign*wear,(j+.5)*spring/joints,(lodge?-.107:.007)+.018*wear,
-        (lodge?.291:.25)+.011*wear,spring/joints-.003,(lodge?.582:.338)+.024*wear,.012+.014*wear);
+      const base=joint(j),cap=joint(j+1);
+      m.cutStone(rand(.79,1.024),x+.004*sign*wear,(base+cap)*.5,(lodge?-.107:.007)+.018*wear,
+        (lodge?.291:.25)+.011*wear,cap-base-.004,(lodge?.582:.338)+.024*wear,.012+.014*wear);
     }
     for(const y of [.2,spring-.09]) m.cutStone(.92,x,y,lodge?-.104:.01,.34,.18,lodge?.618:.4,.02);
-    box('wood',.8,x+sign*.145,spring/2,.079,.14,spring,.25,.018);
+    // A recessed bedding strip fills the irregular arris. The timber
+    // stops at the outside bearing of the projecting cap and shoe.
+    box('stone',.36,x+sign*.157,spring/2,.031,.068,spring,.179);
+    box('wood',.8,x+sign*.243,spring/2,.058,.139,spring,.23,.013);
   }
   arch('ashlar',1,0,spring,lodge?-.085:.014,radius,rise,.23,lodge?.604:.35,15);
   arch('wood',.87,0,spring,.023,radius+.235,rise+.235,.065,.24,15);
