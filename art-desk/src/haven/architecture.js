@@ -365,7 +365,9 @@ function dwelling(m,lodge) {
         const dir=sign<0 && side?-1:1;
         beam('wood',.79,[sign*(half-.12),dir>0?belt:eave,.04],[sign*x,dir>0?eave:belt,.04],.16,.127,.011);
         if(lodge||front) {
-          beam('wood',.82,[sign*(half-.08),belt-.73,.081],[sign*(half-.85),belt-.03,.081],.17,.17,.015);
+          // Both ends are seated behind the chamfers of the post and
+          // the binder. Keep the midspan proud of the plaster.
+          beam('wood',.82,[sign*(half-.08),belt-.73,.044],[sign*(half-.85),belt-.03,.044],.17,.17,.015);
         }
       }
       if(front || back) {

@@ -33,11 +33,11 @@ function pipe(m,x,z,base,height,r,front) {
     [.16,r*.95,.58],[.19,r*1.07],[.24,r*1.07],[.26,r,.65],
     [height-.16,r,rand(.74,.98)],[height-.06,r*1.12],[height-.041,r*1.24],
     [height-.012,r*1.24],[height,r*1.16],[height-.003,r*1.04,.57],
-    [height-.094,r*.94,.15],[height-.21,r*.92,.04],
+    ...(front?[[height-.094,r*.94,.15]]:[]),[height-.21,r*.92,.04],
   ],sides,seam,false);
-  turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],9);
+  turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],9,0,'lip');
   for(const y of [.282,height-.175]){
-    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],sides,seam,false);
+    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],...(front?[[.044,r*1.095]]:[]),[.05,r*.987]],sides,seam,false);
   }
   if(front){
     // A lap joint, dark solder line and hammered rivets run between the two
@@ -73,7 +73,6 @@ function lampRail(T,h,surface,m,sources){
   for(let i=0;i<7;i++){
     const j=(i-3)/3, x=j*1.128, y=.734-.201*j*j+.016*Math.sin(i*5.203),z=.605-.038*j*j;
     const joint=[x,y-.123,z];
-    sources.push({x,y,z:z+.036,color:'#ffbb67',intensity:0,dayGain:1,distance:.82});
     if(previous)m.beam('brass',gilding,previous,joint,.044,.045);
     previous=joint;
     m.beam('brass',bronze,[x,y-.146,.369],joint,.058,.053);
@@ -82,10 +81,12 @@ function lampRail(T,h,surface,m,sources){
     const angle=.34*i, salt=.91+.12*Math.cos(i*3.1+.2);
     const k=[.84,1.03,.96,1.19,1.01,.9,.82][i],lip=[.115,.15,.128,.164,.146,.125,.111][i];
     const crown=y+.101*k, twist=.21*Math.sin(i*13.93-.4);
+    sources.push({x,y,z,color:'#ffbb67',intensity:0,dayGain:1,distance:1.28,
+      stops:{foot:[.088,.117],hood:[crown-y,lip],sourceRadius:.087}});
     const paint=['#625b40',patina,'#845638','#a27a46','#426362','#567670','#714d33'][i];
-    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],22,angle,false,true);
+    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],34,angle,false,true);
     m.turn('brass',paint,x,crown,z,[[-.012,.098,.42],[-.004,lip,salt],[.005,lip],[.028*k,lip*(i%2?.89:.71)],[.059*k,.032]],30,angle,false,true);
-    m.turn('brass',gilding,x,crown,z,[[.054*k,.029],[.076*k,.033],[.099*k,.011]],14,0,'lip',true);
+    m.turn('brass',gilding,x,crown,z,[[.054*k,.029],[.076*k,.033],[.099*k,.011]],19,0,'lip',true);
     for(const side of BOTH){
       const dx=.108*side*Math.cos(twist),dz=.108*side*Math.sin(twist);
       m.beam('brass',bronze,[x+dx,y-.104,z+dz],[x+dx,crown,z+dz],.016,.017);
@@ -115,11 +116,11 @@ function opalGlass(T,port,centre,falloff,lens) {
     const hot=positionLocal.y.sub(centre).abs().mul(falloff).oneMinus().max(0).pow(2);
     let beam=path.mul(hot.mul(.89).add(.76)).add(.32);
     if(lens){
-      const {x,z,twist}=lens;
+      const {x,z,twist,radius=.104}=lens;
       const q=positionLocal.x.sub(x).add(positionLocal.z.sub(z).mul(twist));
-      const axis=q.mul(15).pow2().negate().exp();
+      const axis=q.mul(1.56/radius).pow2().negate().exp();
       const core=hot.mul(1.67).add(.33).mul(axis);
-      const brace=q.abs().sub(.102).mul(71).pow2().negate().exp();
+      const brace=q.abs().sub(.98*radius).mul(7.38/radius).pow2().negate().exp();
       beam=path.mul(.59).add(.17).mul(brace.mul(.82).oneMinus()).add(core);
     }
     shell.emissiveNode=materialColor.rgb.mul(vertexColor().rgb).mul(beam);
@@ -295,7 +296,7 @@ function organ(T,h,surface) {
   // Two ordinary sockets, pooled with all other authored lights. The note
   // colours the sounding pipe and the seven pilot lamps spill onto the quay.
   const reed={moving:true,x:0,y:1.58,z:.36,color:new T.Color(),intensity:0,distance:2.8};
-  const rail={x:0,y:.62,z:.86,color:'#ffb45d',intensity:0,distance:3.67};
+  const rail={moving:true,x:0,y:.62,z:.86,color:'#ffb45d',intensity:0,distance:3.67};
   body.userData.lights.push(reed,rail);
   const heat=[0,0,0], bulbs=new Float32Array(7), tint=new T.Color();
   return {body,update(note,lit,t,attack,dt){
@@ -326,14 +327,27 @@ function organ(T,h,surface) {
       reed.color.multiplyScalar(.62/energy);
     }
     reed.intensity=1.29*energy;
+    // Keep one pooled light just outside the lenses. Its centre of
+    // energy follows the sequence, including the cooling previous note.
     rail.intensity=0;
+    let rx=0,ry=0,rz=0;
     for(let i=0;i<7;i++){
       bulbs[i]=T.MathUtils.damp(bulbs[i],i<lit?1:0,i<lit?11.7:6.8,dt);
-      rail.intensity+=bulbs[i]*.226;
       const color=ports[i].material.color;
       const power=.968+.103*Math.sin(t*(1.71+.23*i)-i*.513)+.259*Math.cos(i*4.01+.25);
-      if(sources[i].localGain)sources[i].localGain.value=.257*power*bulbs[i];
+      const lamp=sources[i], watts=power*bulbs[i];
+      if(lamp.localGain)lamp.localGain.value=.51*watts;
+      const spill=.109*watts;
+      rail.intensity+=spill;
+      rx+=lamp.x*spill;
+      ry+=lamp.y*spill;
+      rz+=lamp.z*spill;
       color.setRGB(.113,.139,.143).lerp(tint.setRGB(2.54,.913+.264*Math.sin(4.61*i),.192+.083*Math.cos(1.51*i)).multiplyScalar(power),bulbs[i]);
+    }
+    if(rail.intensity>.0001){
+      rail.x=rx/rail.intensity;
+      rail.y=ry/rail.intensity;
+      rail.z=rz/rail.intensity+.207;
     }
   }};
 }
@@ -370,12 +384,14 @@ function signalGlass(T,h,surface,i) {
 function beacon(T,h,surface) {
   const m=workshopMesh(T,h,surface);
   const {turn,box,beam,arch}=m;
-  const lamps=[];
+  const lamps=[],ports=[];
   const z=-.247;
   m.block(-1,1,-1.15,.68);
   m.block(-1.77,1.77,.628,1.258);
   turn('stone',1,0,0,z,[[0,.99],[.15,.99],[.23,.855],[.29,.855],[.34,.72]],36);
-  turn('wall','#ffedcf',0,0,z,[[.321,.705,.62],[.526,.668],[2.25,.489],[2.39,.489,.6]],16);
+  // Dressed drum and apron draw on the same stock. The foot beneath
+  // the water table and the course below the gallery are sheltered.
+  turn('grit',.84,0,0,z,[[.321,.705,.46],[.526,.668,.71],[2.25,.489],[2.39,.489,.43]],36,0,false,true);
   for(let j=0;j<8;j++){
     const a=j*TAU/8;
     m.at(0,0,z,a,()=>{
@@ -412,8 +428,10 @@ function beacon(T,h,surface) {
     const j=(i-3)/3, x=j*1.536,y=1.225-j*j*.307,d=1.03-.194*j*j;
     if(previous)beam('brass',brass,previous,[x,y,d],.115,.115,.012);
     previous=[x,y,d];
-    turn('brass',bronze,x,y,d,[[0,.199,.59],[.018,.201],[.049,.193],[.109,.129],[.156,.129,.86]],38,0,true,true);
-    turn('brass',patina,x,y,d,[[.517,.166,.48],[.542,.225],[.563,.225],[.635,.118],[.706,.059],[.739,.022]],40,0,true,true);
+    turn('brass',bronze,x,y,d,[[0,.192,.59],[.009,.201],[.021,.201],[.046,.193],
+      [.082,.153],[.113,.136],[.134,.16],[.156,.153,.86]],31,0,'foot',true);
+    turn('brass',patina,x,y,d,[[.517,.166,.48],[.542,.225],[.558,.224],[.579,.178],
+      [.625,.127],[.672,.087],[.716,.065],[.746,.016]],31,0,true,true);
     for(const side of BOTH){
       const u=x+side*.166;
       box('brass',brass,u,y+.335,d,.026,.396,.04,.006);
@@ -423,8 +441,10 @@ function beacon(T,h,surface) {
       turn('lit',1,x,y,d,[[.126,.116,.4],[.177,.137,.69],[.221,.154],[.327,.159,1.18],
         [.441,.154,.97],[.486,.141,.74],[.531,.116,.47]],36,0,false,true);
     });
-    opalGlass(T,lamp,y+.31+.023*Math.cos(i*7.39),5.77);
+    opalGlass(T,lamp,y+.31+.023*Math.cos(i*7.39),5.77,{x,z:d,twist:0,radius:.159});
     lamps.push(lamp);
+    ports.push({x,y:y+.327,z:d,color:'#ffb060',distance:3.09,intensity:0,dayGain:1,
+      stops:{foot:[.203,.151],hood:[.215,.225],sourceRadius:.149}});
   }
   // Optical cage. Thin brass louvers receive spill from the live lens
   // and break up its reflection as the observer crosses the harbour.
@@ -461,10 +481,11 @@ function beacon(T,h,surface) {
   }
   const rays=notes.map((_,i)=>signalGlass(T,h,surface,i));
   const body=m.finish();
+  burnish(T,body.getObjectByName('beacon-brass'),true);
   body.add(iris,shutters,...lamps,...rays);
   const spill=[
     {x:0,y:3.213,z:z+.319,color:'#b7e1ff',distance:4.12,intensity:1,dayGain:.1},
-    ...[-1,0,1].map(i=>({x:i*1.107,y:1.43-i*i*.15,z:1.12,color:'#ffb060',distance:2.84,intensity:1,dayGain:.1}))
+    ...ports
   ];
   localLamps(T,body,spill);
   const filter=new T.Color(.53,.836,.895), next=new T.Color(), bulbs=new Float32Array(7);
@@ -472,13 +493,7 @@ function beacon(T,h,surface) {
   let irisGain=1.21;
   return {body,update(note,lit,t,attack,dt){
     irisGain=T.MathUtils.damp(irisGain,(note<0?1.21:6.38)+attack*2.1,6.12,dt);
-    if(spill[0].localGain){
-      spill[0].localGain.value=irisGain;
-      for(let i=0;i<3;i++){
-        const strength=Math.min(1,Math.max(0,(lit-i*2.5)/2));
-        spill[i+1].localGain.value=strength*(3.06+.18*Math.sin(2.33*t+i));
-      }
-    }
+    if(spill[0].localGain)spill[0].localGain.value=irisGain;
     const tone=note<0?[.53,.836,.895]:light[note];
     filter.lerp(next.setRGB(...tone),1-Math.exp(-dt*8.83));
     iris.material.color.copy(filter).multiplyScalar(.322+attack*.39);
@@ -500,7 +515,9 @@ function beacon(T,h,surface) {
     for(let i=0;i<7;i++) {
       const lamp=lamps[i];
       bulbs[i]=T.MathUtils.damp(bulbs[i],i<lit?1:0,8.19,dt);
-      lamp.material.color.setRGB(.104,.132,.11).lerp(next.setRGB(2.63,1.03,.213).multiplyScalar(.88+.137*Math.cos(t*1.9+i)+.097*Math.sin(t*(6.21+i*.22)+3.3*i)),bulbs[i]);
+      const power=.88+.137*Math.cos(t*1.9+i)+.097*Math.sin(t*(6.21+i*.22)+3.3*i);
+      if(ports[i].localGain)ports[i].localGain.value=1.84*power*bulbs[i];
+      lamp.material.color.setRGB(.104,.132,.11).lerp(next.setRGB(2.63,1.03,.213).multiplyScalar(power),bulbs[i]);
     }
   }};
 }

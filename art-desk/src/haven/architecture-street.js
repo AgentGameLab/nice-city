@@ -74,18 +74,27 @@ function shopSign(m,x,y) {
     box('metal','#786558',.144,.09,0,.116,.79,.135,.012);
     beam('metal','#776652',[.145,.286,0],[1.093,.286,0],.076,.061);
     beam('metal','#776652',[.135,.477,0],[.892,.29,0],.041);
-    arch('metal','#8e735c',.94,.367,0,.076,.076,.021,.044,9,0,TAU);
-    const outline=Array.from({length:12},(_,i)=>[.658+.378*Math.cos(TAU*i/12),-.347+.397*Math.sin(TAU*i/12)]);
+    arch('metal','#8e735c',.94,.367,0,.076,.076,.021,.044,24,0,TAU);
+    const outline=Array.from({length:42},(_,i)=>[.658+.378*Math.cos(TAU*i/42),-.347+.397*Math.sin(TAU*i/42)]);
     slab('wood',.52,outline,0,.092);
     for(const side of BOTH) {
       const x=.658+.2*side;
       box('brass',gold,x,.092,0,.031,.341,.031);
-      arch('brass',gold,.658,-.347,.052*side,.322,.345,.031,.027,16,0,TAU);
-      arch('brass',gold,.658,-.347,.062*side,.168,.168,.016,.017,16,0,TAU);
+      // Inlay the brass into both faces of the wooden blank. The fine
+      // rings and the rose are flush instead of hovering over the board.
+      const inlay=(rx,ry,width,n)=>{
+        const rim=(i,t)=>[.658+(rx+t)*Math.cos(i*TAU/n),-.347+(ry+t)*Math.sin(i*TAU/n),.04645*side];
+        for(let i=0;i<n;i++){
+          const q=[rim(i,0),rim(i,width),rim(i+1,width),rim(i+1,0)];
+          m.face('brass',gold,side===1?q:q.reverse(),[.81,1,.98,.82]);
+        }
+      };
+      inlay(.322,.345,.025,42);
+      inlay(.169,.169,.011,25);
       // Engraved eight-point compass rose, legible edge-on from the street.
       for(let k=0;k<8;k++) {
         const a=TAU*k/8, r=k%2?.173:.273;
-        const p=(l,t)=>[.658+l*Math.cos(t),-.347+l*Math.sin(t),.071*side];
+        const p=(l,t)=>[.658+l*Math.cos(t),-.347+l*Math.sin(t),.04693*side];
         const pts=[p(.073,a-.66),p(r,a),p(.073,a+.66),p(.009,a)];
         m.face('brass',gold,side===1?pts:pts.reverse(),[.52,1,.78,.58]);
       }

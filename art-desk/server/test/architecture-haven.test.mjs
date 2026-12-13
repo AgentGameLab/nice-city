@@ -174,7 +174,11 @@ test('WebGPU embers use a soft edge and return to their prior state on seek', as
   const ember=g.getObjectByName('lodge-ember');
   assert.ok(ember.material.opacityNode.isNode);
   assert.equal(ember.material.depthWrite,false);
-  assert.equal(ember.material.blending,GPU.AdditiveBlending);
+  assert.equal(ember.material.blending,GPU.CustomBlending);
+  assert.equal(ember.material.blendSrc,GPU.OneFactor);
+  assert.equal(ember.material.blendDst,GPU.OneMinusSrcAlphaFactor);
+  assert.equal(ember.material.blendSrcAlpha,GPU.ZeroFactor);
+  assert.equal(ember.material.blendDstAlpha,GPU.OneFactor);
   const read=t=>{
     g.userData.react(null,null,t);
     return ember.geometry.attributes.position.array.slice();

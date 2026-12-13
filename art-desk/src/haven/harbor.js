@@ -71,7 +71,8 @@ function lamp(m,x,y,z,k=1) {
       const p=r=>Math.cos(i*TAU/6)*r*k,q=r=>Math.sin(i*TAU/6)*r*k;
       beam('brass',iron,[p(.18),1.33*k,q(.18)],[p(.256),1.85*k,q(.256)],.029*k);
     }
-    lights.push({x,y:y+1.56*k,z,color:'#ffae61',intensity:4.1,distance:4.45,dayGain:.04});
+    lights.push({x,y:y+1.56*k,z,color:'#ffae61',intensity:4.1,distance:4.45,dayGain:.04,
+      stops:{foot:[.2*k,.265*k],hood:[.25*k,.304*k],sourceRadius:.127*k}});
   });
 }
 

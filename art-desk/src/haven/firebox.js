@@ -100,8 +100,8 @@ export function lightFirebox(T,root) {
   const bark=root.getObjectByName('lodge-wood');
   bark.material.userData.coals=embers(positionLocal,T.TSL.normalLocal,clock,power);
   const integral=wgslFn(`
-    fn hearthLight(entry:vec3<f32>,eye:vec3<f32>,phase:f32,blue:f32,power:f32,solid:f32) -> vec3<f32> {
-      if(blue<.5 || entry.x<0.){return vec3f(1.);}
+    fn hearthLight(entry:vec3<f32>,eye:vec3<f32>,phase:f32,blue:f32,power:f32,solid:f32) -> vec4<f32> {
+      if(blue<.5 || entry.x<0.){return vec4f(1.,1.,1.,0.);}
       let d=normalize(entry-eye);
       let origin=entry-vec3f(3.09,.702,1.135);
       let exit=(vec3f(select(-.047,.245,d.x>0.),0.,0.)+
@@ -168,7 +168,7 @@ export function lightFirebox(T,root) {
           vec3f(.22,.019,.004)*smoothstep(-.12,.09,body)*gate));
         throughput*=1.-opacity*.927;
       }
-      return rgb*power;
+      return vec4f(rgb*power,1.-throughput);
     }
   `,[noise]);
   const eye=modelWorldMatrixInverse.mul(vec4(cameraPosition,1)).xyz;
@@ -182,11 +182,21 @@ export function lightFirebox(T,root) {
     const scale=positionLocal.sub(eye).length().div(positionView.z.negate().max(.0001));
     return depth.mul(cameraFar.sub(cameraNear)).mul(scale).max(0);
   })();
-  mesh.material.colorNode=integral(positionLocal,eye,clock,vertexColor().b,power,solid);
+  // The ray already accumulated emission front to back. Only the unabsorbed
+  // fraction of the fireback reaches the eye. Sparks and candles emit
+  // without extinguishing the brick behind them in the same draw.
+  const gas=integral(positionLocal,eye,clock,vertexColor().b,power,solid);
+  mesh.material.blending=T.CustomBlending;
+  mesh.material.blendSrc=T.OneFactor;
+  mesh.material.blendDst=T.OneMinusSrcAlphaFactor;
+  mesh.material.blendSrcAlpha=T.ZeroFactor;
+  mesh.material.blendDstAlpha=T.OneFactor;
   mesh.material.maskNode=T.TSL.frontFacing;
   const path=T.TSL.normalViewGeometry.dot(T.TSL.positionViewDirection).abs().pow(1.79);
   const particle=vertexColor().b.lessThan(.4).select(path.pow(1.56),float(1));
-  mesh.material.opacityNode=positionLocal.x.lessThan(0).select(path,particle);
+  const weight=positionLocal.x.lessThan(0).select(path,particle);
+  mesh.material.colorNode=gas.mul(vec4(weight,weight,weight,1));
+  mesh.material.opacityNode=float(1);
   mesh.material.fog=false;
   const react=root.userData.react;
   const socket=root.userData.lights.find(l=>l.y<1);

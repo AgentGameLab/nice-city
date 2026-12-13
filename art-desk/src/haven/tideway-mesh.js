@@ -554,18 +554,23 @@ function arcade(m) {
             const wear=i===shape.length-2 && ware===1?.66:1;
             return [a*k,r*radiusScale*(1+.023*Math.sin(u*32+i*1.4)),(b??1)*ridge*wear];
           });
+          // Spend the creases recovered from the circular lip on the
+          // vessel's shoulders. The raised foot, thrown body and cut rim
+          // meet with different tangents; leave the turn into the mouth crisp.
           const lip=[];
+          const cuts=ware===3 ? [3,row===1?3:2,2,2]
+            : ware===1 ? [4,3,row===1?2:1] : [3,row===1?3:2,3];
           for(let l=0;l<course.length;l++){
             const a=course[l],b=course[l+1];
             lip.push(a);
-            if(l>2||!b||!course[l+2])continue;
+            if(!cuts[l]||!b||!course[l+2])continue;
             const p=course[l-1]??[a[0]-(b[0]-a[0]),a[1]*.39],q=course[l+2];
             const slope=(f,g)=>(g[1]-f[1])/Math.max(.003,g[0]-f[0]);
             const h=b[0]-a[0];
             const tangent=(f,g)=>f*g<0?0:2*f*g/(f+g||1);
             const mid=slope(a,b);
             const start=tangent(slope(p,a),mid),end=tangent(mid,slope(b,q));
-            const steps=row===1&&l<2?3:2;
+            const steps=cuts[l];
             for(let k=1;k<steps;k++){
               const t=k/steps;
               const radius=a[1]+h*(mid*t*t*(3-2*t)+t*(1-t)*((1-t)*start-t*end));
@@ -574,7 +579,7 @@ function arcade(m) {
           }
           // The foot sits flush on a continuous shelf. Keep the interior
           // of the vessel closed without the coincident lower cap.
-          const sides=row===1?30:23,angle=u*.711;
+          const sides=row===1?25:19,angle=u*.711;
           turn(finish,color,u,y+.049,z,lip,sides,angle,false,true);
           const [rise,radius]=lip.at(-1);
           m.face(finish,color,Array.from({length:sides},(_,i)=>{
@@ -587,7 +592,13 @@ function arcade(m) {
           }
           if(ware===0 && k<.972 && !stacked){
             stacked=true;
-            turn('glaze','#6e594e',u,y+.108,z,shape.map(([a,r,b])=>[a*k,r*.943*radiusScale,b]),14);
+            // The smaller bowl seats on the inside floor. Its narrow foot
+            // clears the lower lip before the second belly flares out.
+            const nested=[[0,.072,.22],[.026,.078,.28],[.054,.093,.42],[.078,.118,.79],
+              [.102,.136],[.12,.139],[.139,.135],[.167,.116],[.179,.119],
+              [.182,.104,.82],[.126,.092,.19]];
+            turn('glaze','#6e594e',u,y+.049+rise,z,
+              nested.map(([a,r,b])=>[a*k,r*radiusScale,b]),17,angle,'lip',true);
           }
           if(ware===2)turn('wood',.76,u,y+.049+.294*k,z,[[0,.109*radiusScale],[.024,.117*radiusScale],[.056,.069],[.071,.033]],17);
         }

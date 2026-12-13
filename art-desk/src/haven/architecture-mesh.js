@@ -376,7 +376,7 @@ export function workshopMesh(T, h, surface) {
     // Turned stone is unwrapped along its real meridian. In particular a
     // near-horizontal shoulder may be several times wider than its rise.
     let station=0;
-    const spun=slot==='brass'&&h.kind==='organ';
+    const spun=slot==='brass'&&(h.kind==='organ'||h.kind==='beacon');
     const courses=slot==='ashlar'||slot==='grit'?wrapLength(slot,TAU*profile.reduce((n,row)=>n+row[1],0)/profile.length):0;
     // Wrap the machining lines once around the mandrel. Each pipe and
     // ferrule picks up its own range on the polishing cloth.

@@ -183,7 +183,8 @@ export function flowerAtlas(T) {
         data[i]=245*pollen;data[i+1]=159*pollen;data[i+2]=42*pollen;data[i+3]=255;
       } else {
         const wave=a*lobes[tile]+twist+r*.71;
-        const u=Math.abs(Math.atan2(Math.sin(wave),Math.cos(wave)))/Math.PI;
+        // Distance to the nearest full turn, in half turns.
+        const u=Math.abs(wave-Math.round(wave/(2*Math.PI))*(2*Math.PI))/Math.PI;
         const shade=(.83+Math.sin(u*18+r)*.052+grain*.096)*falloff*(1-.21*u**3);
         const [red,green,blue]=palette[tile];
         data[i]=red*shade;data[i+1]=green*shade;data[i+2]=blue*shade;

@@ -95,6 +95,19 @@ function lampVisibility(T,map,origin,s,index) {
   })();
 }
 
+// Project the receiver back onto the two turned stops. Compare lengths
+// multiplied by the axial distance so the horizon has no singularity.
+// The opal's projected extent sets the penumbra beyond the first surface.
+function stopTransmission({smoothstep},delta,{foot,hood,sourceRadius}){
+  const below=delta.y.greaterThan(0), dy=delta.y.abs();
+  const h=below.select(foot[0],hood[0]), r=below.select(foot[1],hood[1]);
+  const clearance=delta.xz.length().mul(h).sub(dy.mul(r));
+  const behind=dy.sub(h);
+  const penumbra=behind.max(.007).mul(sourceRadius);
+  const occulted=smoothstep(penumbra.negate(),penumbra,clearance).oneMinus();
+  return occulted.mul(smoothstep(.002,.032,behind)).mul(-.83).add(1);
+}
+
 // The wall beside a flame must stay lit even when all nearby light slots
 // have been lent to other buildings. Integrate its diffuse component in
 // building space. Keep moving highlights and light on other objects pooled.
@@ -120,7 +133,8 @@ export function localLamps(T,group,individual) {
     const dd=dot(delta,delta);
     const falloff=dd.div(s.distance**2).pow2().oneMinus().clamp(0,1).pow2();
     const cosine=dot(normalLocal,delta).div(dd.add(.003).sqrt()).clamp(0,1);
-    const visibility=map?lampVisibility(T,map,origin,s,sockets.indexOf(s)):1;
+    const visibility=map?lampVisibility(T,map,origin,s,sockets.indexOf(s)):
+      s.stops?stopTransmission(T.TSL,delta,s.stops):1;
     const irradiance=falloff.mul(cosine).mul(gain).mul(visibility).div(dd.add(.082)).mul((map?1.19:.84)/Math.PI);
     const tint=vec3(colour.r,colour.g,colour.b);
     ambient=ambient.add(tint.mul(irradiance));

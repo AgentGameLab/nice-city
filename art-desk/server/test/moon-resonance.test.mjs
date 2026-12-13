@@ -46,6 +46,26 @@ test('organ and beacon stay inside their cells with indexed unit-normal geometry
   }
 });
 
+test('pooled light follows the lit end of the rail and settles as the lenses cool',()=>{
+  const g=build('organ');
+  const rail=g.userData.lights[1];
+  assert.ok(rail.moving);
+  let x=-Infinity, power=0;
+  for(const n of [1,4,7]){
+    excite(g,'low',n,n);
+    assert.ok(rail.x>x && rail.intensity>power);
+    assert.ok(rail.y>.5 && rail.y<.76 && rail.z>.75 && rail.z<.83);
+    if(n===1)assert.ok(Math.abs(rail.x+1.128)<1e-5);
+    if(n===7)assert.ok(Math.abs(rail.x)<.15);
+    x=rail.x;
+    power=rail.intensity;
+  }
+  excite(g,'low',7.08,0);
+  assert.ok(rail.intensity>0 && rail.intensity<power);
+  excite(g,'low',10,0);
+  assert.ok(rail.intensity<1e-6 && Number.isFinite(rail.x+rail.y+rail.z));
+});
+
 test('the curved repeater exposes each of its seven lenses from the first-person arrival point',()=>{
   const organ=build('organ');
   organ.position.set(11,4,20);

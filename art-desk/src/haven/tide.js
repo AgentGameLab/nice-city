@@ -8,19 +8,18 @@ import { chartHarbor, chartSize, span } from './water-survey.js';
 function rippleField() {
   const N=256, texels=new Uint8Array(N*N*4);
   const field=new Float32Array(N*N);
-  // Each harmonic has integer phase indices. Borrow the still-empty
-  // RGBA buffer for its samples (at most (70+43)*255+1 doubles).
-  const wave=new Float64Array(texels.buffer);
+  // Integer phase indices repeat after N texels. Borrow the first
+  // row's worth of doubles from the still-empty output buffer.
+  const wave=new Float64Array(texels.buffer,0,N);
   let seed=93;
   for(let j=0;j<39;j++){
     seed=Math.imul(seed,1664525)+1013904223>>>0;
     const m=(seed%67)+4,n=(seed>>12)%34-10,phase=(seed%10)*.9;
-    const lo=(N-1)*Math.min(0,n),hi=(N-1)*(m+Math.max(0,n));
     const norm=Math.sqrt(m*m+n*n);
-    for(let q=lo;q<=hi;q++)wave[q-lo]=Math.sin(q*2*Math.PI/N+phase)/norm;
+    for(let q=0;q<N;q++)wave[q]=Math.sin(q*2*Math.PI/N+phase)/norm;
     for(let y=0;y<N;y++){
-      let q=y*n-lo;
-      for(let i=y*N,end=i+N;i<end;i++,q+=m)field[i]+=wave[q];
+      let q=y*n;
+      for(let i=y*N,end=i+N;i<end;i++,q+=m)field[i]+=wave[q&(N-1)];
     }
   }
   const byte=v=>T.MathUtils.clamp(128+v*1060,0,255);
@@ -28,7 +27,20 @@ function rippleField() {
     const i=x+N*y;
     texels[i*4]=byte(field[(x+1)%N+y*N]-field[i]);
     texels[i*4+1]=byte(field[(y+1)%N*N+x]-field[i]);
-    texels[i*4+2]=byte(field[i]*.45);texels[i*4+3]=255;
+    texels[i*4+2]=byte(field[i]*.45);texels[i*4+3]=0;
+  }
+  // Suspended bubbles need their own footprint. Reuse alpha, independent
+  // of the wind-aligned height derivatives. Wrap even the edge clusters.
+  const sample=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)>>>8)/16777216;
+  for(let j=0;j<5700;j++){
+    const x=sample()*N,y=sample()*N,r=.72+sample()**3*1.87;
+    const strength=147+108*sample(),r2=r*r;
+    for(let a=Math.ceil(y-r);a<=y+r;a++)for(let b=Math.ceil(x-r);b<=x+r;b++){
+      const q=((a-y)**2+(b-x)**2)/r2;
+      if(q>1)continue;
+      const k=4*((a&(N-1))*N+(b&(N-1)))+3;
+      texels[k]=Math.max(texels[k],strength*Math.min(1,(1-q)*2.7)*(.69+.47*q));
+    }
   }
   const map=new T.DataTexture(texels,N,N);
   map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=4;
@@ -523,10 +535,12 @@ export function makeTide(quality, sun, tint) {
   }
   const wash=smoothstep(0,.19,bottom.add(swell.mul(.036))).oneMinus().mul(edge);
   const fleck=smoothstep(.63,.9,r2.z.mul(.72).add(r3.z.mul(.28)));
-  const tiny=texture(tile,p.mul(1.16).add(r3.xy.mul(.042)).sub(vec2(.127,.046).mul(t)));
-  const foam=smoothstep(.48,.78,tiny.r.mul(.54).add(tiny.g.mul(.23)).add(r3.r.mul(.23)));
-  const bubbles=foam.mul(.64).add(.048).mul(shade.mul(-.61).add(1));
-  const entrained=smoothstep(.43,.79,tiny.r.mul(.37).add(tiny.g.mul(.31)).add(r3.b.mul(.32)))
+  // Carry aerated patches with the current. Larger fragments survive
+  // under the bow, while the finer ones drift across their boundaries.
+  const tiny=texture(tile,p.mul(.924).add(r3.xy.mul(.006)).sub(vec2(.087,.034).mul(t)));
+  const foam=tiny.a.mul(.78).add(r3.a.mul(.42)).mul(r2.a.mul(.7).add(.84));
+  const bubbles=foam.add(.048).mul(shade.mul(-.61).add(1));
+  const entrained=foam.mul(1.12).add(.067)
     .mul(spindrift).mul(shade.mul(-.44).add(1));
   const foot=smoothstep(.87,.997,edge.add(wave.x.mul(.057)).add(r2.z.sub(.5).mul(.029)));
   color.colorNode=mix(refracted,reflected,reflection).mul(foot.mul(-.42).add(1))

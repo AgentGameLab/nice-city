@@ -18,6 +18,27 @@ const builders={quay:buildQuay,bridge:buildBridge,relic:buildRelic,basin:buildRe
   grove:buildBotany,garden:buildBotany,crag:buildBotany,
   lodge:buildArchitecture,house:buildArchitecture,spire:buildArchitecture};
 
+test('sails share only the weave and retire it after the last boat',()=>{
+  const three={...T};
+  const sail=seed=>buildBoat(three,{kind:'boat',seed,tint:'#854032'},surface).getObjectByName('boat-linen');
+  const a=sail(121),b=sail(133),map=a.material.map;
+  assert.equal(b.material.map,map);
+  assert.notEqual(a.material,b.material);
+  assert.notEqual(a.geometry,b.geometry);
+  let releases=0;
+  map.addEventListener('dispose',()=>releases++);
+  a.material.dispose();
+  a.material.dispose();
+  assert.equal(releases,0);
+  assert.equal(b.material.map,map);
+  b.material.dispose();
+  assert.equal(releases,1);
+  const c=sail(121);
+  assert.notEqual(c.material.map,map);
+  assert.deepEqual(c.material.map.image.data,map.image.data);
+  c.material.dispose();
+});
+
 test('second-edition furniture is portable and does not rewrite legacy poses or parcels',()=>{
   const next=dressFurniture(harborLots());
   const current=[...next.values()].flatMap(l=>l.ops.map(o=>o.node));

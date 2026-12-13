@@ -258,7 +258,12 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
         const distance = scenePass.getViewZNode().negate();
         const aoWeight = float(preset.tier === 'high' ? 0.93 : 0.78)
           .mul(float(1).sub(smoothstep(9, 33, distance)));
-        const aoColorFactor = mix(vec3(1.0), shadowTint, aoWeight);
+        // Contact occlusion describes the skylight part of a surface.
+        // In a linear HDR frame it cannot extinguish an entire luminous
+        // volume just because a mortar seam lies behind the flame.
+        const bounceShare = currentLook.coastal
+          ? float(.24).div(max(luminance(hdr.rgb), .24)) : float(1);
+        const aoColorFactor = mix(vec3(1.0), shadowTint, aoWeight.mul(bounceShare));
         hdr = vec4(hdr.rgb.mul(aoColorFactor), hdr.a);
         if(currentLook.coastal && preset.tier==='high')hdr=diffuseReturn(camera,scenePass,hdr);
         // Integrate occlusion and bounce before the lens. Otherwise sharp
