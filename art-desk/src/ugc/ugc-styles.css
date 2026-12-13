@@ -3638,6 +3638,11 @@ body[data-play-active=true] #stage .nc-machine-bar:not([hidden]) {
 body:is(.nc-drawer-open,.nc-wardrobe-open,.nc-guestbook-open) .mb-harbor,
 #stage:has(.life-panel:not([hidden])) .mb-harbor { display:none }
 .mb-harbor aside { margin-top:6px; pointer-events:none; font-size:12px }
+.mb-harbor [data-action=board] b { display:inline-block; margin-right:7px; line-height:1; font-size:16px }
+.mb-harbor aside+aside { color:#ffe194 }
+.nc-machine-bar[data-instrument=organ] [data-contribution] small {
+  display:block; color:#fff4da; font-size:11px; line-height:1.2; margin:2px auto;
+}
 .mb-harbor aside b { display:inline-grid; place-items:center; height:18px; width:18px; color:#ffda8a; font-size:16px; line-height:1 }
 .mb-harbor summary, .mb-harbor details>div, .mb-harbor nav, .mb-harbor aside {
   display:flex; align-items:center; gap:9px;

@@ -67,6 +67,11 @@ export function mountMachines({ nodes, slug, player, focus, revision, authentica
       if (event===item.chorus?.event) {
         button.dataset.contribution='true';
         button.textContent+='  '+item.chorus.count+' / '+item.chorus.goal;
+        if(item.nodeId==='moon_organ' && bar.dataset.instrument==='organ'){
+          const target=document.createElement('small');
+          target.textContent=msg(getLang(),'mb-work-harbor-lantern');
+          button.prepend(target);
+        }
       }
       button.addEventListener('click', () => act(item, event));
       bar.append(button);

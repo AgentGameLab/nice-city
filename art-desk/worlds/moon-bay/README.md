@@ -24,6 +24,8 @@ node art-desk/tools/world-template.mjs verify http://127.0.0.1:18772 ./bay.json 
 
 ## External tools
 
+Use the template ID explicitly. The CLI default is the original city. The local harbor quay spans y=0 to 4 m, with the mean waterline at y=1.4 m. Check your personal land and grants before changing any example. The island bearing points to the centre of `p_2_-1`. Walk around the north edge of the channel to approach its west side. The boarding arrow points to the skiff even after you turn away from the water.
+
 Use your trusted checkout or review and place `/moon-bay-recipe.mjs`, `/harbor-recipe.mjs` and `/wishdesk-contract.mjs` side by side. A replacement producer can emit the same versioned operations in any language. Example local preflight for a fresh scene:
 
 ```js
