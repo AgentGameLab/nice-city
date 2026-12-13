@@ -107,6 +107,9 @@ export function localLamps(T,group,individual) {
   const room=!individual&&(group.name==='lodge'||group.name==='tideway');
   const map=room?lampDepth(T,group.children,sockets):null;
   let users=0,ambient=vec3(0);
+  const {normalView,positionViewDirection,modelNormalMatrix,materialRoughness,specularColorBlended}=T.TSL;
+  const highlights=[];
+  const polished=room&&normalView&&positionViewDirection&&modelNormalMatrix&&materialRoughness&&specularColorBlended;
   for(const s of sockets){
     if(map)s.fixedShadow=true;
     const colour=new T.Color(s.color);
@@ -119,7 +122,26 @@ export function localLamps(T,group,individual) {
     const cosine=dot(normalLocal,delta).div(dd.add(.003).sqrt()).clamp(0,1);
     const visibility=map?lampVisibility(T,map,origin,s,sockets.indexOf(s)):1;
     const irradiance=falloff.mul(cosine).mul(gain).mul(visibility).div(dd.add(.082)).mul((map?1.19:.84)/Math.PI);
-    ambient=ambient.add(vec3(colour.r,colour.g,colour.b).mul(irradiance));
+    const tint=vec3(colour.r,colour.g,colour.b);
+    ambient=ambient.add(tint.mul(irradiance));
+    if(polished){
+      // A shaded socket still has a finite extent in a polished surface.
+      // Broaden the GGX lobe by the source's angular radius and use the
+      // same per-texel visibility as the diffuse term, including the bezel.
+      const n=normalView,v=positionViewDirection,l=modelNormalMatrix.mul(delta).normalize();
+      const h=l.add(v).normalize();
+      const nl=n.dot(l).clamp(0,1),nv=n.dot(v).clamp(.025,1);
+      const nh=n.dot(h).clamp(0,1),vh=v.dot(h).clamp(0,1);
+      const a=materialRoughness.clamp(.11,1).pow2();
+      const radius=s.firebox?.15:s.near ? .038 : .071;
+      const aa=a.pow2().add(dd.add(.024).reciprocal().mul(.25*radius*radius)).min(1);
+      const distribution=aa.div(nh.pow2().mul(aa.sub(1)).add(1).pow2().max(.000001));
+      const smith=nl.mul(nv.mul(a.oneMinus()).add(a)).add(nv.mul(nl.mul(a.oneMinus()).add(a)));
+      const f=specularColorBlended.add(specularColorBlended.oneMinus().mul(vh.oneMinus().pow(5)));
+      const intensity=gain.mul(falloff).mul(visibility).mul(nl).div(dd.add(.039));
+      // The light pool already contributes part of the direct reflection.
+      highlights.push(tint.mul(f).mul(distribution).mul(intensity).div(smith.max(.02)).mul(.84/(2*Math.PI)));
+    }
   }
   for(const mesh of group.children){
     const m=mesh.material;
@@ -133,7 +155,11 @@ export function localLamps(T,group,individual) {
       m.addEventListener('dispose',release);
     }
     const irradiance=m.userData.wrap?ambient.add(m.userData.wrap.mul(ambient)):ambient;
-    m.emissiveNode=materialEmissive.add(diffuseColor.rgb.mul(irradiance));
+    let radiance=materialEmissive.add(diffuseColor.rgb.mul(irradiance));
+    if(m.metalness>.48||mesh.name==='lodge-glaze'){
+      for(const specular of highlights)radiance=radiance.add(specular);
+    }
+    m.emissiveNode=radiance;
   }
   if(map&&!users)map.dispose();
 }

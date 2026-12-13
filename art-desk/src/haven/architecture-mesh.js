@@ -187,7 +187,15 @@ export function workshopMesh(T, h, surface) {
     }
     if(!uvAt && slot==='wall') {
       const [x,y,z]=cross(u,sub(points[2],p0));
-      if(Math.hypot(x,z)>Math.abs(y)) uvAt=([a,b,d])=>[(a*z-d*x)/Math.hypot(x,z)+season,b];
+      if(Math.hypot(x,z)>Math.abs(y)) {
+        // Map in the workshop frame. A translated bay must still move
+        // across the coat even if its own local points start at zero.
+        const nx=x*c+z*s,nz=z*c-x*s,wall=Math.hypot(nx,nz);
+        uvAt=p=>{
+          const [a,b,d]=place(p);
+          return [(a*nz-d*nx)/wall+season,b+season*.81];
+        };
+      }
     }
     if(!uvAt && (slot==='stone'||slot==='ashlar')) {
       const [nx,ny,nz]=cross(u,sub(points[2],p0)),lateral=Math.hypot(nx,nz);
@@ -379,8 +387,9 @@ export function workshopMesh(T, h, surface) {
       }
     }
     if (cap) {
-      face(slot,shade,rings[0].slice().reverse());
-      face(slot,shade,rings.at(-1));
+      // A shoulder seated in a second component has only one free end.
+      if(cap!=='lip')face(slot,shade,rings[0].slice().reverse());
+      if(cap!=='foot')face(slot,shade,rings.at(-1));
     }
   }
 

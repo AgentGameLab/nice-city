@@ -82,15 +82,18 @@ function lampRail(T,h,surface,m,sources){
     const paint=['#625b40',patina,'#845638','#a27a46','#426362','#567670','#714d33'][i];
     m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],22,angle,false,true);
     m.turn('brass',paint,x,crown,z,[[-.012,.098,.42],[-.004,lip,salt],[.005,lip],[.028*k,lip*(i%2?.89:.71)],[.059*k,.032]],30,angle,false,true);
-    m.turn('brass',gilding,x,crown,z,[[.054*k,.029],[.076*k,.033],[.099*k,.011]],14);
+    m.turn('brass',gilding,x,crown,z,[[.054*k,.029],[.076*k,.033],[.099*k,.011]],14,0,'lip',true);
     for(const side of BOTH){
       const dx=.108*side*Math.cos(twist),dz=.108*side*Math.sin(twist);
       m.beam('brass',bronze,[x+dx,y-.104,z+dz],[x+dx,crown,z+dz],.016,.017);
     }
     const port=luminous(T,h,surface,'organ-port-'+i,({turn})=>{
-      const waist=i%2?.092:.102;
-      turn('lit',1,x,y,z,[[-.091,.081,.17],[-.059,.1,.63],[-.024,waist],[0,.106],
-        [.017*k,.094,1.17],[.065*k,waist,.64],[.097*k,.082,.17]],24,0,false,true);
+      // Each opal lens has a continuous swell from its socket to the
+      // rolled lip. Offsets and blown radii belong to the individual piece.
+      const swell=.104+.0041*Math.cos(3.37*i+.71);
+      const middle=.012*Math.sin(4.29*i);
+      turn('lit',1,x,y,z,[[-.091,.081,.21],[-.071,.094,.5],[-.038,swell*.978,.83],
+        [middle,swell,1],[.032*k,swell*.989,1.12],[.068*k,swell*.947,.71],[.097*k,.083,.21]],25,angle,false,true);
     });
     opalGlass(T,port,y+.026*Math.cos(i*8.91),18/k,{x,z,twist});
     ports.push(port);

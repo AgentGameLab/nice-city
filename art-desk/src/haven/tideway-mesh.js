@@ -147,12 +147,12 @@ function lantern(m,x,y,z,style='quay') {
   const metal=hood?'#47604f':cabin?'#987147':oil?'#c28444':dark;
   const r=cabin?.078:hood?.135:oil?.096:.115;
   const tone=oil?[7.24,2.902,.63]:cabin?[1.62,.83,.38]:hood?[1.19,.69,.283]:[2.15,1.02,.372];
-  turn('brass',metal,x,y,z,[[0,r*.89],[.071,r*1.29],[.085,r*1.28],[.109,r*.52]],cabin||oil?24:16);
+  turn('brass',metal,x,y,z,[[0,r*.89],[.071,r*1.29],[.085,r*1.28],[.109,r*.52]],cabin||oil?26:19,0,'lip',true);
   const cover=cabin?[[.32,.091],[.339,.146],[.365,.146],[.387,.072],[.453,.047]]:
     hood?[[.347,.169],[.375,.223],[.421,.124],[.469,.083],[.511,.019]]:
     oil?[[.317,.087],[.34,.184],[.374,.129],[.415,.068],[.507,.027]]:
     [[.341,.106],[.359,.148],[.381,.148],[.458,.061],[.507,.034]];
-  turn('brass',metal,x,y,z,cover,cabin?32:oil?28:22,.171*x,true,true);
+  turn('brass',metal,x,y,z,cover,cabin?39:oil?32:26,.171*x,true,true);
   const heat=.84+.18*Math.sin(x*4.37+y*9.37+z*7.21);
   const wick=hood?.239:oil?.224:.178;
   turn('lit',tone.map(v=>v*heat),x,y,z,[[.088,r*.768,.11],[.133,r,.35],
@@ -198,7 +198,7 @@ function landings(m){
       mooringEye(m);
       box('brass',copper,0,3.997,0,.307,.084,.316,.022);
       box('wood',.92,0,4.111,0,.368,.098,.371,.017);
-      turn('brass',dark,0,4.158,0,[[0,.19],[.049,.163],[.073,.133]],12);
+      turn('brass',dark,0,4.158,0,[[0,.19],[.049,.163],[.073,.133]],22,0,false,true);
       lantern(m,0,4.229,0,side*end>0?'quay':'sconce');
     });
     m.lights.push({x,y:4.43,z,color:'#ffc277',intensity:2.35,distance:3.7,dayGain:.045});
@@ -250,10 +250,15 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   const rings=profile.map(([v,u],j)=>{
     const [a,b]=profile[Math.max(0,j-1)],[c,d]=profile[Math.min(j+1,profile.length-1)];
     const ny=(b-d)*r,nx=(c-a)*h,len=Math.hypot(nx,ny);
-    const n=profile[j][2]+(j===3||j===5||j===7?3:0)+(j>1&&j<9?(pear?5:2):0);
+    const n=profile[j][2]+(j===3||j===5||j===7?3:0)+(j>1&&j<9?(pear?6:kind===2?8:1):0);
     return Array.from({length:n},(_,i)=>{
-      const t=i*TAU/n,w=u*r*(1+.018*Math.cos(5*t+angle)+.021*Math.sin(t*2+v*3.7));
-      const p=rotate(w*Math.cos(t),h*v,w*Math.sin(t));
+      // Lopsided growth is strongest around the calyx. Keep the foot
+      // and the stem centred, and give each crown its own five lobes.
+      const t=i*TAU/n, crown=Math.max(0,v-.47)*1.87;
+      const fluting=Math.cos(5*t+angle+.457*v);
+      const w=u*r*(1+(.013+crown*.035)*fluting+.026*Math.sin(t*2+v*3.7));
+      const split=(pear?.009:.028)*crown**2*(fluting+.48*Math.sin(3*t+seed));
+      const p=rotate(w*Math.cos(t)+.036*r*Math.sin(v*3.14+angle),h*(v+split),w*Math.sin(t));
       const normal=rotate(nx*Math.cos(t)/len,ny/len,nx*Math.sin(t)/len);
       const shade=(.48+.56*Math.min(1,v*1.84))*(j===profile.length-1?.46:1);
       const ripe=.54+.36*Math.cos(angle+t)+.11*Math.sin(i*1.86+seed);
@@ -287,8 +292,10 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   m.face('pottery',tone,rings[0].map(q=>place(q.p)));
   m.face('pottery','#713f20',rings.at(-1).map(q=>place(q.p)).reverse());
   const P=(...a)=>place(rotate(...a));
-  const tip=P(.011*offset,h+.026,0);
-  m.beam('wood',.44,P(0,h*(pear?.953:.823),0),tip,.007);
+  const tip=P(.016*offset,h+.018+.009*dx,.008*dz);
+  const crook=P(.004*dx,h+.002,-.003*dz);
+  m.beam('wood',.39,P(.003*dx,h*(pear?.953:.811),.002*dz),crook,.008);
+  m.beam('wood',.65,crook,tip,.005);
   if(!withLeaf)return foot;
   // A bent midrib catches the counter light while the two laminae
   // curl away. The stem and narrow tip remain shared on both sides.
@@ -351,7 +358,7 @@ function fruitTray(m,x,kind,bay) {
     ['#ada04a','#c8a045','#9f9a4e','#c4b163'],
     ['#9c432f','#ac5230','#812d29','#ad593d'],
   ][kind];
-  const missing=[[2,6,10,11],[0,3,4,5,8,9,10],[0,1,4,5,9,11],[1,4,5,7,8,9,11],[1,3,6,7,8,10,11],[0,1,4,5,6,8]];
+  const missing=[[2,6,10,11],[0,1,3,4,5,8,9,10],[0,1,4,5,7,9,11],[1,4,5,7,8,9,11],[1,3,4,6,7,8,10,11],[0,1,4,5,6,8]];
   const gaps=missing[kind+(bay>0?3:0)];
   for(const side of BOTH) {
     box('wood',.89,x,2.314,-.51+.268*side,.915,.1,.036,.006,.69);
@@ -431,9 +438,9 @@ function arcade(m) {
       }
       // Oak boards close the underside of the upper shop. Lift each end
       // onto a ledger so the rear of the vault has no exposed stone seams.
-      for(let j=0;j<13;j++){
-        const z=-.321-j*.151;
-        box('wood',.61+.11*Math.sin(j*9.237+x),x,3.662,z,3.872,.091,.147);
+      for(let j=0;j<9;j++){
+        const z=-.3545-j*.218;
+        box('wood',.61+.11*Math.sin(j*9.237+x),x,3.662,z,3.872,.091,.214);
       }
       for(const dx of [-1.551,-.677,.677,1.551]) {
         box('wood',.71,x+dx,3.535,-1.237,.135,.183,2.101,.018);
@@ -502,7 +509,7 @@ function arcade(m) {
           }
           // The foot sits flush on a continuous shelf. Keep the interior
           // of the vessel closed without the coincident lower cap.
-          const sides=row===1?30:25,angle=u*.711;
+          const sides=row===1?30:23,angle=u*.711;
           turn(finish,color,u,y+.049,z,lip,sides,angle,false,true);
           const [rise,radius]=lip.at(-1);
           m.face(finish,color,Array.from({length:sides},(_,i)=>{
@@ -545,7 +552,7 @@ function arcade(m) {
       }
       box('wood',.81,x,1.775,-.53,3.18,.787,.77,.024);
       for(const dx of [-1.495,-.763,-.041,.698,1.495]) {
-        box('wood',.82,x+dx,1.754,-.125,.068,.741,.041,Math.abs(dx)<1?.003:0);
+        box('wood',.82,x+dx,1.754,-.125,.068,.741,.041,dx===-.041?.003:0);
         for(const y of [1.474,2.036])box('brass',dark,x+dx,y,-.102,.022,.022,.013);
       }
       box('plank',1,x,2.18,-.53,3.28,.093,.94,.017);
@@ -564,7 +571,7 @@ function arcade(m) {
     // Full-width ledger ties the outer knees into masonry above the arches.
     box('wood',.63,0,3.772,.395,8.61,.216,.27,.019);
     for(const u of [-4.21,-2.665,0,2.665,4.21]){
-      for(const z of [.526,-4.107])box('wood',.68,u,5.384,z,.188,2.59,.188,.02);
+      for(const z of [.526,-4.107])box('wood',.68,u,5.384,z,.188,2.59,.188,z>0?.02:0);
       beam('wood',.72,[u,3.698,.449],[u,3.975,.868],.135,.135,.026);
       box('wood',.97,u,4.057,.51,.219,.229,.933,.026);
     }
@@ -630,7 +637,7 @@ function arcade(m) {
 function skiff(T,h,surface){
   const m=workshopMesh(T,{...h,kind:'ferry'},surface);
   const {box,face,beam}=m;
-  const count=48,railSamples=76;
+  const count=53,railSamples=83;
   const section=(j,i,inner=0)=>{
     const param=j*2/count-1;
     const t=param*(1.253-.253*param*param), flare=1-.91*Math.pow(Math.abs(t),2.45);
@@ -756,19 +763,19 @@ function skiff(T,h,surface){
   // while the boat is guided between the two iron rings on shore.
   box('wood',.83,.618,.414,0,.326,.081,.257,.013);
   m.turn('brass',copper,.641,.449,0,[[0,.112],[.025,.11],[.04,.073],
-    [.079,.073],[.092,.114],[.113,.113]],24);
-  m.turn('brass',dark,.641,.562,0,[[0,.046],[.022,.046]],8);
+    [.079,.073],[.092,.114],[.113,.113]],36,0,'lip',true);
+  m.turn('brass',dark,.641,.562,0,[[0,.046],[.022,.046]],16,0,'lip');
   lantern(m,0,.598,1.381,'skiff');
   return m.finish();
 }
 
 function towline(T,surface){
-  const g=new T.BufferGeometry(),steps=23,sides=6;
+  const g=new T.BufferGeometry(),span=15,turn=11,steps=span+turn+3,sides=5;
   const index=[],uv=[],color=[];
   for(const side of BOTH)for(let j=0;j<=steps;j++)for(let i=0;i<=sides;i++){
     const k=uv.length/2;
     uv.push(j*.112,i*.025);
-    const fade=.72+.25*Math.cos(i*3.12);
+    const fade=.71+.217*Math.cos(2*TAU*i/sides+1.36*j);
     color.push(.58*fade,.4*fade,.23*fade);
     if(i&&j)index.push(k-sides-2,k-1,k,k-sides-2,k,k-sides-1);
   }
@@ -788,7 +795,10 @@ function towline(T,surface){
     let k=0;
     for(const side of BOTH){
       fair.set(.722,.509,side*.043).applyMatrix4(boat.matrix);
-      end.set(1.86,3.851,side*6.246);
+      // Pass the bight through the eye beside its inboard shank.
+      // Tube centre clearance covers both timber tar and the rope radius.
+      const eyeX=1.721,eyeZ=6.246,eyeR=.039;
+      end.set(eyeX+eyeR,3.687,side*eyeZ);
       delta.subVectors(end,fair);
       const length=delta.length();
       const relief=motion*(.009*Math.sin(t*1.53+1.8*side)+.006*Math.cos(t*2.46+.34*length));
@@ -801,8 +811,8 @@ function towline(T,surface){
       const limit=.25*(Math.sqrt(a)+Math.sqrt(b))**2;
       const bow=Math.min(limit,length*(.042-.022*surge*side+relief)+Math.min(.074,.01*length));
       v.set(delta.z,0,-delta.x).normalize();
-      for(let j=0;j<=steps;j++){
-        const fraction=j/steps;
+      for(let j=0;j<span;j++){
+        const fraction=j/span;
         const lift=motion*Math.min(.048,.094*limit)*Math.sin(4.21*t-length*.98*fraction+side)*Math.sin(fraction*Math.PI);
         const h=4*bow*fraction*(1-fraction)+lift;
         const flutter=motion*.071*Math.sin(t*2.11-length*.51*fraction)*Math.sin(Math.PI*fraction);
@@ -811,6 +821,21 @@ function towline(T,surface){
           const a=i*TAU/sides,x=.016*Math.sin(a)+flutter,y=.016*Math.cos(a);
           p.setXYZ(k++,fair.x+fraction*delta.x+x*v.x+y*w.x,
             fair.y+fraction*delta.y-h+y*w.y,fair.z+fraction*delta.z+x*v.z+y*w.z);
+        }
+      }
+      // Turn around the metal and double the end back down through
+      // the aperture. Both ends of the line belong to this same mesh.
+      for(let j=0;j<=steps-span;j++){
+        const a=TAU*Math.min(turn,j)/turn,ca=Math.cos(a),sa=Math.sin(a);
+        const tail=Math.max(0,j-turn);
+        const cx=eyeX+eyeR*ca+.012*tail;
+        const cy=end.y-.045*Math.min(1,j/turn)-.029*tail*tail;
+        const cz=eyeZ+eyeR*sa+.043*tail-.011*tail*tail;
+        for(let i=0;i<=sides;i++){
+          const phi=TAU*i/sides, radius=.016-tail*.00084;
+          const u=radius*Math.sin(phi),h=radius*Math.cos(phi);
+          const droop=Math.atan(tail*2.11);
+          p.setXYZ(k++,cx+side*ca*u,cy+h*Math.cos(droop),side*cz+sa*u+side*h*Math.sin(droop));
         }
       }
     }

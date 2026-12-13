@@ -21,7 +21,9 @@ export function paveSlip(m,damp,streetY) {
   };
   function course(low,high,row) {
     const mid=(low+high)*.5, onSlip=Math.abs(mid)>3;
-    const count=(onSlip?6:5)+(row%2);
+    // Long, through-bonded slabs at the short transition courses.
+    // No change to the measured grade breaks or the clear keel width.
+    const count=(onSlip&&high-low>.35?5:4)+(row%2);
     const span=Array.from({length:count},()=>rand(.52,1.51));
     const scale=2*width/span.reduce((a,b)=>a+b,0);
     const cut=[-width];

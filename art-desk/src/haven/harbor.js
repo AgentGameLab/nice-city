@@ -427,7 +427,7 @@ function cutGlass(T,geometry,params){
     // jewel. The reflected exit is in the rotating crystal frame.
     const direction=modelWorldMatrix.mul(vec4(ray,0)).xyz.normalize();
     const hemisphere=direction.y.mul(.5).add(.5);
-    const ambient=chamber?T.TSL.cubeTexture(chamber,direction).rgb:
+    const ambient=chamber?T.TSL.cubeTexture(chamber,direction).level(path.mul(3.8).add(1.03).min(3.6)).rgb:
       mix(vec3(.015,.009,.003),vec3(.316,.412,.484),hemisphere.pow(2.1));
     return mix(ambient,through,valid).mul(att);
   })();
@@ -448,14 +448,14 @@ export function buildRelic(T,h,surface) {
     turn('lit',[.21,1.52,1.5],0,0,0,[[.91,.26],[.925,.26]],24);
     return m.finish();
   }
-  turn('grit',.85,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],48,0,true,true);
-  turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],48);
-  turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],40);
+  turn('grit',.85,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],74,0,'foot',true);
+  turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],81,0,true,true);
+  turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],52,0,'lip',true);
   // Both axles bottom out in the central flanged bearing, clear of the
   // swept rim. The onyx point seats below the moving leaf pivots.
   turn('brass',bronze,0,0,0,[[.831,.103],[.849,.104],[.866,.055],[.881,.041],
     [.988,.03],[1.02,.058],[1.033,.074],[1.069,.065],[1.099,.086],
-    [1.148,.095],[1.154,.094],[1.154,.071],[1.04,.012]],20,0,true,true);
+    [1.148,.095],[1.154,.094],[1.154,.071],[1.04,.012]],17,0,false,true);
   // The outer race sits on a shouldered collar. The three meridians
   // emerge from this rotating bronze seat clear of the enamel dial.
   turn('brass',bronze,0,0,0,[[.852,.054,.42],[.868,.092,.81],[.882,.098,1.12],
@@ -463,7 +463,7 @@ export function buildRelic(T,h,surface) {
   turn('brass',gilt,0,0,0,[[.947,.038],[.961,.038]],18,0,false);
   for(let i=0;i<16;i++){
     const a=i*2.39996323;
-    turn('brass',i%3?gilt:'#64726a',.091*Math.cos(a),1.152,.091*Math.sin(a),[[0,.011],[.014,.009]],5,a);
+    turn('brass',i%3?gilt:'#64726a',.091*Math.cos(a),1.152,.091*Math.sin(a),[[0,.011],[.014,.009]],4,a,'lip');
   }
   // Scribed scale follows the turned rim. The teeth and minute marks stay
   // on the same moving brass mesh so they remain registered as it rotates.
@@ -499,13 +499,13 @@ export function buildRelic(T,h,surface) {
     thickness:.171,ior:1.62,attenuationDistance:.314,clearcoat:.16,
     emissiveIntensity:.031,side:T.FrontSide,
   });
-  const heart=new T.Mesh(new T.IcosahedronGeometry(.021,1),new T.MeshStandardMaterial({metalness:.76,roughness:.246,emissiveIntensity:.25}));
+  const heart=new T.Mesh(new T.IcosahedronGeometry(.021,0),new T.MeshStandardMaterial({metalness:.76,roughness:.246,emissiveIntensity:.25}));
   heart.scale.set(1.16,2.23,1.324);
   root.add(heart);
   const gears=root.children.find(c=>c.name==='relic-brass');
   burnish(T,gears);
   for(let j=0;j<3;j++) {
-    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,7,67),
+    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,6,65),
       new T.MeshStandardMaterial({color:j===1?bronze:gilt,roughness:.285,metalness:.79}));
     ring.position.y=1.395;
     ring.rotation.y=j*TAU/6;

@@ -149,7 +149,7 @@ function lantern(m,x,y,z,intensity) {
 
 function doorPull(m,x,side) {
   // A cast loop, worn bright on the lower grip and held by a folded strap.
-  const samples=28, section=6;
+  const samples=25, section=6;
   const point=(i,j)=>{
     const a=i*TAU/samples,b=j*TAU/section, u=Math.cos(a),v=Math.sin(a);
     const thick=.014-.003*v;
@@ -230,7 +230,7 @@ function openDoors(m) {
 function wovenRunner(m) {
   const {face,box,rand}=m;
   const z0=-1.048,z1=z0+3.55;
-  const nx=21,nz=41;
+  const nx=17,nz=33;
   const point=(u,v)=>{
     const x=u*1.73-.865,z=z0+v*3.55;
     const crease=.044*Math.exp(-((z-1.92+.62*x)**2)/.012)*u**4;
@@ -374,17 +374,20 @@ function deskPlank(m,z,dye) {
 
 function chart(m) {
   const {at,beam,face,turn,rand}=m;
-  const gold='#c39259';
+  const gold='#dfae6e';
   at(chartX,.99614,chartZ,chartYaw,()=>{
     for(const side of BOTH) rolledEdge(m,side,side<0?.019:.034);
     // Brass bezel with a stepped lip, a chased lid, a pin hinge and a thin
     // balanced needle, rather than a bar standing proud of the dial.
     turn('brass',gold,.115,.007,.16,[[0,.102,.46],[.004,.107,.92],[.009,.111],[.029,.111,.72],
       [.033,.113,1.11],[.038,.111],[.04,.105,.63],[.048,.105],[.05,.101,1.3],
-      [.05,.093,.87],[.035,.093,.5]],68,0,false,true);
-    turn('glaze','#d8c294',.115,.038,.16,[[0,.094,.37],[.007,.094]],71);
+      [.05,.093,.87],[.035,.093,.5]],94,0,false,true);
+    turn('glaze','#d8c294',.115,.038,.16,[[0,.094,.37],[.007,.094]],76,0,'lip');
     // A shallow, clear cover above the balanced needle.
-    turn('glass','#e1eaec',.115,.054,.16,[[0,.093,.2],[.004,.092,.71],[.014,.01,.91]],48,0,false,true);
+    // The previous chimney had a central hole above the bearing. Close
+    // it with a clear crown that seats inside the metal rebate all round.
+    turn('glass','#e8f1ed',.115,.055,.16,[[0,.094,.34],[.005,.0925,.71],
+      [.012,.042,.9],[.013,.002,.89]],77,0,'lip',true);
     for(let j=0;j<96;j++) {
       const a=j*TAU/96,w=j%4?.007:.019;
       const p=(d,t)=>[.115+Math.sin(t)*d,.0455,.16+Math.cos(t)*d];
@@ -402,7 +405,7 @@ function chart(m) {
     const mark=(a,r,z)=>[.115+Math.cos(a)*r,.142+Math.sin(a)*r,z];
     const rim=[[.078,.056,.5],[.082,.059,1.21],[.085,.059,.88],[.086,.057,.47],
       [.09,.057,1.06],[.093,.055,.68],[.093,.047,.61],[.09,.042,.86],[.076,.04,.79]];
-    const rimSteps=75;
+    const rimSteps=91;
     for(let k=1;k<rim.length;k++) {
       const [r,z,f]=rim[k-1],[q,w,g]=rim[k];
       for(let j=0;j<rimSteps;j++) {
@@ -426,8 +429,8 @@ function chart(m) {
         face('brass','#bd8243',[p(a,0),tip,p(a+.38,.012)]);
       }
     }
-    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],45);
-    turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.013,.015],[.018,.011]],31);
+    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],29,0,'lip',true);
+    turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.002,.014],[.009,.015],[.015,.014],[.018,.011]],34,0,true,true);
     for(const x of [-.241,.046]) {
       const a=[x,.0112,.181],b=[-.157,.0112,.288];
       const q=a.map((v,i)=>v+(b[i]-v)*.23);
@@ -440,7 +443,7 @@ function chart(m) {
     const h=rand(.156,.313),x=-1.317+j*.179;
     turn('glaze',j%2?'#384943':'#6d3a22',x,1,-.313,
       [[0,.066,.44],[.019,.078,.68],[h*.33,.082],[h*.51,.08],[h*.61,.071],[h*.68,.055,.77],
-       [h*.73,.036],[h*.81,.03],[h,.029],[h+.008,.04],[h+.015,.04]],24);
+       [h*.73,.036],[h*.81,.03],[h,.029],[h+.008,.04],[h+.015,.04]],23,0,'lip');
     turn('wood',1.12,x,1+h,-.313,[[0,.022],[.046,.023],[.05,.021]],14);
     // Broken tide marks and pools of dried ink on this plank only. They stop
     // at the join, and are dark beneath the foot of the actual bottle.
@@ -564,9 +567,9 @@ function ledgers(m) {
       for(const s of BOTH) m.box('pottery',cover,0,s*(h/2-.003),0,w,.006,d,.002);
       // Each signature is the paper surface itself. No subpixel lines
       // floating over the page block when viewed at a grazing angle.
-      const signatures=Math.max(8,Math.floor(pages*716));
+      const signatures=Math.max(8,Math.floor(pages*683));
       const hash=i=>Math.sin(i*74.931+index*137.457+Math.sin(i*97.341));
-      const trim=(s,v,u)=>s*(edge+.00109*Math.sin(v*821+index)+.00072*Math.cos(v*2057+u)+.00233*Math.cos(v*53));
+      const trim=(s,v,u)=>s*(edge+.00109*Math.sin(v*821+index)+.00072*Math.cos(v*2057+u)+.0037*Math.cos(v*53+index)+.00113*Math.sin(u*3.81+v*133));
       const seam=k=>pages*(2*(k+(k>0&&k<signatures?.377*hash(k):0))/signatures-1);
       for(const s of BOTH) {
         const cut=(u,k)=>{
@@ -793,7 +796,7 @@ function hearth(m) {
     box('stone',.61,s*.783,.248,.251,.453,.132,.944,.01);
     box('pottery','#342822',s*.336,.306,.259,.053,.144,.563);
     turn('brass','#50433d',s*.336,.236,.526,[[0,.054,.38],[.016,.061],[.026,.058],
-      [.033,.043],[.189,.023],[.198,.039],[.209,.033],[.226,.042],[.252,.041],[.276,.022],[.282,.012]],23);
+      [.033,.043],[.189,.023],[.198,.039],[.209,.033],[.226,.042],[.252,.041],[.276,.022],[.282,.012]],31,0,'lip',true);
   }
   box('stone',.62,0,1.465,.211,1.959,.221,.902,.022);
   box('stone',.78,0,1.619,.233,2.025,.115,1.012,.023);
@@ -836,14 +839,17 @@ function hearth(m) {
     const section=(k,i)=>{
       const a=i*TAU/sides,u=(k+(k===knots||!k?0:.185*Math.sin(4.73*k+3*a+j)))/knots;
       const broken=Math.sin(3*a+.7*j)+.54*Math.cos(6*a+j*.671);
-      const x=u*(cross?.694:.918)-(cross?.33:.464)+.012*broken*(.24+.76*(2*u-1)**6);
+      const x=u*(cross?.694:.918)-(cross?.33:.464)+.026*broken*(.19+.77*(2*u-1)**6)
+        +(.054*Math.sin(5*a+seam)-.024*Math.cos(2*a+seam))*(u**8-(1-u)**6);
       const b=barkAngle(a,u);
       const knot=Math.exp(-((u-.213-.131*j)**2)*116)*Math.max(0,Math.cos(a-seam))**6;
       const split=Math.max(0,Math.sin(a*2.0+seam+.142*Math.cos(u*11+j)))**18;
       const r=(cross?.063:.078)*(.958+.103*Math.sin(a*3+j)+.17*knot-.18*split
         +.041*Math.cos(14.7*u+a*4+j)+.052*Math.sin(a*5-5*u+seam));
-      const lift=cross?.535+.081*u:.419+.012*u+.021*Math.sin(4.4*u+2*j);
-      return [x,lift+r*Math.sin(b),(cross?.152+.283*u:.084+j*.157+.021*u)+r*Math.cos(b)];
+      // Span the back and front billets. The high end used to clear
+      // the front log. Seat both ends at the wood-to-wood contact.
+      const lift=cross?.549-.018*u:.419+.012*u+.021*Math.sin(4.4*u+2*j);
+      return [x,lift+r*Math.sin(b),(cross?.106+.338*u:.084+j*.157+.021*u)+r*Math.cos(b)];
     };
     const bark=(k,i)=>{
       const a=i*TAU/sides, u=k/knots;
@@ -867,7 +873,8 @@ function hearth(m) {
           return [fleck+.76*glow,fleck+.072*glow,fleck*(1-.11*glow)];
         };
         m.curvedFace('wood',dye,[a,b,c,d],[bark(k,i),bark(k+1,i),bark(k+1,i+1),bark(k,i+1)],
-          [burn(k,i),burn(k+1,i),burn(k+1,i+1),burn(k,i+1)],([x,y,z])=>[x*2.71+j*1.347,(y+z)*1.56+j*.734]);
+          [burn(k,i),burn(k+1,i),burn(k+1,i+1),burn(k,i+1)],([x,y,z])=>[x*(1.19+j*.21)+j*1.347+.28*y,
+            (y-z*.44)*2.69+x*(.19+.084*j)+j*.734]);
       }
     }
     for(const k of [0,knots]) {
@@ -943,8 +950,8 @@ function cabinet(m) {
           const r=.091+.033*Math.cos(i*4.31+row);
           turn('glaze',colors[i],x,y,0,[[0,r*.74,.36],[.018,r*.83],[.056,r],[h*.55,r*.98],
             [h*.69,r*.92],[h*.77,r*.76],[h*.83,r*.48],[h*.88,.038],[h-.017,.038],
-            [h-.012,.046],[h,.045]],15);
-          turn('wood',1.09,x,y+h,0,[[0,.032],[.019,.036],[.023,.033]],9);
+            [h-.012,.046],[h,.045]],15,0,'lip');
+          turn('wood',1.09,x,y+h,0,[[0,.032],[.019,.036],[.023,.033]],8,0,'lip');
         }
       } else {
         let x=x0;
@@ -996,7 +1003,8 @@ export function furnishWorkshop(m) {
       .52+Math.max(0,Math.abs(x+2.21)-.21,Math.abs(z)-1.45)*1.04);
     // Along a continuous board the joints between floorboards do not
     // change. Keep stations at the rug, workbench, walls and threshold.
-    const marks=[-3.825,-2.917,-1.453,.081,1.482,2.917,3.825];
+    const marks=Math.abs(x0)>1.92?[-3.825,-1.453,.081,1.482,3.825]
+      :[-3.825,-2.917,-1.453,.081,1.482,2.917,3.825];
     for(let j=1;j<marks.length;j++) {
       const a=marks[j-1],b=marks[j];
       const finish=(x,z)=>{

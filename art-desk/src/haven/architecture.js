@@ -1,3 +1,4 @@
+import { burnish } from './harbor.js';
 import { BOTH, TAU, workshopMesh } from './architecture-mesh.js';
 import * as interior from './architecture-interior.js';
 import { buildBelfry } from './architecture-spire.js';
@@ -378,6 +379,18 @@ export function buildArchitecture(THREE,h,surface) {
   else throw new RangeError('Unknown architecture kind');
   const root=m.finish();
   hang?.(THREE,root);
-  if(h.kind==='lodge') interior.finishWorkshop(THREE,root);
+  if(h.kind==='lodge')interior.finishWorkshop(THREE,root);
+  const metal=root.getObjectByName(h.kind+'-brass');
+  if(metal&&(h.kind==='lodge'||h.kind==='house')){
+    // Each address can be retired independently. Only share the immutable
+    // field samples with the bridge and the neighbouring workshops.
+    burnish(THREE,metal);
+    const m=metal.material, colour=m.map.clone(), grain=m.roughnessMap.clone();
+    m.map=colour;
+    m.roughnessMap=m.metalnessMap=m.bumpMap=grain;
+    m.roughness=.498;
+    m.metalness=.948;
+    m.addEventListener('dispose',()=>{colour.dispose();grain.dispose()});
+  }
   return root;
 }

@@ -30,7 +30,8 @@ function batch(root,material,blades=false) {
       if(uv.length)attr('uv',uv,2);
       const m=new T.Mesh(g,material);
       m.receiveShadow=true;
-      m.userData.noCastShadow=true;
+      if(!blades&&material.userData.outcrop)m.castShadow=true;
+      else m.userData.noCastShadow=true;
       root.add(m);
     },
   };
@@ -72,14 +73,19 @@ function bedStone(kit,pieces,verge,dx,dz,y,seed){
   const rnd=mulberry32(seed^0x71ad60);
   // Four scans and fourteen joint blocks cost fewer faces than the
   // thirty-seven procedural blocks they replace at full detail.
+  // Expose different faces of a torn bed, including its submerged toe.
+  // Deal the scans without replacement within each sixteen-metre reach.
+  const pool=kit.shapes.slice();
+  const pitch=.91*(rnd()-.5),lean=.6*(rnd()-.5);
   for(let i=0;i<4;i++){
-    const u=-5.84+3.86*i+1.37*(rnd()-.5);
+    const u=-5.82+3.88*i+2.31*(rnd()-.5);
     const {x,z,spread,shelf}=verge(u);
     if(spread<.47)continue;
-    const g=kit.shapes[Math.floor(rnd()*kit.shapes.length)].clone();
-    g.rotateZ(.47*(rnd()-.5));
-    g.rotateX(.37*(rnd()-.5));
-    g.rotateY(Math.atan2(-dz,dx)+(rnd()<.5?Math.PI:0)+.83*(rnd()-.5));
+    const g=pool.splice(Math.floor(rnd()*pool.length),1)[0].clone();
+    g.rotateZ(pitch+1.47*(rnd()-.5));
+    g.rotateX(lean+1.64*(rnd()-.5));
+    g.rotateY(Math.atan2(-dz,dx)+Math.PI*2*rnd());
+    g.scale(.81+.4*rnd(),.8+.58*rnd(),.81+.4*rnd());
     g.computeBoundingBox();
     const size=g.boundingBox.getSize(new T.Vector3());
     const c=g.boundingBox.getCenter(new T.Vector3());
@@ -88,13 +94,17 @@ function bedStone(kit,pieces,verge,dx,dz,y,seed){
     const span=Math.min(3.29,15.86-2*Math.abs(u));
     const k=Math.min(reach/foot,span/(dx?size.z:size.x),.73+.39*rnd());
     const h=k*(.78+.71*rnd());
-    const out=foot*k*.5+.001;
+    const out=Math.min(foot*k*.5+.002,spread*.316);
+    const drift=rnd();
+    const wet=drift<.26;
     // Sink the shoulder into its own ledge. On a narrow shelf the toe
     // needs to sit lower than the cap of the adjoining cliff.
-    const rise=Math.min(y-.69+size.y*h,y-.075+shelf*.38+(.38*rnd()-.28)*size.y*h);
+    const rise=wet?1.05+1.42*rnd():Math.min(y-.54+size.y*h,
+      y+.41*shelf-(.07+.37*rnd())*size.y*h-1.67*(1-drift)**2);
     g.translate(-c.x,-g.boundingBox.max.y,-c.z);
     g.scale(k,h,k);
-    g.translate(x+dx*out,rise,z+dz*out);
+    const reachD=wet?spread*.76:out;
+    g.translate(x+dx*reachD,rise,z+dz*reachD);
     const pos=g.attributes.position;
     const color=new T.Float32BufferAttribute(new Float32Array(pos.count*3),3);
     const hue=.78+.43*rnd();
@@ -165,7 +175,9 @@ export function makeBanks(scene,tier,commons){
     foot.finish();
     if(!grid.size)return cells;
     const pieces=[];
-    const turf=batch(root,mat('ground')),edge=batch(root,mat('rock'));
+    const rock=mat('rock');
+    rock.userData.outcrop=tier==='high';
+    const turf=batch(root,mat('ground')),edge=batch(root,rock);
     const shoots=batch(root,foliageMaterial(T).blades,true);
     const creepers=batch(root,foliageMaterial(T).material,'sprig');
     const y=commons.deckM;
@@ -207,8 +219,11 @@ export function makeBanks(scene,tier,commons){
           const spread=(open?head:0)*T.MathUtils.smoothstep(8-Math.abs(u),0,.95);
           return {x,z,f,v,spread,shelf};
         };
+        let walk=0,prev=0;
         for(let j=0;j<=steps;j++){
           const u=16*(j/steps-.5),{x,z,f,v,spread,shelf}=verge(u);
+          walk+=Math.hypot(16/steps,.71*(spread-prev));
+          prev=spread;
           const salt=noise(x*1.41,z*1.23);
           const crown=spread>0?y+.17*shelf-.36*f-.18*salt:y-.14;
           // Unroll across the shoulder as well as down the cliff. World
@@ -217,11 +232,13 @@ export function makeBanks(scene,tier,commons){
           for(const [alt,r,w,green] of [[y,0,.72,.89],[crown,.36+.21*shelf,.94,.72],
             [3.23-f*.52,.69,.83,.39],[2.14-v*.47,.79-.17*f,.59,.2],[1.26-f*.41,.97,.36,.12],[-1.65,1.05,.19,0]]){
             const b=w*(.66+f*.51+random()*.24);
-            const out=r*spread;
+            const seam=noise(.39*x+.25*alt,.4*z-.17*alt);
+            const out=r*spread*(.83+.27*seam);
             length+=Math.hypot(alt-lastY,out-lastD);
             lastY=alt;lastD=out;
             const k=edge.point(x+dx*out,alt,z+dz*out,
-              [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],u*1.31+x*.19+z*.27,y-1.17*length+.17*v);
+              [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],walk*1.71+centreX*.21+centreZ*.31+.29*length+.32*seam,
+              y-1.64*length+.5*v+.43*Math.sin(u*.79+f*2.4));
             if(i++ && j)edge.quad(k-7,k-6,k,k-1);
           }
         }
@@ -234,7 +251,7 @@ export function makeBanks(scene,tier,commons){
           const u=(r()-.5)*15.8,{x,z,f,v,spread,shelf}=verge(u);
           const toe=j%4===0;
           const size=(.21+.95*r())*(.51+.71*f+.31*shelf);
-          const top=toe?1.04+r()*1.2:y+(.14+.77*r())*(.31+v*.61+shelf*.45)-r()**2*1.92;
+          const top=toe?1.04+r()*1.2:y+(.12+.68*r())*(.31+v*.61+shelf*.45)-r()**1.74*2.29;
           const centre=spread*(toe?.94+.14*r():.13+r()*.57);
           const wide=Math.min(7.99-Math.abs(u),size*.92);
           const thick=.22+.49*size;
@@ -245,21 +262,24 @@ export function makeBanks(scene,tier,commons){
           const u0=px*1.56+.72*pz,v0=pz*1.31+top*1.37;
           // Lay the crust flat across the crown. Above the shoulder an
           // independent ring shares positions with the vertical joint faces.
+          const band=Math.sin(2.87*phase+u*.63);
           const cap=edge.point(px,top,pz,[.43,.55,.31],u0,v0);
           const crown=[];
           let distance=0,previous;
           for(let h=0;h<=count;h++){
             const a=phase+2*Math.PI*(h%count)/count;
-            const face=Math.sin(a)*thick*(.91+.08*Math.cos(5*a)),run=Math.cos(a)*wide;
+            const face=Math.sin(a)*thick*(.86+.13*Math.cos(3*a+band)+.11*Math.sin(7*a+u));
+            const run=Math.cos(a)*wide*(.92+.08*Math.sin(4*a-phase));
             if(previous)distance+=Math.hypot(face-previous[0],run-previous[1]);
             previous=[face,run];
             let i=0;
-            for(const [yy,s,k] of [[-.93,1,.21],[top*.42,.98,.48],[top-.38,.89,.83],[top-.073,.54,.98]]){
-              const reach=centre+face*s+lean*(1-yy/top);
+            for(const [yy,s,k] of [[-.93,.94,.21],[top*.4,1.04,.48],[top-.39+.072*band,.82+.16*band,.83],[top-.073,.43-.2*band,.98]]){
+              const shear=lean*(1-yy/top);
+              const reach=centre+face*s+shear+.203*band*Math.sin(yy*2.83+phase+run);
               const bx=x+dx*reach-dz*run*s,bz=z+dz*reach+dx*run*s;
               const tint=slate*k*(.78+.32*noise(bx*2,bz*2));
               const moss=i>=3?.32+.48*v:.17*f;
-              const height=yy+wind*run+face*.17+.043*Math.sin(a*3+phase);
+              const height=yy+wind*run+face*.17+.063*Math.sin(a*3+phase)+.13*Math.sin(face*4.1+run*2.7+yy*.67);
               const id=edge.point(bx,height,bz,[tint*(.96-.43*moss),tint*(.94+.13*moss),tint*(.92-.56*moss)],
                 u0+distance*1.46,v0+(height-top)*1.52+(1-s)*size);
               if(i===3)crown.push([bx,height,bz,[tint*.61,tint*1.01,tint*.47],

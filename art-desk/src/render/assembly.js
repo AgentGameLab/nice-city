@@ -254,28 +254,33 @@ function lightMantle(T,material,geometry) {
   const grain=vec3(sin(p.z.mul(16).add(p.y.mul(57))),sin(p.y.mul(34).add(p.x.mul(11))),
     sin(p.x.mul(39).sub(p.z.mul(7))));
   const incident=positionLocal.sub(eye).div(vec3(...size.toArray())).normalize();
-  const ray=incident.add(grain.mul(.021));
+  const ray=incident.add(grain.mul(.0084));
 
   const curl=uniform(0);
   const drift=uniform(0);
   material.userData.drift=drift;
   const kernel=(radius,height,shift,lean,offset=0)=>{
-    const scale=vec3(radius,height,radius);
-    const x=curl.mul(lean).add(drift.mul(lean*lean*4.9)).add(.041+offset);
-    const y=drift.mul(lean*.321).add(shift);
-    const z=drift.mul(lean*.471).sub(curl.mul(lean*.296)).sub(.074+offset*.77);
+    // Convection carries a pulse up the chimney. A delayed response
+    // changes the curvature and height as the base stays on the wick.
+    const phase=lean*13.46;
+    const sway=curl.mul(Math.cos(phase)).add(drift.mul(Math.sin(phase)));
+    const draw=drift.mul(Math.cos(phase)).sub(curl.mul(Math.sin(phase)));
+    const scale=vec3(radius,draw.mul(lean*2.41).add(1).mul(height),radius);
+    const x=sway.mul(lean*.72).add(curl.mul(lean*.318)).add(.041+offset);
+    const y=drift.mul(lean*.513).add(draw.mul(lean*.247)).add(shift);
+    const z=draw.mul(lean*.418).sub(sway.mul(lean*.31)).sub(.074+offset*.77);
     const d=ray.div(scale).normalize(),o=p.sub(vec3(x,y,z)).div(scale);
     const miss=o.sub(d.mul(dot(o,d).min(0)));
     return dot(miss,miss).negate().exp();
   };
-  const warm=kernel(.134,.193,-.046,.016).mul(.31)
+  const warm=kernel(.134,.193,-.046,.016).mul(.18)
     .add(kernel(.024,.026,-.081,.006).mul(10.2))
     .add(kernel(.033,.043,-.057,.019,-.003).mul(6.9))
     .add(kernel(.028,.053,-.024,.027,.003).mul(curl.mul(1.21).add(5.7)))
     .add(kernel(.023,.045,.008,.051,.007).mul(drift.mul(1.31).add(4.3)))
     .add(kernel(.019,.039,.041,.082,.007).mul(curl.mul(.97).add(3.81)))
     .add(kernel(.014,.035,.072,.107,.003).mul(drift.mul(1.18).add(2.96)))
-    .add(kernel(.009,.034,.103,.132,-.002).mul(curl.mul(1.23).add(2.19)));
+    .add(kernel(.008,.029,.103,.132,-.002).mul(curl.mul(1.23).add(2.19)));
   material.userData.mantle=curl;
   material.emissiveNode=materialEmissive.mul(.312).add(vec3(1,.507,.153).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));

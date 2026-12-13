@@ -1,7 +1,9 @@
 // Mineral render with lime bloom, sand grains and fine shrinkage fissures.
 // Tile in physical metres. The colour and relief share the same blemishes,
 // while only the fine relief contributes to the tangent-space normal.
-const size=384;
+// A continuous coat spans a whole façade. A panel in the other storey
+// must not inherit its neighbour's fault lines or patches of salt.
+const size=1024;
 let samples;
 function makeRender() {
   const count=size*size;
@@ -20,16 +22,22 @@ function makeRender() {
         +(at(x,y+1)*(1-dx)+at(x+1,y+1)*dx)*dy;
     };
   };
-  const body=lattice(4),wash=lattice(9),sand=lattice(31),grit=lattice(92);
+  const body=lattice(11),wash=lattice(24),sand=lattice(77),grit=lattice(239);
+  const damp=lattice(5),tear=lattice(37),fleck=lattice(139);
   for(let y=0;y<size;y++) for(let x=0;x<size;x++){
     const i=y*size+x,u=x/size,v=y/size,a=body(u,v),b=wash(u,v);
     const c=sand(u,v),d=grit(u,v),g=grain()-.5;
-    const fault=Math.abs(b+.204*c+.064*d+.027*g);
-    const crack=Math.max(0,1-fault*19)*Math.max(0,(a-.18)*1.6);
+    const runoff=damp(u,v);
+    const seam=b+.161*c+.059*d+.034*g, fault=Math.abs(seam);
+    const split=Math.abs(tear(u,v)+.174*fleck(u,v)+.06*g);
+    const hair=Math.max(0,1-split*12)*Math.max(0,.28-fault)*2.8;
+    const crack=(Math.max(0,1-fault*16)+hair)*Math.max(0,a-.32*runoff-.24);
+    const rim=Math.min(1,7*fault)*Math.max(0,.24-fault)*Math.max(0,a+.3);
+    const washout=Math.max(0,.61*runoff-.51*a+.26*d-.29);
     const weather=Math.max(0,-a*.83+.31*b+.49*c+.39*d+.21*g-.52);
-    const value=222+11*a+8*b+9*c+7*d+19*g-52*weather-87*crack;
-    pigment.set([value+8,value-3*weather,value-11-9*weather,255],4*i);
-    relief[i]=.45*c+.42*d+.27*g-.79*weather-crack;
+    const value=221+12*a+10*b+10*c+7*d+24*g-57*weather-81*crack+49*rim-32*washout;
+    pigment.set([value+8,value-3*weather,value-11-9*weather-13*washout,255],4*i);
+    relief[i]=.56*c+.47*d+.31*g-.91*weather-1.17*crack+.46*rim;
   }
   for(let y=0;y<size;y++) for(let x=0;x<size;x++){
     const i=y*size+x;
@@ -46,7 +54,7 @@ export function limewash(T) {
   const tile=data=>{
     const t=new T.DataTexture(data,size,size);
     t.wrapS=t.wrapT=T.RepeatWrapping;
-    t.repeat.setScalar(1/3.731);
+    t.repeat.setScalar(1/12.391);
     t.minFilter=T.LinearMipmapLinearFilter;
     t.magFilter=T.LinearFilter;
     t.generateMipmaps=t.needsUpdate=true;
