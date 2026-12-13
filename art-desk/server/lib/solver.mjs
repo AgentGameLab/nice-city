@@ -107,9 +107,13 @@ function sceneShape(node, catalog, models) {
 }
 
 function bounds2(poly) {
-  const xs = poly.map(([x]) => x);
-  const zs = poly.map(([, z]) => z);
-  return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+  // Pairwise Math.min/max keeps the spread form's NaN and signed-zero results without temporary arrays.
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const [x, z] = poly[i];
+    x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
+  }
+  return [x0, z0, x1, z1];
 }
 
 function geometry(id, kind, shape, matrix) {
@@ -404,12 +408,14 @@ function occupancy(prefix) {
         wide.push(entry);
         return;
       }
-      for (let x = Math.floor(x0 / CELL); x <= Math.floor(x1 / CELL); x++) {
-        if (!grid.has(x)) grid.set(x, new Map());
-        const column = grid.get(x);
-        for (let z = Math.floor(z0 / CELL); z <= Math.floor(z1 / CELL); z++) {
-          if (!column.has(z)) column.set(z, []);
-          column.get(z).push(entry);
+      const firstZ = Math.floor(z0 / CELL), lastZ = Math.floor(z1 / CELL);
+      for (let x = Math.floor(x0 / CELL), lastX = Math.floor(x1 / CELL); x <= lastX; x++) {
+        let column = grid.get(x);
+        if (!column) grid.set(x, column = new Map());
+        for (let z = firstZ; z <= lastZ; z++) {
+          const cell = column.get(z);
+          if (cell) cell.push(entry);
+          else column.set(z, [entry]);
         }
       }
     },
