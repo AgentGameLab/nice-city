@@ -51,16 +51,27 @@ export function scanned(THREE, name) {
   if (!Object.hasOwn(tiles,name)) return {};
   const [w,h,strength]=tiles[name];
   const mapOf=(slot)=>{
-    const texture=new THREE.TextureLoader().load('/art-desk/assets/showcase/haven/'+name+'-'+slot+'.jpg',full=>{
-      // The loader has set the image and bumped its version. Release the
-      // small GPU allocation so r186 binds the new dimensions on next use.
-      // Keep the same texture object for material and TSL consumers.
-      full.dispose();
-    });
-    if(!texture.image && typeof document!=='undefined'){
-      const mip=firstMip(name,slot);
-      if(mip){texture.image=mip;texture.needsUpdate=true;}
+    const url='/art-desk/assets/showcase/haven/'+name+'-'+slot+'.jpg';
+    const mip=typeof document!=='undefined'&&firstMip(name,slot);
+    // Release the small GPU allocation so r186 binds the new dimensions.
+    const release=full=>full.dispose();
+    let texture;
+    if(slot==='diff'||!mip){
+      texture=new THREE.TextureLoader().load(url,release);
+    }else{
+      // Submit the base colours from this turn before secondary maps.
+      // Keep the browser's connection pool and Three's image cache.
+      texture=new THREE.Texture();
+      const load=()=>new THREE.ImageLoader().load(url,image=>{
+        texture.image=image;
+        texture.needsUpdate=true;
+        release(texture);
+      });
+      // Normals establish relief before the smaller roughness refinements.
+      if(slot==='rough'||slot==='height')queueMicrotask(()=>queueMicrotask(load));
+      else queueMicrotask(load);
     }
+    if(!texture.image&&mip){texture.image=mip;texture.needsUpdate=true;}
     if (slot==='diff') texture.colorSpace=THREE.SRGBColorSpace;
     texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
     texture.repeat.set(1/w,1/h);
