@@ -110,7 +110,7 @@ async function measure(count, mode) {
   const scene = Array.from(desk.runtime.nodes, ([id, { json: n }]) =>
     [id, n.kind, n.parent, n.transform, n.params, n.overrides]).sort(([a], [b]) => a.localeCompare(b, 'en'));
   const sceneSha256 = await digest(new TextEncoder().encode(JSON.stringify(scene)));
-  const bundle = document.querySelector('script[src*="desk.bundle.js"]');
+  const bundle = document.querySelector('script[src*="/dist/desk."]');
   const response = bundle && await fetch(bundle.src, { mode: 'same-origin', cache: 'force-cache' });
   const bundleSha256 = response?.ok ? await digest(await response.arrayBuffer()) : null;
   return { stats, camera, nodes, mode: desk.playMode.getMode(), startup, samples, gpu, supported, sceneSha256, bundleSha256,
