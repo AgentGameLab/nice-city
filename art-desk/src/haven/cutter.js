@@ -376,14 +376,42 @@ function sails(T,h,surface,hull) {
   const mesh=new T.Mesh(g,cloth);
   mesh.name='boat-linen';
   mesh.castShadow=mesh.receiveShadow=true;
-  function wind(t) {
-    const p=g.attributes.position,albedo=g.attributes.color;
-    const drive=sailLoad;
-    const pressure=drive(t);
-    const lag=t-.28;
-    const yaw=.192*(drive(lag)-.44)+.019*Math.cos(.61*t);
-    const c=Math.cos(yaw),s=Math.sin(yaw);
+  // Rotation about the mast preserves radius. Bound the full range of
+  // camber, slack and free-edge motion before frustum or ray tests,
+  // independent of the last pose that happened to reach a render pass.
+  const centre=new T.Vector3(0,4.4,mast);
+  let reach=0;
+  for(const same of seams){
+    const i=same[0],u=uv[2*i]/3,v=uv[2*i+1]/3.5;
+    const foot=Math.sin(Math.PI*u)*v**5*(jointOf[i]>=(rows+1)*(steps+1)?.158:.067);
+    const fold=gores[i]*.155,edge=leech[i]*.36,ripple=weight[i]*.36;
+    const tension=belly[i]*.60+weight[i]*.25+foot*.5+fold*.27;
+    reach=Math.max(reach,Math.hypot(Math.abs(xyz[3*i])+tension+ripple+edge+fold,
+      Math.abs(xyz[3*i+1]-centre.y)+foot*1.67+.64*ripple+.24*edge+.127*tension+.027*leech[i],
+      Math.abs(xyz[3*i+2]-mast)+.156*leech[i]+.381*edge+.228*tension));
+  }
+  g.boundingSphere=new T.Sphere(centre,reach+.002);
+  // The rigging is part of other meshes, so always swing the spars.
+  // A sail has no history: the first draw (including a shadow or mirror)
+  // or pick can evaluate the latest absolute time without replaying ticks.
+  let requested=null,painted=null,c=1,s=0;
+  function wind(t,defer) {
+    requested=t;
+    const yaw=.192*(sailLoad(t-.28)-.44)+.019*Math.cos(.61*t);
+    c=Math.cos(yaw);s=Math.sin(yaw);
     swing(c,s);
+    if(!defer)resolveCloth();
+  }
+  mesh.onBeforeRender=resolveCloth;
+  const pick=mesh.raycast;
+  mesh.raycast=function(ray,hits){
+    resolveCloth();
+    return pick.call(this,ray,hits);
+  };
+  function resolveCloth(){
+    if(requested===painted)return;
+    const t=requested,drive=sailLoad,pressure=drive(t);
+    const p=g.attributes.position,albedo=g.attributes.color;
     for(const same of seams) {
       const i=same[0];
       // A light headsail fills first. The heavier main filters the high
@@ -425,6 +453,7 @@ function sails(T,h,surface,hull) {
     p.needsUpdate=true;
     albedo.needsUpdate=true;
     smooth();
+    painted=t;
   }
   return {mesh,wind};
 }
@@ -588,11 +617,18 @@ export function buildBoat(T,h,surface) {
   const line=ridingLine(T,surface),wet=wettedPlanks(T,hull);
   root.add(hull,water.mesh,line.rope);
   root.userData.lights=m.lights;
+  // The navigation light is a fitting on the cutter. Store the authored
+  // socket once so a tide update never reapplies yesterday's transform.
+  const [lamp]=m.lights, mount=new T.Vector3(lamp.x,lamp.y,lamp.z);
+  const current=new T.Vector3();
+  lamp.moving=true;
   const phase=m.rand(0,TAU);
   let level=draft,heave=0,heel=0,seconds=0;
   function place(motion=true) {
     hull.position.y=level-draft+heave;
     line.follow(hull);
+    current.copy(mount).applyMatrix4(hull.matrix);
+    lamp.x=current.x;lamp.y=current.y;lamp.z=current.z;
     wet?.(level);
     // Tide changes translate the wash, while only the hull motion
     // changes its profile. The rope and the wet line use both.
@@ -604,7 +640,7 @@ export function buildBoat(T,h,surface) {
     level=y;
     place(false);
   };
-  root.userData.havenTick=t=>{
+  root.userData.havenTick=(t,deferCloth=false)=>{
     seconds=t+phase;
     // Pressure moves the sheet, then loads the mast and rolls the hull.
     // A second, delayed term carries momentum through the lull.
@@ -623,7 +659,7 @@ export function buildBoat(T,h,surface) {
     water.mesh.position.x=hull.position.x;
     water.mesh.position.z=hull.position.z;
     water.mesh.rotation.y=hull.rotation.y;
-    cloth.wind(seconds);
+    cloth.wind(seconds,deferCloth);
     place();
   };
   place();

@@ -207,8 +207,20 @@ export function buildBotany(THREE, h, surface) {
     const color = C(herb ? 0x98be65 : 0xb1bd6c)
       .lerp(C(golden ? 0xeab974 : 0x598753), rng()).multiplyScalar(range(.76, 1.3));
     const n = radial(a + Math.PI / 2, range(.85, 1.9)).normalize();
+    const span=radial(a).multiplyScalar(width);
+    if(h.kind==='garden'){
+      // Keep both ends of a grass root in soil. Let the tips grow out
+      // over the cobbles rather than clipping the whole blade at the kerb.
+      const edge=Math.max(Math.hypot((p.x-span.x)/2.36,(p.z-span.z)/1.36),
+        Math.hypot((p.x+span.x)/2.36,(p.z+span.z)/1.36));
+      if(edge>.869){
+        const fit=.869/edge;
+        p.multiplyScalar(fit);
+        span.multiplyScalar(fit);
+      }
+    }
     const top = around(p, a + Math.PI / 2, width * range(-.7, .7), height);
-    spray(p, top, radial(a).multiplyScalar(width), n, tile, color, height * .087);
+    spray(p, top, span, n, tile, color, height * .087);
   }
 
   function limb(path, radii, sides) {
@@ -542,6 +554,25 @@ export function buildBotany(THREE, h, surface) {
   }
 
   function garden() {
+    // The individual humps at the rosettes used to leave isolated
+    // strands rooted in unbroken stone. Build one closed, scalloped bed
+    // in the existing strata batch, tapering to the paving at the toe.
+    const margin=mulberry32(h.seed^0x77d31),count=61;
+    const centre=rock.point(V(0,.024,0),null,C(0x715538),0,0);
+    const base=rock.point(V(0,0,0),null,C(0x433324),0,0);
+    for(let i=0;i<count;i++){
+      const a=TAU*(i+.46*(margin()-.5))/count;
+      const x=2.36*cos(a),z=1.36*sin(a);
+      const outer=.905+.092*margin(),inner=outer-.055-.092*margin();
+      const point=(r,y,color)=>rock.point(V(x*r,y,z*r),null,C(color).lerp(C(0x796c4b),margin()*.62),x*r*4.3,z*r*4.3);
+      point(inner,.013+.021*margin(),0x695532);
+      point(outer,0,0x94714a);
+      // Separate the buried cap so its normal cannot turn the lit rim black.
+      point(outer,0,0x4a3929);
+      const a0=base+1+3*i,b0=base+1+3*((i+1)%count);
+      rock.indices.push(centre,b0,a0,base,a0+2,b0+2);
+      rock.quad(a0,b0,b0+1,a0+1);
+    }
     const bank = (r = 1) => {
       const a = angle(), d = r * sqrt(rng());
       return V(2.07 * d * cos(a), 0, 1.08 * d * sin(a));
@@ -552,7 +583,7 @@ export function buildBotany(THREE, h, surface) {
     }
     for (let j = 0; j < 52; j++) {
       const base = bank(), size = range(.14, .49);
-      litter(base, size * .85, 12);
+      litter(base, size * .85, 8);
       rosette(base, size * 1.11, 6);
       for (let k = 0; k < 13; k++) {
         const p = around(base, angle(), rng() * .32, 0);

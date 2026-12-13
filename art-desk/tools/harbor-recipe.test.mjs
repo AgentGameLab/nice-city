@@ -44,9 +44,77 @@ test('second-edition furniture is portable and does not rewrite legacy poses or 
   assert.deepEqual(dressFurniture(next),dressFurniture(harborLots()));
 });
 
+test('a deferred sail resolves once at the latest time for draws and picks',()=>{
+  const make=()=>buildBoat(T,{kind:'boat',seed:121,tint:'#4e684b'},surface);
+  const eager=make(),late=make();
+  const ref=eager.getObjectByName('boat-linen').geometry,mesh=late.getObjectByName('boat-linen');
+  const {attributes:a,boundingSphere:bounds}=mesh.geometry;
+  const p=new T.Vector3(),ray=new T.Raycaster(new T.Vector3(12,3,0),new T.Vector3(-1,0,0));
+  for(const t of [1.4,93.81,92.63,.55,1.81]){
+    const version=a.position.version;
+    eager.userData.havenTick(t);
+    late.userData.havenTick(t-.097,true);
+    late.userData.havenTick(t,true);
+    assert.equal(a.position.version,version);
+    if(t<1)ray.intersectObject(mesh,false);
+    else mesh.onBeforeRender();
+    assert.equal(a.position.version,version+1);
+    mesh.onBeforeRender();
+    assert.equal(a.position.version,version+1);
+    for(const key of ['position','color','normal'])assert.deepEqual(a[key].array,ref.attributes[key].array);
+    for(let i=0;i<a.position.count;i++)assert.ok(bounds.containsPoint(p.fromBufferAttribute(a.position,i)));
+  }
+});
+
+test('grass roots stay on the raised bed and off intact paving',()=>{
+  const cast=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,.5);
+  for(const seed of [317,726,836]){
+    const root=buildBotany(T,{kind:'garden',seed,tint:'#88a655'},surface);
+    const soil=root.getObjectByName('strata');
+    const {position,flex}=root.getObjectByName('foliage').geometry.attributes;
+    let roots=0;
+    for(let i=0;i<position.count;i++){
+      if(flex.getX(i)||position.getY(i)>.00001)continue;
+      roots++;
+      cast.ray.origin.set(position.getX(i),.5,position.getZ(i));
+      const hit=cast.intersectObject(soil,false)[0];
+      assert.ok(hit?.point.y>.003,'exposed grass foot '+seed+' '+i);
+    }
+    assert.ok(roots>100);
+  }
+});
+
+test('the two runs of haulage line turn around the same capstan as the skiff heels',()=>{
+  const root=buildTideway(T,{kind:'tideway',seed:19,tint:'#817364'},surface);
+  const {boat,move,setLevel}=root.userData.passage;
+  const cable=root.getObjectByName('skiff-haulage');
+  const {position}=cable.geometry.attributes;
+  for(const level of [1.47,2.41,3.85]){
+    setLevel(level);
+    for(const t of [.25,2.38,3.67]){
+      move(Math.sin(t)*2.7,t,false,1.95);
+      const inverse=boat.matrix.clone().invert(),p=new T.Vector3();
+      const touched=new Set();
+      for(let i=0;i<position.count;i++){
+        p.fromBufferAttribute(position,i).applyMatrix4(inverse);
+        const r=Math.hypot(p.x-.641,p.z);
+        if(r<.074||r>.109||Math.abs(p.y-.5085)>.017)continue;
+        touched.add(Math.floor((Math.atan2(p.z,p.x-.641)+Math.PI)*4/Math.PI)%8);
+      }
+      assert.equal(touched.size,8);
+    }
+  }
+});
+
 test('cutter shares its sail panels, keeps trim continuous and only rebuilds wash in motion',()=>{
   const root=buildBoat(T,{kind:'boat',seed:8,tint:'#394841'},surface);
-  const {havenTick,waterline}=root.userData;
+  const {havenTick,waterline,lights:[lamp]}=root.userData;
+  const hull=root.getObjectByName('cutter-waterline');
+  const verifySocket=()=>{
+    const p=new T.Vector3(0,1.889,2.881).applyMatrix4(hull.matrix);
+    assert.ok(Math.hypot(p.x-lamp.x,p.y-lamp.y,p.z-lamp.z)<1e-6);
+    assert.equal(lamp.moving,true);
+  };
   const wash=root.getObjectByName('boat-wash'),rope=root.getObjectByName('boat-painter');
   const {position,color}=wash.geometry.attributes;
   const sail=root.getObjectByName('boat-linen').geometry;
@@ -58,10 +126,14 @@ test('cutter shares its sail panels, keeps trim continuous and only rebuilds was
     assert.equal(position.version,before+1);
     const generation=color.version;
     waterline(1.21);
+    verifySocket();
+    const high=lamp.y;
     const tied=rope.geometry.attributes.position.version;
     waterline(1.21);
     assert.equal(rope.geometry.attributes.position.version,tied);
     waterline(-.4);
+    verifySocket();
+    assert.ok(Math.abs(high-lamp.y-1.61)<1e-6);
     assert.equal(wash.position.y,-.4);
     assert.equal(rope.geometry.attributes.position.version,tied+1);
     assert.equal(position.version,before+1);

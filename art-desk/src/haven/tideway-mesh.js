@@ -815,7 +815,7 @@ function skiff(T,h,surface){
 }
 
 function towline(T,surface){
-  const g=new T.BufferGeometry(),span=15,turn=11,steps=span+turn+3,sides=5;
+  const g=new T.BufferGeometry(),wrap=6,span=11,turn=10,steps=wrap+span+turn+3,sides=5;
   const index=[],uv=[],color=[];
   for(const side of BOTH)for(let j=0;j<=steps;j++)for(let i=0;i<=sides;i++){
     const k=uv.length/2;
@@ -831,6 +831,7 @@ function towline(T,surface){
   g.setAttribute('color',new T.Float32BufferAttribute(color,3));
   g.setIndex(index);
   const cable=new T.Mesh(g,surface('wood',{vertexColors:true,side:T.DoubleSide}));
+  cable.name='skiff-haulage';
   cable.castShadow=cable.receiveShadow=true;
   const fair=new T.Vector3(),end=new T.Vector3(),delta=new T.Vector3();
   const v=new T.Vector3(),w=new T.Vector3();
@@ -839,7 +840,20 @@ function towline(T,surface){
     boat.updateMatrix();
     let k=0;
     for(const side of BOTH){
-      fair.set(.722,.509,side*.043).applyMatrix4(boat.matrix);
+      // A continuous turn around the fairlead. Its 73 mm waist carries
+      // a 16 mm radius line between the two lips. The two half turns
+      // share a seam on the back and leave on opposite tangents.
+      const drum=.091;
+      for(let j=0;j<wrap;j++){
+        const a=Math.PI*(j/wrap-1),c=Math.cos(a),s=Math.sin(a);
+        for(let i=0;i<=sides;i++){
+          const phi=TAU*i/sides,r=drum+side*.016*Math.sin(phi);
+          const y=.5085+.016*Math.cos(phi);
+          fair.set(.641+r*c,y,side*r*s).applyMatrix4(boat.matrix);
+          p.setXYZ(k++,fair.x,fair.y,fair.z);
+        }
+      }
+      fair.set(.641+drum,.5085,0).applyMatrix4(boat.matrix);
       // Pass the bight through the eye beside its inboard shank.
       // Tube centre clearance covers both timber tar and the rope radius.
       const eyeX=1.721,eyeZ=6.246,eyeR=.039;

@@ -30,7 +30,8 @@ export function buildHaven(T,p) {
   root.add(g);
   let elapsed=0;
   const animation=g.userData.havenTick;
-  if(animation)root.userData.tick=dt=>animation(elapsed+=dt);
+  if(h.kind==='boat')root.userData.tick=dt=>animation(elapsed+=dt,true);
+  else if(animation)root.userData.tick=dt=>animation(elapsed+=dt);
   const data=root.userData;
   data.lights=g.userData.lights||[];
   data.haven=h.kind;

@@ -432,7 +432,9 @@ export function makeTide(quality, sun, tint) {
   const body=blue.mul(ambient.add(sunlit.mul(.69))).mul(mottling);
   let reflected,mirror;
   if(high) {
-    mirror=reflector({resolutionScale:quality.tier==='high'?.48:.28,samples:0,bounces:false});
+    // The reflected room can compile before the main view. Both passes
+    // must expose opaque depth, including to the firebox ray integral.
+    mirror=reflector({resolutionScale:quality.tier==='high'?.48:.28,samples:0,depth:true,bounces:false});
     // Derive the distortion from the change in the reflected ray in
     // camera space. A wave travelling across a boat must not rotate
     // with the viewer. Compress the footprint at the far shoreline.
@@ -473,7 +475,16 @@ export function makeTide(quality, sun, tint) {
       const z=linearDepth(), range=cameraFar.sub(cameraNear);
       const depth=viewportDepthTexture();
       const path=linearDepth(depth).sub(z).mul(range).clamp(0,10);
-      const warped=clamp(screenUV.add(d.mul(vec2(.016,.025)).mul(smoothstep(.02,.7,path))),.001,.999);
+      // Compare the transmitted ray to a flat patch. Project their
+      // difference in view space, not along the world axes of the basin.
+      // The depth gates below still reject a foreground hull or piling.
+      const {refract,cameraProjectionMatrix,cameraViewMatrix,vec4}=T.TSL;
+      const incident=eye.negate(),eta=float(1/1.333);
+      const delta=refract(incident,n,eta).sub(refract(incident,vec3(0,1,0),eta));
+      const deflection=cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(delta,0)));
+      const travelRatio=path.div(distance.add(path).max(.1)).min(.29);
+      const offset=deflection.xy.mul(vec2(.5,-.5)).mul(travelRatio);
+      const warped=clamp(screenUV.add(offset),.001,.999);
       // At the bow the undistorted ray can hit the nearby keel while
       // the bent ray misses it by metres. Absorption must use the depth
       // at the *same* sample as radiance or a square of sky leaks through.

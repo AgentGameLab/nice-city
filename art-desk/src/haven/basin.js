@@ -289,11 +289,10 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     if(key.castShadow){
       const nearest=candidates.find(a=>a.wanted&&a.score<48&&!a.l.moving&&!a.l.fixedShadow);
       const target=slots.findIndex(s=>s.item && s.item===nearest);
-      const change=target>0 && (!slots[0].item?.wanted || slots[0].item.l.fixedShadow ||
+      const change=target>0 && (!slots[0].item?.wanted || slots[0].item.l.fixedShadow || slots[0].item.l.moving ||
         nearest.projected<slots[0].item.projected*.69);
       shadowMix=T.MathUtils.clamp(shadowMix+dt*(change?-4.2:3.4),0,1);
       if(change&&shadowMix===0)[slots[0],slots[target]]=[slots[target],slots[0]];
-      key.shadow.intensity=slots[0].item?.l.fixedShadow?0:shadowMix;
       const near=slots[0].item?.l.localGain?.259:.112;
       if(key.shadow.camera.near!==near){
         key.shadow.camera.near=near;
@@ -306,15 +305,21 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       if(!slot.item?.wanted){
         slot.gain=Math.max(0,slot.gain-1.71*dt);
         if(slot.gain===0){
-          slot.item=candidates.find(a=>a.wanted && !slots.some(s=>s.item===a));
+          const free=a=>a.wanted && !slots.some(s=>s.item===a);
+          // Reserve the cube for a stationary socket if one is available.
+          // A boat can still use the last free bulb without casting a cube.
+          slot.item=(b.castShadow&&candidates.find(a=>!a.l.moving&&free(a)))||candidates.find(free);
         }
       }
       const a=slot.item;
       if(!a){b.intensity=0;return}
       if(a.l.moving)a.p.set(a.l.x,a.l.y,a.l.z).applyMatrix4(a.root.matrixWorld);
       if(a.wanted)slot.gain=Math.min(1,slot.gain+dt*1.17);
-      if(b.castShadow && (!b.position.equals(a.p)||b.distance!==a.l.distance || !b.shadow.map))
-        b.shadow.needsUpdate=true;
+      if(b.castShadow){
+        b.shadow.intensity=a.l.moving||a.l.fixedShadow?0:shadowMix;
+        if(!b.shadow.map||(!a.l.moving&&(!b.position.equals(a.p)||b.distance!==a.l.distance)))
+          b.shadow.needsUpdate=true;
+      }
       b.position.copy(a.p);
       b.color.set(a.l.color);
       b.distance=a.l.distance;
