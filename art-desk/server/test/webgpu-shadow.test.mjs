@@ -80,3 +80,94 @@ test('versioned import map resolves Three.js, TSL and add-ons to one WebGPU inst
     hooks.deregister();
   }
 });
+
+test('alternating foliage and opaque shadows reuse only unchanged draw keys', async t => {
+  const T = await import(new URL('three.webgpu.js', build));
+  const renderer = new T.WebGPURenderer({ canvas: { style: {}, width: 16, height: 16 } });
+  // Run Three's real draw selection and cache, without a device or an animation loop.
+  renderer.backend.init = async () => {};
+  const old = globalThis.self;
+  globalThis.self = { requestAnimationFrame: () => 1, cancelAnimationFrame() {} };
+  try { await renderer.init(); }
+  finally { if (old === undefined) delete globalThis.self; else globalThis.self = old; }
+  t.after(() => renderer._objects.dispose());
+  const light = new T.DirectionalLight(), scene = new T.Scene();
+  const pass = new T.ShadowNode(light).getShadowMaterial();
+  const context = { id: 1 }, lights = {};
+  const rigid = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial());
+  const leaf = new T.Mesh(new T.PlaneGeometry(), new T.MeshStandardNodeMaterial());
+  leaf.material.alphaTest = .31;
+  leaf.material.map = new T.Texture();
+  leaf.material.positionNode = T.TSL.positionLocal.add(T.TSL.vec3(.01,0,0));
+  let draw, position, checks = 0;
+  const key = pass.customProgramCacheKey;
+  pass.customProgramCacheKey = function () { checks++; return key.call(this); };
+  scene.overrideMaterial = pass;
+  renderer._handleObjectFunction = (object, material, scene, camera, lightsNode, group, clip, id) => {
+    position = material.positionNode;
+    draw = renderer._objects.get(object, material, scene, camera, lightsNode, context, clip, id);
+    draw._bindings = []; // No GPU bindings to release in this device-free test.
+  };
+  function render(o, clip = null) {
+    renderer.renderObject(o, scene, light.shadow.camera, o.geometry, o.material, null, lights, clip);
+    assert.equal(pass.alphaTest, o.material.alphaTest);
+    return draw;
+  }
+  // No leaf has used this light. Alternating equivalent opaque materials
+  // must keep the existing draw, as in the unmodified renderer.
+  const initial = render(rigid);
+  const plain = rigid.material, alternate = plain.clone();
+  for (let i = 0; i < 10; i++) {
+    rigid.material = i % 2 ? plain : alternate;
+    assert.equal(render(rigid), initial);
+  }
+  for (let i=0;i<4;i++) { render(leaf); render(rigid); }
+  const warmed = checks, version = pass.version;
+  assert.ok(warmed > 0);
+  for (let i=0;i<8;i++) { render(leaf); render(rigid); }
+  assert.equal(pass.version, version + 16);
+  assert.equal(checks, warmed, 'stable casters were rehashed');
+
+  const refresh = (change, clip = null) => {
+    render(rigid);
+    const before = checks;
+    change();
+    const next = render(leaf, clip);
+    assert.ok(checks > before, 'a changed shadow reused a stale key');
+    return next;
+  };
+  refresh(() => { leaf.material.side = T.DoubleSide; });
+  refresh(() => { leaf.material.needsUpdate = true; });
+  refresh(() => { leaf.material.positionNode = T.TSL.positionLocal; leaf.material.needsUpdate = true; });
+  assert.equal(position, T.TSL.positionLocal);
+  refresh(() => { pass.needsUpdate = true; });
+  refresh(() => {}, { cacheKey: 'section' });
+  const orig = leaf.material;
+  const replacement = orig.clone();
+  replacement.alphaTest = orig.alphaTest;
+  replacement.version = orig.version;
+  replacement.map = new T.Texture();
+  const next = refresh(() => { leaf.material = replacement; });
+  assert.equal(next._sourceMaterial, replacement);
+  orig.dispose();
+  assert.equal(render(leaf), next);
+  const plane = leaf.geometry;
+  const swapped = refresh(() => { leaf.geometry = plane.clone(); });
+  assert.notEqual(swapped, next);
+  plane.dispose();
+  assert.equal(render(leaf), swapped);
+  const original = leaf.material;
+  leaf.material = [original, rigid.material];
+  for (let i = 0; i < 3; i++) {
+    render(rigid);
+    const before = checks;
+    renderer.renderObject(leaf, scene, light.shadow.camera, leaf.geometry, original, { materialIndex: 0 }, lights);
+    assert.ok(checks > before, 'material groups must use the full key');
+  }
+  leaf.material = original;
+  original.alphaMap = new T.Texture();
+  for (let i = 0; i < 3; i++) refresh(() => {});
+  original.alphaMap = null;
+  leaf.onBeforeShadow = () => {};
+  for (let i=0;i<3;i++) refresh(() => {});
+});

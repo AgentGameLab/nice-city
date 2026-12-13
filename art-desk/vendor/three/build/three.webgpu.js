@@ -31448,6 +31448,46 @@ class RenderObject {
 
 const _chainKeys$3 = [];
 
+// The built-in shadow pass borrows one NodeMaterial for every caster of
+// a light. Crossing alphaTest=0 increments its version even when this
+// particular draw has not changed. Keep the normal version notifications
+// and only elide a repeat program-key walk for an identical shadow draw.
+function reuseShadowKey( draw ) {
+
+	const { material, object, geometry, renderer } = draw;
+	const source = renderer._currentSourceMaterial;
+
+	// Groups share a render object. Leave these, special geometry and
+	// sampler-dependent overrides on the full key path.
+	if ( ! source || source !== object.material || source !== draw._sourceMaterial ||
+		object.onBeforeShadow !== Object3D.prototype.onBeforeShadow || object.onBeforeRender !== Object3D.prototype.onBeforeRender ||
+		object.isInstancedMesh || object.isBatchedMesh || object.isSkinnedMesh ||
+		object.count > 1 || material.alphaMap || material.displacementMap ||
+		geometry.morphAttributes.position || geometry.morphAttributes.normal || geometry.morphAttributes.color ) {
+
+		draw._shadowKey = undefined;
+		return false;
+
+	}
+
+	const revision = material.version - material._shadowAlphaTransitions;
+	const color = material.colorNode?.getCacheKey();
+	const position = material.positionNode?.getCacheKey();
+	const depth = material.depthNode?.getCacheKey();
+	const previous = draw._shadowKey;
+	const shape = draw.getGeometryCacheKey();
+
+	if ( previous && previous.revision === revision && previous.sourceVersion === source.version &&
+		previous.shape === shape && previous.side === material.side &&
+		previous.transparent === material.transparent && previous.cutout === material.alphaTest &&
+		previous.color === color && previous.position === position && previous.depth === depth ) return true;
+
+	draw._shadowKey = { revision, sourceVersion: source.version, shape, side: material.side,
+		transparent: material.transparent, cutout: material.alphaTest, color, position, depth };
+	return false;
+
+}
+
 /**
  * This module manages the render objects of the renderer.
  *
@@ -31556,6 +31596,17 @@ class RenderObjects {
 
 		let renderObject = chainMap.get( _chainKeys$3 );
 
+		// A replacement can have the same version and layout. Rebind its
+		// texture references and dispose listeners before considering reuse.
+		if ( renderObject !== undefined && material._shadowAlphaTransitions > 0 &&
+			object.material === this.renderer._currentSourceMaterial &&
+			( renderObject._sourceMaterial !== object.material || renderObject.geometry !== object.geometry ) ) {
+
+			renderObject.dispose();
+			renderObject = undefined;
+
+		}
+
 		if ( renderObject === undefined ) {
 
 			renderObject = this.createRenderObject( this.nodes, this.geometries, this.renderer, object, material, scene, camera, lightsNode, renderContext, clippingContext, passId );
@@ -31578,9 +31629,14 @@ class RenderObjects {
 
 			}
 
-			if ( renderObject.version !== material.version || renderObject.needsUpdate ) {
+			const versionChanged = renderObject.version !== material.version;
+			if ( versionChanged || renderObject.needsUpdate ) {
 
-				if ( renderObject.initialCacheKey !== renderObject.getCacheKey() ) {
+				const reuse = versionChanged && material._shadowAlphaTransitions > 0 &&
+					renderObject.initialNodesCacheKey === renderObject.getDynamicCacheKey() &&
+					( ! clippingContext || clippingContext.cacheKey === renderObject.clippingContextCacheKey ) &&
+					reuseShadowKey( renderObject );
+				if ( ! reuse && renderObject.initialCacheKey !== renderObject.getCacheKey() ) {
 
 					renderObject.dispose();
 
@@ -46430,6 +46486,7 @@ const _getShadowMaterial = ( light ) => {
 		material.colorNode = vec4( 0, 0, 0, 1 );
 		material.isShadowPassMaterial = true; // Use to avoid other overrideMaterial override material.colorNode unintentionally when using material.shadowNode
 		material.name = 'ShadowMaterial';
+		material._shadowAlphaTransitions = 0;
 		material.blending = NoBlending;
 		material.fog = false;
 
@@ -65406,6 +65463,12 @@ class Renderer {
 			if ( material.positionNode && material.positionNode.isNode ) {
 
 				overrideMaterial.positionNode = material.positionNode;
+
+			}
+
+			if ( overrideMaterial._shadowAlphaTransitions !== undefined && ( overrideMaterial.alphaTest > 0 ) !== ( material.alphaTest > 0 ) ) {
+
+				overrideMaterial._shadowAlphaTransitions ++;
 
 			}
 
