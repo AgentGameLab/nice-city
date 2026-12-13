@@ -45,6 +45,26 @@ test('wick optics require a single hollow diffuser and never repaint another slo
   simple({...stem,copies:[{p:[-.08,.19,0],scale:.4},{p:[.08,.19,0],scale:.4}]});
 });
 
+test('refining a custom handle cannot spend the folded metal lip',()=>{
+  const copies=[{p:[0,0,0]}];
+  const params={size:[1,1,1],pack:{format:tideClock().pack.format,
+    materials:[{color:'#aa5544'},{color:'#ffbb55',emit:.9,finish:'wick'},{color:'#666666',metalness:.7}],
+    parts:[
+      {form:'rail',slot:0,radius:.006,segments:6,copies,points:Array.from({length:9},(_,i)=>
+        [i*.04,.2+i*.01+(i%2)*.0005,0])},
+      {form:'lathe',slot:1,segments:6,copies,points:[[.1,.1],[.1,.11],[.1,.12],[.1,.13]]},
+      {form:'lathe',slot:2,segments:12,copies,points:[[.09,.1],[.12,.11],[.11,.12]]},
+    ]}};
+  const budget=inspectAssembly(params);
+  assert.ok(budget.ok,JSON.stringify(budget));
+  const group=buildAssembly(params,T);
+  group.userData.updateDetail(new T.PerspectiveCamera());
+  const collar=group.children.find(o=>o.material.color.getHexString()==='666666');
+  const hit=new T.Raycaster(new T.Vector3(.095,.16,0),new T.Vector3(0,-1,0)).intersectObject(collar)[0];
+  assert.ok(hit&&Math.abs(hit.point.y-.12)<1e-5);
+  assert.ok(group.children.reduce((sum,m)=>sum+m.geometry.index.count/3,0)<=budget.trianglesByLevel[0]);
+});
+
 test('one near diffuser can reuse fine wire triangles without overspending any LOD',async()=>{
   const {dressFurniture,harborLots}=await import('../../tools/harbor-recipe.mjs');
   const {params}=dressFurniture(harborLots()).get('p_0_1').ops.find(({node})=>node.id==='bay_lantern').node;

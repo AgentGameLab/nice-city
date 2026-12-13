@@ -58,9 +58,10 @@ export function parcels(m,x,y,z) {
 }
 
 export function scraps(m,x,y,side) {
-  for(let j=0;j<7;j++){
-    const u=x+side*(1.187-.273*j+.112*Math.sin(13*j)),z=-.144+.041*Math.cos(j*6.744);
-    leaf(m,u,y,z,Math.sin(j*5.24)*2,.11+.046*Math.cos(j),.006,.024,j%3!==0);
+  // Pulled from a bunch at the basket, with a few by the spent stems.
+  for(const [u,z,a,l] of [[1.172,-.118,.29,.101],[1.169,-.118,-.74,.069],
+    [1.059,-.134,2.83,.127],[.482,-.132,1.25,.062],[.402,-.138,.15,.092],[-.819,-.095,3.46,.081]]){
+    leaf(m,x+side*u,y,z,side>0?a:Math.PI-a,l,.004,.173*l,u<1);
   }
   for(let j=0;j<16;j++){
     const u=x+side*(.638-.041*j+.071*Math.sin(1.333*j)),z=-.119+.052*Math.cos(j*3.74);

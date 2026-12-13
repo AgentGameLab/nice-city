@@ -283,10 +283,11 @@ function landings(m){
 
 // The fruit rests on the lowest spot of its own rotated skin. Ripe and
 // unripe sides, stem angles and stem recesses follow this same local frame.
-function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
+function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835,fallen=false) {
   const pear=kind===1;
-  const angle=seed*12.331,offset=Math.cos(seed*8.46);
-  const tilt=(pear?.394:.43)*offset;
+  const angle=fallen?Math.PI-.12:seed*12.331,offset=Math.cos(seed*8.46);
+  const tilt=fallen?1.76:(pear?.385:.48)*offset;
+  const neck=pear?.143*Math.sin(5.13*seed):.052*Math.cos(3.54*seed);
   const dx=Math.cos(angle),dz=Math.sin(angle),ct=Math.cos(tilt),st=Math.sin(tilt);
   const rotate=(u,v,w)=>{
     const a=u*ct+v*st;
@@ -301,6 +302,9 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
     [[.03,.17,6],[.011,.411,9],[.083,.669,12],[.202,.853,16],[.366,.982,18],
       [.52,1,19],[.686,.971,20],[.812,.888,19],[.909,.753,18],[.965,.637,14],
       [.989,.492,11],[.965,.332,7],[.857,.151,5]];
+  // A short thick neck and a long tapered one have different slopes.
+  // Change the meridian first so the normal follows the actual shoulder.
+  for(const row of profile)row[1]*=1+neck*Math.sin(Math.PI*(row[0]-.4));
   const rings=profile.map(([v,u,count],j)=>{
     // Bisect the neighbouring unit tangents, independent of row spacing.
     const tangent=k=>{
@@ -324,8 +328,8 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
       const d=1/Math.hypot(len,turn*nx);
       const normal=rotate(nx*(Math.cos(t)-turn*Math.sin(t))*d,ny*d,nx*(Math.sin(t)+turn*Math.cos(t))*d);
       const shade=(.48+.56*Math.min(1,v*1.84))*(j===profile.length-1?.46:1);
-      const ripe=.54+.36*Math.cos(angle+t)+.11*Math.sin(i*1.86+seed);
-      return {p,normal,tint:[shade*(.84+.37*ripe),shade*(1.13-.49*ripe),shade*(1-.32*ripe)]};
+      const ripe=.51+.385*Math.cos(angle+t)+.09*Math.sin(3*t+seed+2.1*v);
+      return {p,normal,tint:[shade*(.77+.58*ripe),shade*(1.46-.91*ripe),shade*(1.21-.6*ripe)]};
     });
   });
   // A ripe skin flattens over a small patch of the tray. Follow
@@ -420,8 +424,8 @@ function fruitTray(m,x,kind,bay) {
   const {box,rand}=m;
   const peel=[
     ['#c3712a','#a35a24','#c68331','#cb8039'],
-    ['#ada04a','#c8a045','#9f9a4e','#c4b163'],
-    ['#9c432f','#ac5230','#812d29','#ad593d'],
+    ['#93a33b','#db9639','#9dab4e','#d3c15a'],
+    ['#c35423','#be3e21','#9d2720','#dfa641'],
   ][kind];
   const missing=[[2,6,10,11],[0,1,3,4,5,8,9,10],[0,1,4,5,7,9,11],[1,4,5,7,8,9,11],[1,3,4,6,7,8,10,11],[0,1,4,5,6,8]];
   const gaps=missing[kind+(bay>0?3:0)];
@@ -435,8 +439,9 @@ function fruitTray(m,x,kind,bay) {
     if(gaps.includes(i))continue;
     const row=Math.floor(i/4),u=x+(i%4-1.5)*.184+(row%2-.5)*.043+.019*a;
     const z=-.51+(row-1)*.164+.022*b, r=.065+.011*b;
-    const h=r*(kind===1?2.409:1.85)+.009*a;
-    const foot=produce(m,u,z,r,h,kind,peel[(i+row+kind)%4],a+b*3.68,(i+kind)%3===1);
+    const h=r*(kind===1?2.418+.245*a:1.792+.191*a);
+    const fallen=kind===1 && bay<0 && i===7; // The adjacent cell is empty.
+    const foot=produce(m,u,z,r,h,kind,peel[(i+row+kind)%4],a+b*3.68,(i+kind)%3===1,2.2835,fallen);
     fruit[i]={u,z,r,h,foot};
   }
   trayBoard(m,x,fruit);
@@ -529,8 +534,8 @@ function arcade(m) {
           const row=y<2?0:y<2.8?1:2;
           const vacant=(x>0?[[1,4,5],[2,3,4],[0,5]]:[[2,3,4],[0,4],[1,2,5]])[row];
           if(vacant.includes(j))continue;
-          const shift=.084*Math.sin(j*7.872+y*14+x*3.7);
-          const u=x-1.29+j*.509+shift,z=-1.91+.092*Math.cos(k*12+j*.52);
+          const shift=.095*Math.sin(j*7.872+y*14+x*3.7)+(j===5?-.088:j===0?.084:0);
+          const u=x-1.29+j*.509+shift,z=-1.91+.087*Math.cos(k*12+j*.52);
           const radiusScale=.899+.148*Math.cos(u*23.77+k*6.41);
           if(j===3 && y>2.9 && x>0){
             parcels(m,u,y+.049,z);
@@ -710,6 +715,9 @@ function arcade(m) {
   return counterLamps;
 }
 
+const thwartThickness=.067,thwartHeight=.331;
+export const seatHeight=thwartHeight+thwartThickness/2;
+
 function skiff(T,h,surface){
   const m=workshopMesh(T,{...h,kind:'ferry'},surface);
   const {box,face,beam}=m;
@@ -807,20 +815,21 @@ function skiff(T,h,surface){
         for(const z of [.738,.911])box('brass',dark,s*.302,.301,z,.015,.004,.015);
       }
     });
-    // At rest each loom bears on the middle thwart. Carry it through
-    // the throat into a dished blade. Grain follows the length of the oar.
+    // Lay the two looms head to tail on the port rail. Their taper
+    // seats the lower one on the rising rail at two points 0.964 m apart.
+    // Neither the central passenger nor the hauling line crosses the oars.
     const rings=[[-1.065,.017,.017],[-1.046,.022,.022],[-.862,.019,.019],
       [-.786,.025,.025],[.613,.023,.023],[.741,.035,.02],[.888,.072,.017],
       [1.078,.081,.013],[1.161,.058,.012],[1.189,.017,.009]];
     const point=(j,i)=>{
       const [z,r,h]=rings[j],a=TAU*i/8;
       const dx=r*Math.cos(a), scoop=j<=4?0:(dx/r)**2*.012;
-      const len=z+(side<0?.028:-.03);
-      const offset=.254-.081*len+side*(.028+.034*len);
-      const slope=side<0?-.094:-.091;
-      const norm=[Math.cos(a)*h,Math.sin(a)*r,(side*.081-.034)*Math.cos(a)*h-slope*r*Math.sin(a)];
+      const len=z-.062, base=.466078+(side<0?.047576:0);
+      const pitch=.00143,c=Math.cos(pitch),s=Math.sin(pitch);
+      const dy=h*Math.sin(a)+scoop;
+      const norm=[side*Math.cos(a)*h,c*Math.sin(a)*r,s*Math.sin(a)*r];
       const size=Math.hypot(...norm);
-      return {p:[side*offset+dx,.404+slope*len+h*Math.sin(a)+scoop,len],
+      return {p:[-.64+side*dx,base+c*dy-s*side*len,s*dy+c*side*len],
         n:norm.map(v=>v/size),texture:[len,(i/8)*TAU*r]};
     };
     for(let j=0;j<rings.length-1;j++)for(let i=0;i<8;i++){
@@ -832,9 +841,21 @@ function skiff(T,h,surface){
       const cap=Array.from({length:8},(_,i)=>point(j,i).p);
       face('wood',.84,j?cap:cap.reverse());
     }
+    // Continuous retaining strap. Share the bends so there are no
+    // buried end faces or open mitres between adjoining lengths.
+    const wrap=[[-.672,.408],[-.666,.514],[-.658,.532],[-.64,.54],[-.622,.532],[-.614,.514],[-.605,.408]];
+    const seam=wrap.map(([x,y],j)=>{
+      const a=wrap[Math.max(0,j-1)],b=wrap[Math.min(wrap.length-1,j+1)];
+      const u=b[1]-a[1],v=a[0]-b[0],k=.004/Math.hypot(u,v),z=.482*side;
+      return [[x,y,z-.016],[x+k*u,y+k*v,z-.016],[x+k*u,y+k*v,z+.016],[x,y,z+.016]];
+    });
+    for(let j=1;j<seam.length;j++)for(let i=0;i<4;i++){
+      const n=(i+1)%4,p=seam[j-1],q=seam[j];
+      face('wood',1.62,[p[i],q[i],q[n],p[n]]);
+    }
   }
   for(let i=-2;i<=2;i++)box('plank',.88,.129*i,.043,0,.123,.054,2.213-.15*i*i,.007);
-  for(let k=-1;k<=1;k++)box('wood',.94+.18*k,0,.331,.106*k,1.166,.067,.103,.015);
+  for(let k=-1;k<=1;k++)box('wood',.94+.18*k,0,thwartHeight,.106*k,1.166,thwartThickness,.103,.015);
   // The haulage cable passes over the starboard rail. Oars are stowed
   // while the boat is guided between the two iron rings on shore.
   box('wood',.83,.618,.414,0,.326,.081,.257,.013);

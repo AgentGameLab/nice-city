@@ -188,8 +188,8 @@ function openDiffuser(part){
 
 // A fine carrying bow can trade redundant samples for the hardware it
 // supports. Remove only isolated samples on a monotone segment, never a
-// grip extremum or a bend farther than a fifth of the wire radius.
-function wirePath({points,radius}) {
+// grip extremum or a bend farther than the allowed fraction of a wire radius.
+function wirePath({points,radius},tolerance) {
   if(points.length<9)return points;
   const path=[points[0]];
   for(let i=1;i<points.length-1;i++){
@@ -199,7 +199,7 @@ function wirePath({points,radius}) {
       const span=d.reduce((s,x)=>s+x*x,0);
       if(span){
         const t=d.reduce((s,x,j)=>s+x*(p[j]-a[j]),0)/span;
-        if(d.reduce((s,x,j)=>s+(a[j]+t*x-p[j])**2,0)<(.19*radius)**2)continue;
+        if(d.reduce((s,x,j)=>s+(a[j]+t*x-p[j])**2,0)<(tolerance*radius)**2)continue;
       }
     }
     path.push(p);
@@ -215,7 +215,7 @@ function refineWicks(pack){
     if(p.form!=='rail'||p.radius>.009||p.segments<6)continue;
     // Keep at least four sides at the ends of the fine cage rods.
     const reduction=2;
-    const path=wirePath(p),sides=p.segments-reduction;
+    const path=wirePath(p,.19),sides=p.segments-reduction;
     chosen.set(p,{sides,path});
     spare+=2*sides*(p.points.length-path.length)*p.copies.length;
     credit+=2*reduction*(p.points.length-1)*p.copies.length;
@@ -283,6 +283,16 @@ function refineWicks(pack){
     item.price+=fee;
   }
   if(spare) {
+    // First reserve all of the existing diffuser, burner and return
+    // surfaces. Only spend the remainder on a smoother carrying bow.
+    for(const [p,item] of chosen){
+      if(!item.path||item.path.length===p.points.length)continue;
+      const path=wirePath(p,.045);
+      const cost=2*item.sides*(path.length-item.path.length)*p.copies.length;
+      if(cost>credit)continue;
+      item.path=path;
+      credit-=cost;
+    }
     for(const [p,item] of chosen){
       if(item.sides!==4||!item.path||item.path.length>5)continue;
       const cost=4*(item.path.length-1)*p.copies.length;

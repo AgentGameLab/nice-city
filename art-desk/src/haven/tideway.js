@@ -1,4 +1,4 @@
-import { SILL, LAND, END, streetY, berth } from './tideway-mesh.js';
+import { SILL, LAND, END, streetY, berth, seatHeight } from './tideway-mesh.js';
 
 const duration=8, landing=END-.15;
 const ease=t=>t*t*(3-2*t);
@@ -124,7 +124,7 @@ export function mountPassage({runtime,playMode,env,camera}) {
       if(here){
         const {seat}=ride;
         // This pose uses the same matrix and water sample as the actual mesh.
-        passage.boat.localToWorld(seat.position.set(0,.025,0));
+        passage.boat.localToWorld(seat.position.set(0,seatHeight,0));
         if(ride.progress>=1||!playMode.passageSeat(seat))dock();
       }
     }

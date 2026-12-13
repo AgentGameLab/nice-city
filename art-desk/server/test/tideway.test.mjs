@@ -163,7 +163,7 @@ function setup(yaw=0){
 
 test('a rider can pause, land at either bank, ride back and use high ground',()=>{
   for(const yaw of [0,Math.PI/2]){
-    const {f,player,localPoint}=setup(yaw);
+    const {f,player,localPoint,runtime}=setup(yaw);
     assert.ok(f.status().available && f.board());
     assert.equal(f.board(),false);
     f.tick(1);
@@ -175,8 +175,19 @@ test('a rider can pause, land at either bank, ride back and use high ground',()=
     f.pause();
     f.tick(20);
     assert.ok(f.status().paused);
-    // The seat is slightly above the roll axis and follows the moving hull.
-    close(player.z,8,.001);close(player.x,24,.001);
+    // Locate the actual top of the centre board independently of its
+    // authored height. Test in hull space so roll cannot mask a bad seat.
+    const boat=runtime.nodes.get('street').content.userData.passage.boat;
+    boat.updateWorldMatrix(true,true);
+    const local=boat.worldToLocal(new T.Vector3().copy(player));
+    close(local.x,0);close(local.z,0);
+    const ray=new T.Raycaster(boat.localToWorld(new T.Vector3(0,1,0)),
+      new T.Vector3(0,-1,0).transformDirection(boat.matrixWorld));
+    const hit=ray.intersectObject(boat)[0];
+    assert.ok(hit);
+    close(local.y,boat.worldToLocal(hit.point).y);
+    close(boat.getWorldPosition(new T.Vector3()).z,8,.001);
+    close(boat.getWorldPosition(new T.Vector3()).x,24,.001);
     close(f.status().progress,.5);
     f.pause();f.tick(4);
     assert.equal(f.status().aboard,false);

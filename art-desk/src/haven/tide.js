@@ -88,7 +88,9 @@ export function displacementPatch() {
         work[k]+=slope*dx/r;
         work[k+1]+=slope*dz/r;
         work[k+2]+=lift;
-        work[k+3]+=Math.max(0,lift-.16);
+        // The slope can propagate below the breaking threshold.
+        const breaking=Math.max(0,lift-.223);
+        work[k+3]=Math.max(work[k+3],breaking);
       }
     }
   }
@@ -181,6 +183,20 @@ function displacement(x,z,t){
   }
   return y*(1-T.MathUtils.smoothstep(Math.hypot(x,z),46,86));
 }
+// Relative entry speed of each hull station. Rising water has the
+// same effect as a dipping gunwale. Seeks must not spray the new berth.
+export function loadWaterline(point,x,y,z,surface,dt) {
+  const gap=y-surface;
+  // Calling an idle skiff to the other landing moves it in one tick.
+  // Allow normal travel and roll, but never difference two remote waves.
+  const valid=dt>0 && dt<.25 && Number.isFinite(point.gap)
+    && (point.x-x)**2+(point.z-z)**2<(.1+8*dt)**2;
+  const rate=valid?(point.gap-gap)/dt:0;
+  const air=T.MathUtils.smoothstep(rate,.059,.243);
+  point.air=valid?Math.max(air,(point.air||0)*Math.exp(-5.8*dt)):0;
+  point.x=x;point.z=z;point.gap=gap;point.rate=rate;
+}
+
 function chop(q, seconds, differential) {
   let value=differential?vec2(0):float(0);
   for(const {x,z,omega,metres,amplitude,origin} of waves){
@@ -224,15 +240,24 @@ export function makeTide(quality, sun, tint) {
   const wakes=high?Array.from({length:4},()=>({
     position:uniform(new T.Vector4(0,0,0,0)),
     axis:uniform(new T.Vector4(1,0,1,1)),
-    bilge:uniform(new T.Matrix4()),skiff:uniform(0),
+    bilge:uniform(new T.Matrix4()),skiff:uniform(0),air:uniform(new T.Vector4()),
   })):[];
   const bodies=[],posts=[],at=new T.Vector3();
   function interact(eye,now) {
     if(!high)return;
+    water.getWorldPosition(at);
+    waterOrigin.value.set(at.x,at.z);
     for(const body of bodies){
       const {object,p}=body;
       object.getWorldPosition(p);
       body.distance=object.visible ? eye.distanceToSquared(p) : Infinity;
+    }
+    bodies.sort((a,b)=>a.distance-b.distance);
+    // Only bodies with a wake slot can contribute contact ripples.
+    // Distant hulls still retain their transform for motion tracking.
+    for(let i=0;i<bodies.length;i++){
+      const body=bodies[i],{object,p}=body;
+      const sample=i<wakes.length && body.distance<=3025;
       const dt=now-body.stamp;
       const axis=object.matrixWorld.elements;
       const moved=((p.x-body.previous.x)*axis[8]+(p.z-body.previous.z)*axis[10])/
@@ -240,20 +265,17 @@ export function makeTide(quality, sun, tint) {
       const speed=Number.isFinite(object.userData.surge)?object.userData.surge:
         dt>0 && dt<.25 ? T.MathUtils.clamp(moved/dt,-3,3) : 0;
       body.speed+=Math.min(1,Math.max(dt,0)*6)*(speed-body.speed);
-      for(const point of body.strikes){
+      if(sample)for(const point of body.strikes){
         const {u,v}=point;
         const y=p.y+axis[1]*u+axis[9]*v;
-        point.rate=dt>0&&dt<.25&&body.stamp>=0?(point.y-y)/dt:0;
-        point.x=p.x+axis[0]*u+axis[8]*v;
-        point.z=p.z+axis[2]*u+axis[10]*v;
-        point.y=y;
+        const x=p.x+axis[0]*u+axis[8]*v,z=p.z+axis[2]*u+axis[10]*v;
+        const surface=at.y+displacement(x-at.x,z-at.z,now);
+        loadWaterline(point,x,y,z,surface,body.sampled?dt:0);
       }
+      body.sampled=sample;
       body.previous.copy(p);
       body.stamp=now;
     }
-    bodies.sort((a,b)=>a.distance-b.distance);
-    water.getWorldPosition(at);
-    waterOrigin.value.set(at.x,at.z);
     patch.update(eye,now,bodies.slice(0,wakes.length),posts);
     patchOrigin.value.copy(patch.origin);
     for(let i=0;i<wakes.length;i++){
@@ -265,6 +287,9 @@ export function makeTide(quality, sun, tint) {
       wake.position.value.set(b.p.x,b.p.z,b.speed,1-T.MathUtils.smoothstep(b.distance,1200,3025));
       wake.axis.value.set(e[0]/side,e[2]/side,b.r*side,b.s*reach);
       wake.skiff.value=b.skiff?1:0;
+      const [aft,portA,portF,bow,starA,starF]=b.strikes;
+      wake.air.value.set(Math.max(aft.air,portA.air),Math.max(bow.air,portF.air),
+        Math.max(aft.air,starA.air),Math.max(bow.air,starF.air));
       wake.bilge.value.copy(b.object.matrixWorld).invert();
     }
   }
@@ -389,14 +414,16 @@ export function makeTide(quality, sun, tint) {
     const radial=axis.mul(u).add(along.mul(v.mul(a.z).div(a.w)));
     const grad=radial.div(length(radial).max(.001));
     const envelope=b.w.mul(smoothstep(-.42,-.04,gap)).mul(exp(gap.max(0).mul(-1.43)));
-    const eddy=sin(q.z.mul(7.7).add(t.mul(3.3)).add(r2.z.mul(4.73)));
+    const quarters=mix(wake.air.xy,wake.air.zw,smoothstep(-.5,.5,u));
+    const entrain=mix(quarters.x,quarters.y,smoothstep(-.64,.64,v));
+    const eddy=sin(q.z.mul(6.67).add(t.mul(3.3)).add(r2.z.mul(5.61)).add(r3.y.mul(3.7)));
     const curled=gap.sub(.017).add(r3.z.sub(.5).mul(.043));
     const curl=abs(curled).mul(-16.4).exp().mul(b.w);
     const runup=height.sub(.423).mul(4.71).clamp(0,1);
-    const aeration=runup.mul(.94).add(.18).mul(smoothstep(.22,.78,r2.z.add(eddy.mul(.18))));
+    const aeration=runup.mul(.94).mul(entrain).mul(smoothstep(.22,.78,r2.z.add(eddy.mul(.18))));
     spindrift=max(spindrift,curl.mul(aeration).mul(wake.skiff.oneMinus()));
     const compression=smoothstep(.61,1.28,eddy.add(r1.z)).mul(curl);
-    spindrift=max(spindrift,compression.mul(.72));
+    spindrift=max(spindrift,compression.mul(.46).mul(entrain));
     contact=contact.add(grad.mul(curl).mul(.22).mul(wake.skiff.oneMinus()));
     contact=contact.add(grad.mul(curl).mul(eddy.mul(.22).add(.19)));
     const phase=gap.mul(22.8).sub(t.mul(5.6)).add(v.mul(2.3)).add(r2.z.mul(2.34)).add(r1.z.mul(2.73));
@@ -427,7 +454,7 @@ export function makeTide(quality, sun, tint) {
     contact=contact.add(axis.mul(dx.div(abs(dx).max(.01))).mul(crest).mul(wakeEnergy).mul(.39));
     pearls=max(pearls,wakeEnergy.mul(.28).mul(smoothstep(.65,.93,r2.z.add(crest.mul(.21)))));
     occlusion=max(occlusion,exp(gap.max(0).mul(-4.5)).mul(b.w));
-    pearls=max(pearls,smoothstep(1.12,1.55,pulse).mul(envelope).mul(smoothstep(.53,.89,r3.z)));
+    pearls=max(pearls,smoothstep(1.12,1.55,pulse).mul(entrain).mul(envelope).mul(smoothstep(.53,.89,r3.z)));
   }
   if(high){
     color.maskNode=solid.lessThan(.5);
@@ -436,7 +463,7 @@ export function makeTide(quality, sun, tint) {
     // at its world position. The slope bends the actual reflected scene.
     contact=contact.add(train.rg.sub(128/255).mul(r3.z.mul(.38).add(1.11)));
     spindrift=max(spindrift,train.a.mul(r3.z.mul(.94).add(.13)));
-    pearls=max(pearls,train.a.mul(.64).mul(r3.z.mul(.52).add(.59)));
+    pearls=max(pearls,train.a.mul(.39).mul(r3.z.mul(.52).add(.59)));
   }
   const slope=high?chop(p.sub(waterOrigin),t,true).mul(3.92):vec2(swell,cross).mul(.082);
   const d=wave.mul(.52).add(slope).mul(edge.mul(-.22).add(1)).add(rebound).add(contact);

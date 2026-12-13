@@ -569,17 +569,19 @@ export function workshopMesh(T, h, surface) {
         const q=p.xz.add(p.y.mul(T.TSL.vec2(.367,.723)));
         const pore=texture(material.map,q.mul(1.933)).r;
         const wash=texture(material.map,q.mul(.31)).r;
-        const lenticel=smoothstep(.92,.998,pore).mul(.79);
-        const warm=smoothstep(.735,.951,wash);
-        const fleck=vec3(.71,.48,.19).mul(lenticel);
-        const blush=mix(vec3(.858,.769,.51),vec3(1.27,1.142,.948),warm);
-        const colour=blush.add(fleck).mul(pore.mul(.65).add(.551));
+        // The grain in the shared glaze tile has a narrow value range.
+        // Separate pinhead flecks from coarser patches of sun blush.
+        const lenticel=smoothstep(.934,.961,pore);
+        const warm=smoothstep(.834,.918,wash);
+        const fleck=vec3(.48,.85,.37).mul(lenticel);
+        const blush=mix(vec3(.84,.52,.4),vec3(1.28,1.46,.92),warm);
+        const colour=blush.add(fleck).mul(pore.mul(1.52).sub(.189));
         const wax=material;
         wax.colorNode=materialColor.rgb.mul(mix(vec3(1),colour,skin));
-        wax.roughnessNode=mix(materialRoughness,pore.mul(.233).add(.144),skin);
+        wax.roughnessNode=mix(materialRoughness,pore.mul(.61).sub(.264),skin);
         const rim=positionViewDirection.dot(normalViewGeometry).abs().oneMinus().pow(3);
         const turn=normalLocal.y.mul(.44).add(.56);
-        const scatter=vec3(.085,.032,.008).mul(rim).mul(turn).mul(skin);
+        const scatter=vec3(.127,.045,.009).mul(rim).mul(turn).mul(skin);
         wax.userData.wrap=scatter;
         wax.userData.managed=true;
       }

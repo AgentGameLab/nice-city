@@ -9,8 +9,32 @@ const hooks=registerHooks({resolve(name,context,next){
   return next(imports[name]?new URL(imports[name],desk).href:name,context);
 }});
 const T=await import('three');
-const {displacementPatch,makeTide}=await import('../../src/haven/tide.js');
+const {loadWaterline,displacementPatch,makeTide}=await import('../../src/haven/tide.js');
 hooks.deregister();
+
+test('only a closing gap entrains air and old foam decays without seek impulses',()=>{
+  const left={},right={};
+  for(const sample of [left,right]){
+    loadWaterline(sample,0,3,1,2,1/24);
+    loadWaterline(sample,0,3.1,1,2.1,1/24);
+    assert.equal(sample.air,0);
+  }
+  loadWaterline(left,0,3.086,1,2.1,1/24);
+  loadWaterline(right,0,3.114,1,2.1,1/24);
+  assert.equal(left.air,1);
+  assert.equal(right.air,0);
+  for(let i=0;i<24;i++)loadWaterline(left,0,3.086,1,2.1,1/24);
+  assert.ok(left.air<.004);
+  loadWaterline(left,0,3.086,1,2.118,1/24);
+  assert.equal(left.air,1);
+  loadWaterline(left,0,3.086,-5,2.14,1/60);
+  assert.equal(left.air,0);
+  assert.equal(left.rate,0);
+  loadWaterline(left,0,3.086,-4.963,2.15,1/60);
+  assert.equal(left.air,1);
+  loadWaterline(left,0,0,-4.963,2.118,-1);
+  assert.equal(left.air,0);
+});
 
 test('water packets propagate after stopping, dissipate, and reset on seek',()=>{
   const patch=displacementPatch(),eye=new T.Vector3();

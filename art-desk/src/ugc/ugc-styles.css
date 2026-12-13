@@ -3628,7 +3628,7 @@ body[data-play-active=true] #stage .nc-machine-bar:not([hidden]) {
 }
 
 /* Keep the sightline between pipes and lighthouse clear. */
-#stage:has(.nc-machine-bar[data-instrument=organ]:not([hidden])) .life-neighbor { display:none }
+#stage:has(.nc-machine-bar[data-instrument=organ]:not([hidden])) :is(.life-neighbor,.nc-keys) { display:none }
 .mb-harbor {
   position:absolute; top:73px; left:20px; z-index:23; pointer-events:auto;
   font:500 13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums;
