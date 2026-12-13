@@ -282,6 +282,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       }
       const a=slot.item;
       if(!a){b.intensity=0;return}
+      if(a.l.moving)a.p.set(a.l.x,a.l.y,a.l.z).applyMatrix4(a.root.matrixWorld);
       if(a.wanted)slot.gain=Math.min(1,slot.gain+dt*1.17);
       if(b.castShadow && (!b.position.equals(a.p)||b.distance!==a.l.distance || !b.shadow.map))
         b.shadow.needsUpdate=true;
@@ -337,7 +338,11 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       nextShadow=t+(playMode.inFirstPerson()?.116:.05);
     }
   }
-  function tick(t, recording, signals) {
+  function react(t,signals) {
+    if(!anchor.group.visible)return;
+    for(const item of reactions)item.react(item.workId,signals,t);
+  }
+  function tick(t, recording) {
     if(!anchor.group.visible)return;
     const night=env.cityTime?.night?1:0;
     const cloud=env.lastAtmo?.overcast||0;
@@ -375,7 +380,6 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     tide.t.value=t;
     tide.interact(camera.position,t);
     tide.illuminate(env.sun.intensity,env.sun.color,env.sunDir);
-    for(const item of reactions)item.react(item.workId,signals,t);
     updateLights(t,night);
     reflectLamps(night);
   }
@@ -404,7 +408,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     env.apply(env.lastEnv);
   }
   const look={preset:'natural',saturation:.926,contrast:1.016,vignette:.265,coastal:true};
-  return {tick,refresh,dispose,anchor,tier,ready,look};
+  return {react,tick,refresh,dispose,anchor,tier,ready,look};
 }
 
 // Only walkable components need a local-space query. Reindex once per revision.

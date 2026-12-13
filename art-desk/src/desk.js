@@ -309,10 +309,13 @@ function drawWorld(dt) {
   const near = Math.min(Math.max(camDist / 400, 0.05), 2), far = Math.max(camDist * 20, 4000);
   if (Math.abs(camera.near - near) > near * 0.1 || camera.far !== far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
   env.tick(dt, camera.position, orbit.target); // 天穹跟镜头、GPU 降水、雾随距离放宽
-  basin?.tick(runtime.elapsed, !!savedLens, bayVisit?.visuals(runtime.elapsed) ?? machines?.signals);
+  // Sample the actuators, move each craft and instrument once, then
+  // light the resulting surfaces and cast their ripples at the same time.
+  basin?.react(runtime.elapsed+dt, bayVisit?.visuals(runtime.elapsed+dt) ?? machines?.signals);
   if (!basin) env.follow(orbit.target, camDist);
   if (marker.visible) marker.scale.setScalar(Math.max(1, camera.position.distanceTo(marker.position) / 25)); // 远看也看得见落点
   runtime.tick(dt, camera);
+  basin?.tick(runtime.elapsed, !!savedLens);
   life?.tick();
   if (contacts) contacts.update(camera, playMode?.getMode() === 'walk' ? playMode.getHumanAvatar() : null);
   lightPool.trackMobile();

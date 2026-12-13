@@ -262,7 +262,7 @@ function sails(T,h,surface,hull) {
   const xyz=[],uv=[],colors=[],index=[],weight=[],phase=[],seams=[];
   const edge=new T.Color(h.tint).toArray();
   const steps=34,rows=43;
-  const leech=[];
+  const leech=[],belly=[],gores=[];
   for(const fore of [false,true]) {
     for(let i=0;i<steps;i++) for(let j=0;j<rows;j++) {
       const start=xyz.length/3;
@@ -281,6 +281,10 @@ function sails(T,h,surface,hull) {
         // Knots move with their own spar and have no free flutter.
         sheet.push(fore?1-T.MathUtils.smoothstep(p[2]-mast,.77,3.24):1);
         leech.push(Math.sin(Math.PI*v)**.85*(fore?1-u:u)**2.3*(fore?.63:1));
+        // Signed camber relative to the straight line between the spars.
+        // A released panel transfers this length to shorter folds.
+        belly.push((fore?.418:.638)*Math.sin(Math.PI*u)*Math.sin(Math.PI*v));
+        gores.push((fore?.82:1)*Math.sin(Math.PI*v)**.84*(.39+.61*Math.sin(Math.PI*u)));
         phase.push(3*u+4*v+.34*Math.sin(7*v-u)+(fore?1.75:0));
       }
       index.push(start,start+1,start+2,start,start+2,start+3);
@@ -319,34 +323,45 @@ function sails(T,h,surface,hull) {
   mesh.castShadow=mesh.receiveShadow=true;
   function wind(t) {
     const p=g.attributes.position,albedo=g.attributes.color;
-    const pressure=.45+.38*Math.sin(.91*t)+.17*Math.sin(2.41*t+.35);
+    const drive=t=>.44+.45*Math.sin(1.43*t-.57*Math.cos(2.31*t))+.19*Math.sin(3.46*t+.35);
+    const pressure=drive(t);
     const lag=t-.28;
-    const yaw=.032*Math.sin(.91*lag)+.009*Math.sin(2.41*lag+.35)+.007*Math.cos(.61*t);
+    const yaw=.083*Math.sin(1.43*lag-.57*Math.cos(2.31*lag))+.018*Math.sin(3.46*lag+.35)+.017*Math.cos(.61*t);
     const c=Math.cos(yaw),s=Math.sin(yaw);
     swing(c,s);
-    for(let i=0;i<p.count;i++) {
+    for(const same of seams) {
+      const i=same[0];
       // A light headsail fills first. The heavier main filters the high
       // frequencies of the same gust and loses tension in the wake.
       const jib=i>=p.count/2;
       const clock=jib?t:t-.36,fold=phase[i],u=uv[i*2]/3,v=uv[i*2+1]/3.5;
       const curl=jib?7.53*t+v*12.31-u*4.53:4.37*t-v*7.71-u*9.35;
       const gust=.74*Math.sin(1.37*clock+fold*.54)+.26*Math.sin((jib?3.92:2.37)*t+fold*1.83);
-      const ripple=(jib?.168:.097)*Math.sin(curl)*(.31+.69*(1-pressure));
+      const filling=drive(clock-(jib?1-u:u)*.28-.12*v);
+      const slack=1-T.MathUtils.smoothstep(filling,-.06,.78);
+      const ripple=(jib?.31:.22)*Math.sin(curl)*(.23+.92*slack);
+      // Small short waves depart from the luff, curving towards the foot
+      // as the free edge snaps open and the load returns to the spar.
+      const travel=(jib?1-u:u)*21.61+v*3.74+2.35*Math.sin(v*3+u)-(jib?10.03:7.21)*t;
+      const foldHeight=gores[i]*slack*(.078*Math.sin(travel)+.026*Math.sin(travel*1.97+v*6));
       const pulse=.41+.59*Math.cos(t*(jib?1.82:1.11)+fold*.41)**4;
-      const edge=leech[i]*(.034*gust+.055*pulse*Math.sin(curl+fold*.63));
+      const edge=leech[i]*(.08*gust+(.041+.147*slack)*pulse*Math.sin(curl+fold*.63));
       // The footprint of a filling sail shrinks in both the chord
       // and vertical directions. A slack leech curls alternately in
       // and out before the belly is loaded. Corners have zero weight.
-      const tension=weight[i]*(.15*gust-.33*(2*pressure-1));
-      const pull=leech[i]*Math.sin(curl*.47+v*2.8)*(.031+.026*pulse);
-      const x=xyz[3*i]+tension+weight[i]*ripple+edge;
-      const z=xyz[3*i+2]+pull+.381*edge+(jib?-.213:.286)*tension-mast;
+      const tension=belly[i]*(.91*slack-.103)+weight[i]*(.21*gust-.061*pressure);
+      const pull=leech[i]*Math.sin(curl*.47+v*2.8)*(.059+.097*slack*pulse);
+      const x=xyz[3*i]+tension+weight[i]*ripple+edge+foldHeight;
+      const z=xyz[3*i+2]+pull+.381*edge+(jib?.164:-.228)*tension-mast;
       const a=1+(c-1)*sheet[i],b=s*sheet[i];
-      p.setX(i,x*a+z*b);
-      p.setY(i,xyz[3*i+1]+weight[i]*ripple*.92-.28*edge+.211*tension-.17*pull);
-      p.setZ(i,mast+z*a-x*b);
-      const gather=1-(.02+leech[i]*.117)*Math.max(0,-Math.sin(curl))**3*(1-pressure);
-      albedo.setXYZ(i,colors[3*i]*gather,colors[3*i+1]*gather,colors[3*i+2]*gather);
+      const gather=1-(.039+leech[i]*.14)*Math.max(0,-Math.sin(curl))**3*slack
+        -.16*Math.max(0,-foldHeight*9);
+      for(const k of same){
+        p.setX(k,x*a+z*b);
+        p.setY(k,xyz[3*i+1]+weight[i]*ripple*.64-.24*edge+.127*tension-.17*pull);
+        p.setZ(k,mast+z*a-x*b);
+        albedo.setXYZ(k,colors[3*k]*gather,colors[3*k+1]*gather,colors[3*k+2]*gather);
+      }
     }
     p.needsUpdate=true;
     albedo.needsUpdate=true;
@@ -366,7 +381,7 @@ function wash(T) {
       const t=2*j/samples-1;
       const taper=Math.max(.024,1-Math.abs(t)**4);
       for(let k=0;k<3;k++) {
-        const radius=row===0?[-.16,.039,.34][k]:[-.054,.042,.112][k]+(row-1)*.141;
+        const radius=row===0?[-.16,.039,.27][k]:[-.052,.036,.083][k]+(row-1)*.096;
         const x=s*(breadth(t)*.807+radius*Math.sqrt(taper)),z=t*3.762;
         const q=1.7*row+8*t+2.37*s;
         xyz.push(x,.011,z);
@@ -405,7 +420,7 @@ function wash(T) {
       const breaking=Math.max(0,immersion*4.1+.18*swell);
       const froth=crest*(.31-.064*row+breaking*.51);
       const gap=Math.max(0,.47+.86*Math.sin(q*3.51+t*2.45)+.42*Math.cos(2.29*q-t*.791));
-      const bright=row===0?.39-.083*foam:froth*gap;
+      const bright=row===0?.31-.091*foam:froth*gap*(.52+.28*swell);
       color.setW(i,k===1?Math.min(.818,bright)*Math.pow(taper,.25):0);
     }
     position.needsUpdate=true;
@@ -447,7 +462,7 @@ export function buildBoat(T,h,surface) {
     // The boat yaws around the riding point, drifting across the wind
     // a little before the line takes up. Keep the wash on the same skin.
     const yaw=.067*Math.sin(seconds*.81)+.032*Math.sin(seconds*1.38+.17);
-    hull.position.x=.158*Math.sin(.91*seconds)+2.18*Math.sin(yaw);
+    hull.position.x=.088*Math.sin(.91*seconds)+1.41*Math.sin(yaw);
     hull.position.z=.193*Math.sin(.78*seconds+.71)+.045*Math.sin(seconds*1.77);
     hull.rotation.y=yaw;
     water.mesh.position.x=hull.position.x;
