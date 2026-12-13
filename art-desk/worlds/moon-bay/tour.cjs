@@ -91,15 +91,16 @@ app.whenReady().then(async()=>{
    await sleep(1400);
    const info=await js("(()=>{const c=document.getElementById('view'),a=artDesk;return [c.width,c.height,a.stats().backend,a.runtime.nodes.size,a.env.cityTime.hour,a.env.cityTime.tideM,a.quality.preset.tier]})()");
    console.log('NATIVE',info.join(' '));if(info[2]!=='webgpu'||info[6]!==quality)throw Error('Renderer or tier');
+   const walkStart=14;
    const aim=async indoor=>{
      // The observer stands to one side in the reverse angle. For
      // the walk, start at the bridge landing and take the centre aisle.
-     const entrance={x:8,z:3.38-1.44*Math.min(6.5,Math.max(0,start-19.5)),yaw:Math.PI};
+     const entrance={x:8,z:11.3-1.44*Math.min(12,Math.max(0,start-walkStart)),yaw:Math.PI};
      const point=indoor?(view==='walk'?entrance:{x:9.14,z:-9.74,yaw:-2.12}):{x:8,z:26,yaw:Math.PI};
      if(!await js('artDesk.playMode.landOnDeck('+JSON.stringify(point)+')'))throw Error('Deck unavailable');
      await sleep(500);
    };
-   const atInstrument=start<34 && end>19.5;
+   const atInstrument=start<34 && end>walkStart;
    if(atInstrument)await aim(true);
    const walking=atInstrument && view==='walk';
    // An entry may start in either view. Check the result, not the
@@ -145,7 +146,7 @@ app.whenReady().then(async()=>{
              }
              const p=play.getState();
              if(!play.inFirstPerson() || !p.grounded)throw Error('Lost footing');
-             if(${t>=19.5})shot[0]=a.camera.position.toArray();
+             shot[0]=a.camera.position.toArray();
              footprint=[p.x,p.y,p.z,p.speed];
            }else if(${atInstrument && !walking && t<34}){
              play.getHumanAvatar().userData.avatarApi.update(${dt},a.runtime.elapsed,{speed:0});
@@ -177,7 +178,7 @@ app.whenReady().then(async()=>{
    const stats=await js('(()=>{const {backend,viewport,dpr}=artDesk.stats();return {backend,viewport,dpr}})()');
    for(let i=Math.round(start*fps);i<Math.round(end*fps);i++){
      const t=i/fps;
-     const advance=analog && t+1/fps>19.5 && t<26;
+     const advance=analog && t+1/fps>walkStart && t<26;
      if(advance!==moving){
        moving=advance;
        await js(moving
@@ -198,8 +199,8 @@ app.whenReady().then(async()=>{
      }
      const substeps=Math.ceil(10/fps),dt=1/(substeps*fps);
      // Intersect each simulation step with the walking interval.
-     // A 1 Hz preview also has to cover the half second before t=20.
-     const interval=j=>walking?Math.max(0,Math.min(t+(j+1)*dt,26)-Math.max(t+j*dt,19.5)):0;
+     // A preview may sample at a non-integral rate.
+     const interval=j=>walking?Math.max(0,Math.min(t+(j+1)*dt,26)-Math.max(t+j*dt,walkStart)):0;
      for(let j=0;j<substeps-1;j++)await record(t,false,dt,interval(j));
      const bytes=Buffer.from(await record(t,true,dt,interval(substeps-1)),'base64');
      if(bytes.length<W*H*.015||problems.size)throw Error('Review image at '+t+' '+bytes.length);
@@ -208,7 +209,7 @@ app.whenReady().then(async()=>{
      if(i%Math.ceil(fps*5)===0){let line=[i,t,bytes.length,(Date.now()-t0)/1000];console.log('FRAME',...line);fs.appendFileSync(path.join(out,'progress.txt'),line.join(' ')+'\n')}
    }
    if(moving)await js('artDesk.playMode.stickEnd()');
-   if(walking && start<=19.5 && end>=26 && !(footsteps.at(-1)?.[3]<-5.6))throw Error('Doorway blocked');
+   if(walking && start<=walkStart && end>=26 && !(footsteps.at(-1)?.[3]<-5.6))throw Error('Doorway blocked');
    await js('artDesk.releaseLens()');
    if(problems.size||renderFrames.length!==timelog.length)throw Error('Incomplete render pass');
    stats.peakDrawCalls=Math.max(...drawLog.map(a=>a[0]));
