@@ -31598,7 +31598,7 @@ class RenderObjects {
 
 		// A replacement can have the same version and layout. Rebind its
 		// texture references and dispose listeners before considering reuse.
-		if ( renderObject !== undefined && material._shadowAlphaTransitions !== undefined &&
+		if ( renderObject !== undefined && material._shadowAlphaTransitions > 0 &&
 			object.material === this.renderer._currentSourceMaterial &&
 			( renderObject._sourceMaterial !== object.material || renderObject.geometry !== object.geometry ) ) {
 
@@ -31632,7 +31632,7 @@ class RenderObjects {
 			const versionChanged = renderObject.version !== material.version;
 			if ( versionChanged || renderObject.needsUpdate ) {
 
-				const reuse = versionChanged && material._shadowAlphaTransitions !== undefined &&
+				const reuse = versionChanged && material._shadowAlphaTransitions > 0 &&
 					renderObject.initialNodesCacheKey === renderObject.getDynamicCacheKey() &&
 					( ! clippingContext || clippingContext.cacheKey === renderObject.clippingContextCacheKey ) &&
 					reuseShadowKey( renderObject );

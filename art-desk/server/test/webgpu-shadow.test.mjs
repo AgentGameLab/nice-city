@@ -99,11 +99,12 @@ test('alternating foliage and opaque shadows reuse only unchanged draw keys', as
   leaf.material.alphaTest = .31;
   leaf.material.map = new T.Texture();
   leaf.material.positionNode = T.TSL.positionLocal.add(T.TSL.vec3(.01,0,0));
-  let draw, checks = 0;
+  let draw, position, checks = 0;
   const key = pass.customProgramCacheKey;
   pass.customProgramCacheKey = function () { checks++; return key.call(this); };
   scene.overrideMaterial = pass;
   renderer._handleObjectFunction = (object, material, scene, camera, lightsNode, group, clip, id) => {
+    position = material.positionNode;
     draw = renderer._objects.get(object, material, scene, camera, lightsNode, context, clip, id);
     draw._bindings = []; // No GPU bindings to release in this device-free test.
   };
@@ -111,6 +112,14 @@ test('alternating foliage and opaque shadows reuse only unchanged draw keys', as
     renderer.renderObject(o, scene, light.shadow.camera, o.geometry, o.material, null, lights, clip);
     assert.equal(pass.alphaTest, o.material.alphaTest);
     return draw;
+  }
+  // No leaf has used this light. Alternating equivalent opaque materials
+  // must keep the existing draw, as in the unmodified renderer.
+  const initial = render(rigid);
+  const plain = rigid.material, alternate = plain.clone();
+  for (let i = 0; i < 10; i++) {
+    rigid.material = i % 2 ? plain : alternate;
+    assert.equal(render(rigid), initial);
   }
   for (let i=0;i<4;i++) { render(leaf); render(rigid); }
   const warmed = checks, version = pass.version;
@@ -129,7 +138,8 @@ test('alternating foliage and opaque shadows reuse only unchanged draw keys', as
   };
   refresh(() => { leaf.material.side = T.DoubleSide; });
   refresh(() => { leaf.material.needsUpdate = true; });
-  refresh(() => { leaf.material.positionNode = T.TSL.positionLocal; });
+  refresh(() => { leaf.material.positionNode = T.TSL.positionLocal; leaf.material.needsUpdate = true; });
+  assert.equal(position, T.TSL.positionLocal);
   refresh(() => { pass.needsUpdate = true; });
   refresh(() => {}, { cacheKey: 'section' });
   const orig = leaf.material;
