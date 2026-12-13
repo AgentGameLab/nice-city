@@ -2,16 +2,63 @@ import { workshopMesh, BOTH, TAU } from './architecture-mesh.js';
 import { dressQuay } from './foreshore.js';
 
 const iron = '#58483b', gilt = '#cb9858', bronze = '#806242';
-const glass = [2.4,1.13,.41];
+const glass = [3.14,1.38,.38];
 export function bridgeHeight(z) {return 4 + .82*(1-z*z/64);}
+
+// The same brushed alloy on the lamps, instrument and resonator. Use
+// object-space metres for the wear so seams don't repeat at each lathe facet.
+const finishes=new WeakMap();
+export function burnish(T,mesh) {
+  if(!finishes.has(T)){
+    const size=256, rgb=new Uint8ClampedArray(size*size*4), grain=new Uint8ClampedArray(rgb.length);
+    let seed=541;
+    const noise=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+    for(let j=0;j<size;j++){
+      const y=j*TAU/size, line=noise()-.5;
+      for(let i=0;i<size;i++){
+        const x=i*TAU/size, k=4*(j*size+i);
+        const drift=Math.sin(x*3+Math.cos(4*y))+Math.cos(y*5+Math.sin(x*7)*1.8)
+          +.41*Math.sin(x*15+y*23)+.32*Math.sin(x*31-y*19);
+        const graininess=noise(), pit=graininess<.012?.42:0;
+        const oxide=Math.max(0,drift-1.12)*.26+pit;
+        const value=236+15*line+22*(graininess-.5)-148*oxide;
+        rgb[k]=value-71*oxide;rgb[k+1]=value;rgb[k+2]=value+20*oxide;rgb[k+3]=255;
+        grain[k]=121+14*line+33*graininess-135*pit;
+        grain[k+1]=124+21*line+33*graininess+142*oxide;
+        grain[k+2]=233-121*oxide;grain[k+3]=255;
+      }
+    }
+    const texture=data=>{
+      const t=new T.DataTexture(new Uint8Array(data.buffer),size,size);
+      t.wrapS=t.wrapT=T.RepeatWrapping;
+      t.generateMipmaps=true;
+      t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;
+      t.needsUpdate=true;
+      return t;
+    };
+    const map=texture(rgb), surface=texture(grain);
+    map.colorSpace=T.SRGBColorSpace;
+    finishes.set(T,{map,roughnessMap:surface,metalnessMap:surface,bumpMap:surface});
+  }
+  const {position,uv}=mesh.geometry.attributes;
+  for(let i=0;i<position.count;i++){
+    const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
+    uv.setXY(i,1.84*x+1.13*z+.29*y,2.3*y-.84*z+.1*x);
+  }
+  Object.assign(mesh.material,finishes.get(T),{metalness:.86,roughness:.59,bumpScale:.00064,envMapIntensity:1.18});
+}
 
 function lamp(m,x,y,z,k=1) {
   const {turn,beam,lights}=m;
   m.at(x,y,z,0,()=>{
-    const ring=(slot,shade,points)=>turn(slot,shade,0,0,0,points.map(([y,r])=>[k*y,k*r]),8,Math.PI/8);
+    const ring=(slot,shade,points,cap=true)=>turn(slot,shade,0,0,0,points.map(([y,r,a])=>[k*y,k*r,a]),8,Math.PI/8,cap);
     ring('brass',iron,[[0,.24],[.08,.24],[.12,.16],[.19,.11],[1.04,.069],[1.09,.113],[1.22,.12],[1.32,.265],[1.36,.265]]);
     ring('brass',gilt,[[.36,.105],[.41,.108],[.425,.076]]);
-    ring('lit',glass,[[1.365,.167,.49],[1.565,.199,1.31],[1.815,.233,.52]]);
+    ring('lit',glass,[[1.365,.102,.17],[1.49,.116,.49],[1.567,.121,1.63],
+      [1.617,.117,1.1],[1.74,.094,.32],[1.815,.084,.13]]);
+    ring('glass','#f5d099',[[1.354,.158],[1.444,.178],[1.726,.215],[1.821,.226]]);
+    ring('brass',iron,[[1.456,.185],[1.47,.187]],false);
+    ring('brass',gilt,[[1.709,.222],[1.719,.223]],false);
     ring('brass',gilt,[[1.36,.19],[1.39,.195]]);
     ring('brass',iron,[[1.765,.247],[1.79,.251]]);
     ring('brass',bronze,[[1.81,.304],[1.845,.321],[1.9,.263],[2.04,.113],[2.07,.122],[2.165,.023]]);
@@ -83,10 +130,31 @@ export function buildBridge(T,h,surface) {
       box('grit',masonry*rand(.75,1.1),x,y+.48,z,.47,.98,.5,.036);
       box('stone',rand(.7,1),x,y+.158,z,.555,.25,.6,.025);
       box('ashlar',rand(.79,.93),x,y+.914,z,.53,.113,.55,.02);
-      box('grit',1.18,x,y+1.01,z,.56,.15,.6,.031);
-      turn('brass',gilt,x,y+.82,z,[[0,.36],[.045,.36]],4,Math.PI/4);
+      box('grit',rand(.92,1.21),x,y+1.01,z,.56,.15,.6,rand(.021,.044));
+      turn('brass',i%3===0?bronze:iron,x,y+.82,z,[[0,.36],[.045,.36]],4,Math.PI/4);
       if(i===0||i===6) lamp(m,x,y+1.085,z,.79);
-      else turn('grit',1.09,x,y+1.09,z,[[0,.18],[.085,.165],[.19,.073],[.212,.02]],8);
+      else {
+        const height=rand(.175,.234), phase=rand(0,TAU);
+        turn('ashlar',rand(.63,.87),x,y+1.084,z,[[0,.206],[.021,.183],[.029,.17]],9,phase);
+        // The stone's weathered crest is chipped independently of the
+        // square bedding block. The narrow lip grows moss on its damp side.
+        const rim=Array.from({length:13},(_,j)=>{
+          const a=phase+j*TAU/13,c=Math.cos(a),s=Math.sin(a);
+          const point=(r,h)=>[x+c*r,y+1.108+h,z+s*r];
+          const chip=rand(0,1)>.84?.045:rand(0,.016);
+          return [point(rand(.148,.17),0),point(.157-chip*.52,height*.34-chip),
+            point(.102-chip,height*.76-chip*.5),point(rand(.028,.057),height-chip*.23)];
+        });
+        rim.forEach((a,j)=>{
+          const b=rim[(j+1)%rim.length];
+          for(let l=0;l<3;l++){
+            const green=l===0&&rand(0,1)>.45;
+            face('grit',green?'#9b9a62':rand(.83,1.06),[a[l],a[l+1],b[l+1],b[l]],
+              [.79,1,1,.79],phase,([u,v,w])=>[u*1.7+w,v*1.3-w]);
+          }
+          face('grit',1.12,[a[3],[x,y+1.11+height,z],b[3]]);
+        });
+      }
       if(i===6)continue;
       const end=z+2.45;
       for(const dy of [.24,.86]) beam('wood',1.06,[x,y+dy,z],[x,top(end)+dy,end],.138,.131,.018);
@@ -103,7 +171,9 @@ export function buildBridge(T,h,surface) {
       }
     }
   }
-  return m.finish();
+  const bridge=m.finish();
+  burnish(T,bridge.getObjectByName('bridge-brass'));
+  return bridge;
 }
 
 export function quaySide(seed) {
@@ -168,7 +238,7 @@ export function buildQuay(T,h,surface) {
   });
   const growth=dressQuay(T,m,h,surface);
   const result=m.finish();
-  if(growth)result.add(growth);
+  if(growth){result.add(growth);result.userData.havenTick=growth.userData.havenTick;}
   return result;
 }
 
@@ -186,9 +256,15 @@ export function buildRelic(T,h,surface) {
   turn('ashlar',1.35,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],12);
   turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],32);
   turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],32);
-  for(let i=0;i<10;i++){
-    const a=i*TAU/10;
-    beam('brass',gilt,[Math.cos(a)*.42,1.36+Math.sin(a)*.42,0],[Math.cos(a)*.5,1.36+Math.sin(a)*.5,0],.024,.036);
+  // Scribed scale follows the turned rim. The teeth and minute marks stay
+  // on the same moving brass mesh so they remain registered as it rotates.
+  for(let i=0;i<60;i++){
+    const a=i*TAU/60, main=i%5===0, u=main?.011:.004;
+    const tick=(r,t)=>[Math.cos(t)*r,.7985+(.459-r)*.134,Math.sin(t)*r];
+    const inner=main?.333:.394;
+    face('brass',iron,[tick(inner,a-u),tick(inner,a+u),tick(.445,a+u),tick(.445,a-u)]);
+    if(main)beam('brass',i%15?gilt:bronze,[Math.cos(a)*.45,1.36+Math.sin(a)*.45,0],
+      [Math.cos(a)*.502,1.36+Math.sin(a)*.502,0],.011,.027,.003);
   }
   const apex=[0,1.684,0],nadir=[0,1.045,0];
   const v=(i,y,r)=>[r*Math.cos(TAU*i/9),y,r*Math.sin(TAU*i/9)];
@@ -200,20 +276,21 @@ export function buildRelic(T,h,surface) {
     face('lit',light,[a,c,v(i-.5,1.292,.137)],[1.86,fall*1.4,.47]);
     face('lit',light,[c,nadir,v(i-.5,1.292,.137)],[fall*1.83,.23,fall*.64]);
   }
-  m.lights.push({x:0,y:1.57,z:.06,color:h.tint,intensity:3,distance:4.6});
+  m.lights.push({x:0,y:1.41,z:-.22,color:h.tint,intensity:8.1,distance:4.6});
   const root=m.finish(),gem=root.children.find(c=>c.name==='relic-lit');
   gem.material.dispose();
   // A cut, transmitting shell with a small inner source. Keep the local
   // light separate from the gem so reflections on the rings stay legible.
   gem.material=new T.MeshPhysicalMaterial({
-    vertexColors:true,roughness:.155,metalness:.06,transmission:.61,
-    thickness:.195,ior:1.54,attenuationDistance:.43,clearcoat:.48,
-    emissiveIntensity:.23,side:T.FrontSide,
+    vertexColors:true,roughness:.105,metalness:.04,transmission:.74,
+    thickness:.181,ior:1.54,attenuationDistance:.36,clearcoat:.59,
+    emissiveIntensity:.153,side:T.FrontSide,
   });
   const heart=new T.Mesh(new T.IcosahedronGeometry(.066),new T.MeshBasicMaterial());
   heart.scale.y=1.72;
   root.add(heart);
   const gears=root.children.find(c=>c.name==='relic-brass');
+  burnish(T,gears);
   for(let j=0;j<3;j++) {
     const ring=new T.Mesh(new T.TorusGeometry(.483+j*.047,j===1?.009:.014,6,63),
       new T.MeshStandardMaterial({color:j===1?bronze:gilt,roughness:.285,metalness:.79}));
@@ -221,6 +298,7 @@ export function buildRelic(T,h,surface) {
     ring.rotation.y=j*TAU/6;
     ring.rotation.x=(j-1)*.105;
     ring.castShadow=true;
+    burnish(T,ring);
     gears.add(ring);
   }
   // Keep the flower in the same local frame as the instrument. A bloom is
@@ -272,7 +350,7 @@ export function buildRelic(T,h,surface) {
     growth=T.MathUtils.damp(growth,bloom?1:0,3,dt);
     present.lerp(goal,1-Math.exp(-5*dt));
     const y=Math.sin(t*1.6)*.044;
-    light.color=present; light.intensity=2.08-growth*1.44;
+    light.color=present; light.intensity=(8.1-growth*3.4)*(1+.044*Math.sin(t*2.72));
     gem.position.y=y+growth*.032;
     gem.rotation.y=t*.52;
     gem.material.color.copy(present);

@@ -1,3 +1,4 @@
+import { scanned } from '../haven/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
@@ -64,6 +65,29 @@ export function bakeLevel(T, pack, level) {
   });
 }
 
+let diffuser;
+function finishMap(T,finish) {
+  if(!finish)return {};
+  if(finish!=='wick')return scanned(T,finish);
+  if(!diffuser){
+    // Scattered light through a frosted cylinder with a hot lower core.
+    const rgba=new Uint8Array(128*128*4);
+    for(let j=0;j<128;j++)for(let i=0;i<128;i++){
+      const v=j/127,theta=i/128*2*Math.PI;
+      const grain=.016*Math.sin(317*theta+j*191)*Math.sin(i*49-j*3);
+      const heat=Math.exp(-((v-.435-.023*Math.cos(theta*3))**2)*13.7);
+      const core=Math.exp(-((v-.386)**2)*75-.95*(1+Math.cos(theta*4)));
+      const g=.087+heat*.64+grain+core*.25;
+      rgba.set([255*g,255*g**1.28,255*g**1.88,255],(j*128+i)*4);
+    }
+    diffuser=new T.DataTexture(rgba,128,128);
+    diffuser.magFilter=diffuser.minFilter=T.LinearFilter;
+    diffuser.wrapS=T.RepeatWrapping;
+    diffuser.needsUpdate=true;
+  }
+  return {map:diffuser,emissiveMap:diffuser};
+}
+
 export function buildAssembly(params, T) {
   const result = inspectAssembly(params);
   if (!result.ok) throw new Error(result.code);
@@ -73,9 +97,15 @@ export function buildAssembly(params, T) {
   for (const { slot, geometry } of bakeLevel(T, pack, current)) {
     const m = pack.materials[slot];
     const material = new T.MeshPhysicalMaterial({
+      ...finishMap(T,m.finish),
       color: m.color, roughness: m.roughness ?? 0.65, metalness: m.metalness ?? 0,
       emissive: m.color, emissiveIntensity: m.emit ?? 0, clearcoat: m.clearcoat ?? 0,
     });
+    if(m.finish==='wick' && m.emit>0 && !group.userData.lights){
+      geometry.computeBoundingBox();
+      const c=geometry.boundingBox.getCenter(new T.Vector3());
+      group.userData.lights=[{x:c.x,y:c.y,z:c.z,color:m.color,intensity:m.emit*.41,distance:2.3}];
+    }
     const obj = new T.Mesh(geometry, material);
     obj.castShadow = obj.receiveShadow = true;
     group.add(obj);

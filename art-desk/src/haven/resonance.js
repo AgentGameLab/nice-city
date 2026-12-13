@@ -1,4 +1,5 @@
 import { BOTH, TAU, workshopMesh } from './architecture-mesh.js';
+import { burnish } from './harbor.js';
 
 const bronze='#785334', gilding='#ddb16b', brass='#c7934d', iron='#362f27', patina='#487571';
 const notes=['low','mid','high'];
@@ -35,6 +36,21 @@ function pipe(m,x,z,base,height,r,front) {
     turn('brass',patina,x,base+y,z,[[0,r*1.04],[.01,r*1.095],[.044,r*1.095],[.05,r*1.04]],12);
   }
   if(front){
+    // A lap joint, dark solder line and hammered rivets run between the two
+    // retaining collars. Move the seam around the tube on adjacent ranks.
+    m.at(x,base,z,x<0?1.03:-.87,()=>{
+      const length=height-.526;
+      box('brass',bronze,0,.338+length/2,r,.019,length,.006,.002);
+      box('brass',iron,.009,.338+length/2,r+.002,.003,length,.004);
+      for(let i=0;i<7;i++){
+        const y=.36+(length-.045)*i/6;
+        box('brass',gilding,0,y,r+.006,.011,.012,.008,.003);
+      }
+    });
+    for(const y of [.356,height-.204]){
+      turn('brass',bronze,x,base+y,z,[[0,r*1.018],[.009,r*1.018]],26,0,false);
+      turn('brass',gilding,x,base+y,z,[[.009,r*1.034],[.015,r*1.033]],26,0,false);
+    }
     box('brass',iron,x,base+.439,z+r*.936,r*1.4,.121,.028,.005);
     box('brass',gilding,x,base+.518,z+r,r*1.54,.047,.049,.007);
     for(const s of BOTH)box('brass',bronze,x+s*r*.73,base+.438,z+r*.912,.013,.188,.081,.004);
@@ -106,7 +122,21 @@ function organ(T,h,surface) {
     }
     pipe(m,x,-.061,1.059,height,r,true);
     box('brass',iron,x,1.112,.484,.513,.048,.366,.01);
-    box('pottery','#f0dda8',x,1.157,.512,.438,.061,.31,.016);
+    box('pottery','#ebdcb8',x,1.157,.512,.438,.061,.31,.016);
+    // Smoothed contact strip and the hairline wear left by fingertips.
+    box('pottery','#c7a976',x,1.158,.666,.398,.009,.003);
+    box('brass',bronze,x,1.127,.665,.419,.009,.008,.002);
+    for(let j=0;j<26;j++){
+      const dx=rand(-.176,.176), z=rand(.516,.642);
+      const h=rand(.002,.015), w=rand(.00028,.0013);
+      m.face('pottery',j%3?'#c7b590':'#fff0c7',[
+        [x+dx-w,1.1877,z],[x+dx,1.1877,z+h],[x+dx+w,1.1877,z-.003],
+      ]);
+    }
+    for(const s of BOTH){
+      turn('brass',bronze,x+s*.186,1.187,.397,[[0,.013],[.004,.013],[.006,.01]],12);
+      box('brass',iron,x+s*.186,1.193,.397,.016,.001,.003);
+    }
     for(let j=0;j<=i;j++){
       const offset=(j-i/2)*.081;
       box('brass',rand(.07,.17),x+offset,1.189,.452,.023,.008,.072,.003);
@@ -126,6 +156,9 @@ function organ(T,h,surface) {
     reeds.push(reed);
   }
   const body=m.finish();
+  burnish(T,body.getObjectByName('organ-brass'));
+  const keys=body.getObjectByName('organ-pottery').material;
+  keys.roughness=.41;
   body.add(...reeds,...ports);
   return {body,update(note,lit,t,attack){
     for(let i=0;i<3;i++){
@@ -241,7 +274,7 @@ function beacon(T,h,surface) {
     }
     for(let i=0;i<7;i++) {
       const lamp=lamps[i];
-      if(i<lit)lamp.material.color.setRGB(3.925,1.52,.329).multiplyScalar(1+.073*Math.cos(t*1.9+i));
+      if(i<lit)lamp.material.color.setRGB(2.63,1.03,.213).multiplyScalar(1+.073*Math.cos(t*1.9+i));
       else lamp.material.color.setRGB(.104,.132,.11);
     }
   }};

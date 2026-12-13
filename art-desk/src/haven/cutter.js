@@ -1,7 +1,7 @@
 import { workshopMesh, BOTH, TAU } from './architecture-mesh.js';
 
 const bronze='#9f7444', hemp='#ab8b59';
-const stations=28, draft=.27, mast=.56;
+const stations=28, draft=.47, mast=.56;
 const breadth=t=>.063+1.477*Math.pow(Math.max(0,1-Math.abs(t)**1.86),.81)*(1-.074*t);
 // Rising sheer, raked stem and stern. The bottom remains immersed along its
 // length. Every strake, the deck and the inside of the rail share stations.
@@ -23,7 +23,7 @@ function plankHull(m) {
   const top=levels.length-1;
   const plankUV=([,y,z])=>[z,y];
   const deckUV=([x,,z])=>[z,x];
-  const wet=[.19,.28,.435,.557,.76,.934,1,.91,.81,.96,1,.74];
+  const wet=[.17,.22,.256,.275,.415,.869,1,.91,.81,.96,1,.74];
   const timbers=levels.map(()=>rand(.725,1.059));
   for(let i=0;i<stations;i++) {
     const a=i*2/stations-1,b=(i+1)*2/stations-1;
@@ -32,7 +32,7 @@ function plankHull(m) {
       for(let j=0;j<top;j++) {
         const planks=[A(j),A(j+1),B(j+1),B(j)];
         const shade=j===9?m.tint:j===8?1.36:timbers[j];
-        const moisture=t=>1-Math.max(0,.87-j*.18)*(.186+.102*Math.sin(t*19)+.075*Math.cos(t*35));
+        const moisture=t=>1-Math.max(0,1-Math.abs(j-4)*.24)*(.15+.16*Math.sin(t*19+s)+.116*Math.cos(t*35));
         const factors=[wet[j]*.87*moisture(a),wet[j+1]*moisture(a),wet[j+1]*moisture(b),wet[j]*.87*moisture(b)];
         if(s<0) {planks.reverse();factors.reverse();}
         face('wood',shade,planks,factors,0,plankUV);
@@ -62,7 +62,8 @@ function plankHull(m) {
   for(const t of BOTH) {
     for(let j=0;j<top;j++) {
       const cap=[hullPoint(t,-1,j),hullPoint(t,1,j),hullPoint(t,1,j+1),hullPoint(t,-1,j+1)];
-      face('wood',.849,t>0?cap:cap.reverse());
+      const moisture=[wet[j],wet[j],wet[j+1],wet[j+1]];
+      face('wood',.849,t>0?cap:cap.reverse(),t>0?moisture:moisture.reverse());
       if(j>=5) {
         const lining=[hullPoint(t,-1,j,true),hullPoint(t,1,j,true),hullPoint(t,1,j+1,true),hullPoint(t,-1,j+1,true)];
         face('wood',.743,t<0?lining:lining.reverse());
@@ -266,12 +267,12 @@ function wash(T) {
       const t=2*j/samples-1;
       const taper=Math.max(.024,1-Math.abs(t)**4);
       for(let k=0;k<3;k++) {
-        const radius=[-.129,.046,.175][k]+row*.111;
-        const x=s*(breadth(t)*.698+radius*taper),z=t*3.703;
+        const radius=row===0?[-.16,.039,.34][k]:[-.054,.042,.112][k]+(row-1)*.141;
+        const x=s*(breadth(t)*.807+radius*Math.sqrt(taper)),z=t*3.762;
         const q=1.7*row+8*t+2.37*s;
         xyz.push(x,.011,z);
         uv.push(x,z);
-        rgba.push(...(row===2?[.081,.286,.287]:[.684,.823,.739]),0);
+        rgba.push(...(row===0?[.002,.009,.008]:row===2?[.051,.173,.147]:[.434,.56,.528]),0);
         nodes.push({x,s,row,q,k,taper,t});
         if(j&&k) {
           const d=first+j*3+k;
@@ -296,14 +297,14 @@ function wash(T) {
       const {x,s,row,q,k,taper,t:u}=nodes[i];
       const swell=Math.sin(1.62*t+q*2.27)+.51*Math.sin(2.82*t+5.41*q);
       const foam=Math.sin(q*13.07-t*2.04)+.55*Math.cos(q*22.34+t*1.41);
-      const immersion=.009-heave-heel*x+pitch*u*3.703-.081*Math.abs(u)**3.45;
-      const line=breadth(u)*(immersion<0?1.16:.62)*immersion;
-      const offset=(.037+row*.017)*swell+.041*foam+line;
-      position.setX(i,x+s*offset*taper);
+      const immersion=-heave-heel*x+pitch*u*3.762-.115*Math.abs(u)**3.45;
+      const line=breadth(u)*(immersion<0?.47:.406)*immersion;
+      const offset=(.013+row*.018)*swell+(.009+row*.016)*foam+line;
+      position.setX(i,x+s*offset*Math.sqrt(taper));
       position.setY(i,.013+(k===1?.012:0)+.009*swell+.006*foam);
       const crest=Math.max(0,.28+.21*swell+.363*foam);
-      const bright=row===0?.041+crest*.42:crest*(.491-.099*row);
-      color.setW(i,k===1?Math.min(.818,bright)*Math.sqrt(taper):0);
+      const bright=row===0?.58-.083*foam:crest*(.455-.086*row);
+      color.setW(i,k===1?Math.min(.818,bright)*Math.pow(taper,.25):0);
     }
     position.needsUpdate=true;
     color.needsUpdate=true;

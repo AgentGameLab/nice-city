@@ -1,3 +1,5 @@
+import { makeBanks } from './banks.js';
+const shorelines=new WeakMap();
 import * as T from 'three';
 import { skyImage } from './daylight.js';
 import { makeRanges } from './ranges.js';
@@ -8,7 +10,7 @@ const up=new T.Vector3(0,1,0);
 
 // An explicit visitor choice. A scene containing another author's marker alone
 // cannot replace the sky. All coordinates, tint and terrain seeds are ordinary data.
-export function mountBasin({ scene, env, camera, runtime, quality, anchor, canvas, playMode, resume, firstPerson, moonBay=false }) {
+export function mountBasin({ scene, env, camera, runtime, quality, anchor, canvas, playMode, resume, firstPerson, moonBay=false,commons }) {
   const root=new T.Group(), controller=new AbortController(), signal=controller.signal;
   const spec=anchor.json.params.haven;
   const origin=anchor.group.getWorldPosition(new T.Vector3());
@@ -19,6 +21,8 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   const sunDir=new T.Vector3(.87,.385,.167).normalize().applyAxisAngle(up,yaw);
   const tide=makeTide(quality.preset,sunDir,new T.Color(spec.tint));
   root.add(tide.water);
+  const banks=moonBay?makeBanks(scene,tier,commons):null;
+  if(banks)shorelines.set(runtime,banks);
   const datum=origin.y-2.6;
   const passageStage={datum,arrival:null,lanes:[]};
   env.passageStage=passageStage;
@@ -39,7 +43,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     sky.material.needsUpdate=true;
     sky.visible=true;
   }).catch(e=>{if(!signal.aborted)console.warn('Basin daylight fallback',e.message)});
-  const count=tier==='low'?2:6;
+  const count=tier==='low'?2:8;
   const bulbs=Array.from({length:count},()=>{
     const bulb=new T.PointLight(0xffb260,0,5,2);
     scene.add(bulb);
@@ -81,6 +85,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       }
     }
     syncBlankGround();
+    tide.survey(runtime,origin,datum,banks?.sync(runtime)||[]);
     lastScan=-10;
   }
   const prevFov=camera.fov;
@@ -185,13 +190,13 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     env.hemi.color.set('#b4d2ff');
     env.hemi.groundColor.set('#bb9478');
     env.hemi.intensity=(1-night*.81)*.86;
-    scene.environmentIntensity=night?.08:.26;
+    scene.environmentIntensity=night?.08:.33;
     if(night && moonBay){
       env.hemi.intensity=.29;
       scene.environmentIntensity=.15;
     }
     env.sunDir=sunDir;
-    env.sun.intensity=(night?.67:8.4)*(1-cloud*.69);
+    env.sun.intensity=(night?.63:6.75)*(1-cloud*.69);
     env.sun.color.copy(sunColor).lerp(moonColor,night);
     env.sun.shadow.radius=1.6;
     shadow(t);
@@ -203,7 +208,8 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     tide.water.position.y=env.cityTime?.tideM||0;
     for(const {waterline,start,scale} of hulls)waterline((datum+tide.water.position.y-start)/scale);
     tide.t.value=t;
-    for(const item of reactions)item.react(item.workId,signals);
+    tide.illuminate(env.sun.intensity,env.sun.color);
+    for(const item of reactions)item.react(item.workId,signals,t);
     updateLights(t,night);
   }
   function dispose(){
@@ -214,13 +220,15 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     camera.fov=prevFov;camera.updateProjectionMatrix();
     scene.remove(sky,root,...bulbs);
     tide.dispose();
+    banks?.dispose();
+    shorelines.delete(runtime);
     ranges.traverse(o=>{o.geometry?.dispose();o.material?.dispose()});
     sky.material.map?.dispose();sky.material.dispose();sky.geometry.dispose();
     env.sky.dome.visible=true;
     env.sun.shadow.autoUpdate=true;
     env.apply(env.lastEnv);
   }
-  const look={preset:'cool',saturation:1.103,contrast:1.031,vignette:.305};
+  const look={preset:'cool',saturation:.993,contrast:1.014,vignette:.214};
   return {tick,refresh,dispose,anchor,tier,ready,look};
 }
 
@@ -233,7 +241,7 @@ export function indexDecks(runtime) {
 }
 const local=new T.Vector3();
 export function deckAt(runtime,x,z) {
-  let highest=null;
+  let highest=shorelines.get(runtime)?.at(x,z)??null;
   for(const {content,group} of decks.get(runtime)||[]){
     const surface=content?.userData.deck;
     if(!surface || !group.visible)continue;

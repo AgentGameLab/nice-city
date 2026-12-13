@@ -287,3 +287,95 @@ export function harborLots() {
   stone('dawn',0,3,116,.72,-.15);
   return lots;
 }
+
+// Apply only to a newly generated second-edition map. Both items are plain
+// nc-assembly/1, including the optical stack. No client-side ID substitution.
+export function dressFurniture(lots) {
+  const ops=lots.get('p_0_1').ops;
+  function assembly(id,materials){
+    const {params}=ops.find(({node})=>node.id===id).node;
+    const parts=[];
+    params.color=materials[0].color;
+    params.pack={format:'nc-assembly/1',materials,parts};
+    // Pin computed curves at sub-micron precision across JS math libraries.
+    const quantize=(_,v)=>typeof v==='number'?Math.round(v*1e8)/1e8:v;
+    const add=(slot,form,spec,copies)=>parts.push(JSON.parse(JSON.stringify(
+      {form,slot,...spec,copies:copies.length?copies:[at()]},quantize)));
+    const block=(slot,size,...copies)=>add(slot,'block',{size},copies);
+    const rail=(slot,radius,points,...copies)=>add(slot,'rail',{radius,points,segments:6},copies);
+    const lathe=(slot,segments,points,...copies)=>add(slot,'lathe',{points,segments},copies);
+    return {block,rail,lathe};
+  }
+  {
+    const {lathe,rail}=assembly('bay_lantern',[
+      {color:'#335e54',metalness:.64,roughness:.39,clearcoat:.17},
+      {color:'#f49845',emit:.58,roughness:.26,clearcoat:.8},
+      {color:'#ffba5b',emit:1.16,roughness:.21,clearcoat:.92},
+      {color:'#ffcf83',emit:2.54,roughness:.26,clearcoat:1,finish:'wick'},
+      {color:'#bb8846',metalness:.82,roughness:.29},
+      {color:'#473725',metalness:.76,roughness:.43},
+    ]);
+    // The handle's top coincides with the original portable grip. Spend
+    // segments along the arch rather than around the thin wire section.
+    rail(5,.0085,seq(27,i=>{
+      const t=pi*i/26+.153*Math.sin(pi*i/13);
+      return [-.139*Math.cos(t),.406+.268*Math.sin(t),0];
+    }));
+    lathe(0,14,[[0,0],[.153,0],[.17,.019],[.165,.034],[.119,.084],[.11,.108]]);
+    lathe(0,14,[[.108,.356],[.17,.37],[.169,.388],[.05,.471],[.04,.511],[0,.511]]);
+    lathe(5,12,[[.116,.08],[.137,.093],[.135,.11]],at(),at(0,.263));
+    lathe(3,16,[[.11,.103],[.128,.154],[.133,.211],[.134,.252],[.127,.319],[.11,.366]]);
+    rail(4,.006,[[0,.068,.127],[0,.151,.145],[0,.313,.145],[0,.391,.156]],
+      ...seq(4,i=>at(0,0,0,1,90*i+28)));
+  }
+  {
+    const {block,rail,lathe}=assembly('bay_bench',[
+      {color:'#dab397',roughness:.8,clearcoat:.065,finish:'wood'},
+      {color:'#46362a',metalness:.69,roughness:.49},
+      {color:'#c59755',metalness:.76,roughness:.32},
+      {color:'#d3e1d1',roughness:.23,clearcoat:.53},
+      {color:'#57321e',roughness:.43,clearcoat:.18},
+      {color:'#d0b885',roughness:.89},
+    ]);
+    const legs=[at(1.35),at(2)],sides=[at(-.9),at(.9)];
+    block(0,[2.26,.079,.14],...seq(4,i=>at(0,.47,-.21+i*.16)));
+    block(0,[2.26,.115,.086],...seq(3,i=>at(0,.695+i*.153,-.282-i*.032)));
+    rail(1,.062,[[0,.067,-.4],[0,.49,-.21],[0,1.08,-.36]],...sides);
+    rail(1,.055,[[0,.056,.36],[0,.48,.24],[0,.71,.24],[0,.75,-.3]],...sides);
+    lathe(2,12,[[.049,1.028],[.068,1.061],[.064,1.103],[.048,1.136],[0,1.146]],
+      at(-.9,0,-.36),at(.9,0,-.36));
+    block(0,[.14,.08,.96],at(-.9,.04),at(.9,.04));
+    rail(0,.043,seq(13,i=>[(i-6)*.188,1.15-.09*((i-6)/6)**2,-.36]));
+    lathe(1,24,[[0,0],[.26,0],[.26,.05],[.18,.08],[.082,.16],[.061,.68],[.18,.73],[0,.73]],...legs);
+    lathe(2,24,[[.069,.22],[.089,.231],[.085,.256],[.067,.268]],...legs);
+    // Four joined boards with rounded lips, dark end grain and hand wear.
+    block(0,[1.35,.087,.157],...seq(4,i=>at(1.675,.7665,-.24+i*.16)));
+    rail(0,.007,[[1.004,.804,0],[2.344,.804,0]],...seq(8,i=>at(0,0,Math.floor(i/2)*.16-.24+(i%2?.073:-.073))));
+    rail(4,.0023,[[0,0,0],[.21,.002,.001],[.49,-.002,0],[.68,0,0]],
+      ...seq(9,i=>at(1.024+.31*(1+Math.sin(i*7)),.734+i*.008,.318,1-.05*(i%4))));
+    rail(4,.002,[[0,0,0],[.08,0,.002],[.139,0,-.001],[.24,0,0]],
+      ...seq(10,i=>at(1.014+.116*i,.809,.287-.061*i,.44+(i%3)*.14)));
+    lathe(2,10,[[.008,0],[.007,.003],[0,.004]],...seq(8,i=>at(1.025+1.29*(i%2),.81,-.24+.16*Math.floor(i/2))));
+    // Keep the open saucer's entire 57 cm square clear for other owners.
+    lathe(1,36,[[0,.81],[.236,.81],[.243,.819],[.24,.825],[.21,.828],[0,.828]],...legs);
+    lathe(2,36,[[.24,.82],[.243,.824],[.237,.828],[.227,.828]],...legs);
+    // A used porcelain cup with a foot ring, flared rim and a tea meniscus.
+    const cup=at(1.732,.811,.201);
+    lathe(3,32,[[0,0],[.052,0],[.074,.006],[.081,.014],[.077,.016],[.049,.006],[0,.006]],cup);
+    lathe(3,32,[[0,.006],[.031,.006],[.033,.013],[.045,.027],[.052,.087],
+      [.054,.1],[.05,.101],[.047,.089],[.042,.038],[.029,.021],[0,.021]],cup);
+    lathe(2,32,[[.053,.093],[.054,.097],[.055,.1],[.05,.102]],cup);
+    lathe(4,32,[[.045,.055],[.042,.053],[0,.053]],cup);
+    rail(3,.0065,seq(17,i=>[-.045-.031*Math.sin(pi*i/16),.06+.028*Math.cos(pi*i/16),0]),cup);
+    // The folded ledger has a ruled spine and two skewed sheets sticking out.
+    const book=at(2.263,.81,.219,1,-15);
+    block(4,[.142,.014,.164],at(2.263,.817,.219,1,-15));
+    block(5,[.137,.003,.154],at(2.264,.826,.221,1,-11),at(2.263,.829,.219,1,-17));
+    rail(4,.003,[[-.066,.02,-.076],[-.066,.02,.076]],book);
+    block(4,[.086,.002,.002],...seq(5,i=>at(2.277-i*.004,.831,.176+i*.014,1,-15)));
+    rail(2,.004,seq(19,i=>[.021*Math.cos(pi*i/9),.026,.042+.018*Math.sin(pi*i/9)]),book);
+    rail(2,.004,[[0,.026,.026],[-.015,.026,-.046]],book);
+    block(2,[.017,.007,.006],at(2.267,.836,.177),at(2.266,.836,.188));
+  }
+  return lots;
+}

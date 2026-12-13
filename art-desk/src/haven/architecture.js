@@ -57,11 +57,14 @@ function roof(m,w,d,eave,ridge,lodge) {
         for(let i=0;i<count+(j%2);i++) {
           const a=Math.max(-span,(i-shift)*step-span)+.003;
           const b=Math.min(span,(i+1-shift)*step-span)-.003;
-          const foot=bottom+rand(-.0015,.0018);
-          const lip=rand(.048,.076), shade=rand(.66,1.04);
-          const left=point(foot,a,lip),right=point(foot,b,lip);
-          face('roof',shade,[point(top-.001,a,.018),point(top-.001,b,.018),right,left],[.53,.54,1,.94],a+j*.73);
-          face('roof',shade,[left,right,point(foot,b,-.004),point(foot,a,-.004)],[.86,.86,.4,.4],a);
+          const foot=bottom+rand(-.0023,.0026);
+          const lip=rand(.046,.077), dye=rand(.75,.989);
+          const wet=Math.max(0,Math.sin(a*2.11+top*1.7+sign)*.62+Math.cos(a*4.9-top*1.22)*.38);
+          const shade=[dye*(1-.33*wet),dye*(1-.167*wet),dye*(1-.26*wet)];
+          const skew=.0021*Math.sin(31*a+j*3.71);
+          const left=point(foot-skew,a,lip+.007*wet),right=point(foot+skew,b,lip);
+          face('roof',shade,[point(top-.001,a,.018),point(top-.001,b,.018),right,left],[.64,.61,1,.92],a+j*.73);
+          face('roof',shade,[left,right,point(foot+skew,b,-.004),point(foot-skew,a,-.004)],[.81,.87,.35,.32],a);
         }
       }
       for(let i=0;i<=10;i++) {
@@ -73,7 +76,7 @@ function roof(m,w,d,eave,ridge,lodge) {
   for(let i=0;i<count;i++) box('roof',rand(.82,1.14),0,ridge+.076,(i+.5)*step-span,.35,.23,step-.004,.065);
   const cx=rand(.4,.6)*w*(rand()>.5?-1:1), cz=rand(-.76,-.26)*d;
   const base=ridge-Math.abs(cx)*slope-.64, top=ridge+rand(.12,.36);
-  box('stone',.89,cx,(base+top)/2,cz,.69,top-base,.8,.04);
+  m.flue(cx,base,top,cz,.69,.8);
   box('stone',.9,cx,top-.13,cz,.8,.09,.91);
   box('stone',.78,cx,top,cz,.87,.16,1,.025);
   for(const side of BOTH) m.turn('pottery','#8d5440',cx,top+.05,cz+side*.22,
@@ -83,8 +86,9 @@ function roof(m,w,d,eave,ridge,lodge) {
 function sash(m,x,y,z,width,height,detail,open=false) {
   const {box,face,beam,arch,rand} = m;
   const w=width/2;
+  const depth=z+(open?.103:.029);
   const glow=rand()>.24?rand(.72,1.42):rand(.09,.34);
-  if (!open) box('wood',.35,x,y+height/2,z+.035,width+.2,height+.15,.12);
+  if (!open) box('wood',.35,x,y+height/2,z-.045,width+.2,height+.15,.12);
   else {
     for(const side of BOTH) box('wood',.86,x+side*(w-.008),y+height/2,z-.14,.123,height+.2,.51,.014);
     box('wood',.91,x,y+height,z-.14,width+.32,.13,.51,.015);
@@ -97,7 +101,7 @@ function sash(m,x,y,z,width,height,detail,open=false) {
       const y0=y+height*j*.325,y1=j===2?y+height:y0+height*.325;
       const g=glow*rand(.74,1.06);
       face(open?'glass':'lit',open?'#cae0d9':'#ffad59',
-        [[a-w/2,y0,z+.103],[a+w/2,y0,z+.103],[a+w/2,y1,z+.103],[a-w/2,y1,z+.103]],
+        [[a-w/2,y0,depth],[a+w/2,y0,depth],[a+w/2,y1,depth],[a-w/2,y1,depth]],
         open?[.7,1,1,.8]:[[g*.26,g*.46,g*.9,g*.52],[g*.61,g*.97,g*.58,g*.38],[g*.55,g*.36,g*.09,g*.19]][j]);
     }
     if(detail) {
@@ -167,6 +171,35 @@ function portal(m,lodge) {
   slab('ashlar',1.17,[[-.092,spring+rise-.07],[.092,spring+rise-.07],[.154,spring+rise+.28],[-.154,spring+rise+.28]],.11,.31);
 }
 
+// The back faces are plaster, exposed inside between the beams. Sample the
+// shelf, hanging and jamb margins in wall space, preserving continuous UVs.
+function rearPlaster(m,sign,gap,edge,top) {
+  const x0=sign>0?gap:-edge,x1=sign>0?edge:-gap,y0=.82;
+  const outside=[[x0,y0,0],[x1,y0,0],[x1,top,0],[x0,top,0]];
+  const inside=outside.map(([x,y])=>[x,y,-.36]);
+  m.face('wall',1,outside,[.68,.63,.77,.75]);
+  for(let i=0;i<4;i++) {
+    const j=(i+1)%4;
+    m.face('wall',.8,[outside[j],outside[i],inside[i],inside[j]]);
+  }
+  const shelf=sign<0;
+  const xs=[gap,2.153,2.279,2.443,3.171,3.363,3.533,3.677,edge].map(x=>x*sign);
+  const ys=[y0,1.031,1.179,1.427,1.824,1.972,2.114,2.867,3.044,3.591,top];
+  const shade=([x,y])=>{
+    const dx=Math.abs(x)-gap, u=Math.abs(Math.abs(x)-2.815);
+    const dist=shelf?Math.hypot(Math.max(0,u-.531),Math.abs(y-1.951)):
+      Math.hypot(Math.max(0,u-.381),Math.max(0,Math.abs(y-2.018)-.862));
+    return Math.min(1,.47+dx*2.48,.41+(edge-Math.abs(x))*1.53,
+      .38+Math.abs(3.67-Math.abs(x))*2.44,.47+(top-y)*.91,.34+dist*2.46,.48+(y-y0)*1.55);
+  };
+  for(let i=1;i<xs.length;i++) for(let j=1;j<ys.length;j++) {
+    const a=xs[i-1],b=xs[i],u=ys[j-1],v=ys[j];
+    const q=[[a,u,-.36],[a,v,-.36],[b,v,-.36],[b,u,-.36]];
+    if(sign<0) q.reverse();
+    m.face('wall',1,q,q.map(shade),0,([x,y])=>[x,y]);
+  }
+}
+
 // The workshop openings run through the wall. At the other houses the shutters
 // and fanlights are closed, with the rooms behind the glazing left unmodelled.
 function lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through}) {
@@ -184,7 +217,8 @@ function lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through}) {
     if(through) {
       box('wall',.87,x,.975,-.18,pier,.31,.36);
       box('wall',.78,x,belt-.325,-.18,pier,.65,.36);
-    } else box('wall',1,x,(belt+.82)/2,-.18,pier,belt-.82,.36);
+    } else if(back && lodge) rearPlaster(m,sign,gap,faceWidth,belt);
+    else box('wall',1,x,(belt+.82)/2,-.18,pier,belt-.82,.36);
   }
   if(back && lodge) {
     box('stone',.85,0,.4,-.19,gap*2,.8,.36);

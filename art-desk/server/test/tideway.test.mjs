@@ -63,6 +63,19 @@ test('a full parcel crossing fits its reserve, including boat and shutter batche
   }
 });
 
+test('arcade lamps warm the counters at low tide and stop lighting the closed shutters',()=>{
+  const {passage,lights}=build().userData;
+  const counters=lights.filter(light=>light.y<3);
+  assert.equal(counters.length,2);
+  for(const level of [SILL,3.3,SILL]) {
+    passage.setLevel(level);
+    for(const lamp of counters) {
+      assert.equal(lamp.intensity>0,level===SILL);
+      assert.ok(lamp.x>3 && Math.abs(Math.abs(lamp.z)-2)<.3);
+    }
+  }
+});
+
 test('both landings show their guide lights and brass eyes above high water from mid-channel',()=>{
   const root=build(),water=3.3,eye=new T.Vector3(0,water+1.09,0);
   const {passage}=root.userData;

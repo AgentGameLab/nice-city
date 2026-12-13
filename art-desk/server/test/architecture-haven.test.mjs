@@ -102,9 +102,82 @@ test('front opening, view to the water and floor agree with the collision envelo
     assert.ok(Math.hypot(x,z+2.3)>.78);
   }
   assert.equal(g.userData.lights.length,4);
-  for(const {x,y,z} of g.userData.lights) {
-    assert.ok(cast([x,y,z+.35],[0,0,-1],.7).some(i=>i.object.name==='lodge-lit'));
+  const sockets=g.userData.lights;
+  assert.equal(sockets.filter(s=>s.y<1).length,1);
+  for(const {x,y,z} of sockets) {
+    // The low fireplace socket must intersect the moving emitter inside
+    // the firebox. The three elevated fixtures must intersect lamp glass.
+    const emitter=y<1?'lodge-ember':'lodge-lit';
+    assert.ok(cast([x,y,z+.35],[0,0,-1],.7).some(i=>i.object.name===emitter));
   }
+});
+
+test('glass and hand-finished ware survive retirement of a neighbouring plot',()=>{
+  const a=build('lodge'),b=build('house',821);
+  for(const slot of ['pottery','brass','glass','glaze']) {
+    const property=slot==='glass'?'normalMap':'roughnessMap';
+    const own=a.getObjectByName('lodge-'+slot).material;
+    const neighbour=b.getObjectByName('house-'+slot).material;
+    assert.ok(own[property]?.isDataTexture);
+    assert.notEqual(own[property],neighbour[property]);
+    assert.deepEqual(own[property].image.data,neighbour[property].image.data);
+    let released=0;
+    own[property].addEventListener('dispose',()=>released++);
+    neighbour[property].addEventListener('dispose',()=>assert.fail('retired live neighbour'));
+    own.dispose();
+    assert.equal(released,1);
+  }
+});
+
+test('workshop hearth occupies its own footprint and replays at fixed time',()=>{
+  const g=build('lodge');
+  const {react,lights,colliders}=g.userData;
+  const fire=lights.find(l=>l.y<1);
+  assert.ok(fire && colliders.some(({minX,maxX,minZ,maxZ})=>
+    minX<=fire.x && maxX>=fire.x && minZ<=fire.z && maxZ>=fire.z));
+  const lit=g.getObjectByName('lodge-lit').geometry.attributes.position;
+  const read=t=>{
+    react(null,null,t);
+    return lit.array.slice();
+  };
+  const a=read(1.5),b=read(2.75);
+  assert.notDeepEqual(a,b);
+  assert.deepEqual(a,read(1.5));
+  for(let i=0;i<a.length;i+=3) if(a[i+1]!==b[i+1]) {
+    assert.ok(a[i+1]<1.55 && Math.abs(a[i])>1.5);
+    assert.ok(Math.abs(a[i+1]-b[i+1])<.21);
+  }
+});
+
+test('a ray enters the hollow chart roll and crosses a single sheet at the crown',()=>{
+  const paper=build('lodge').getObjectByName('lodge-pottery');
+  const yaw=-.097;
+  const center=new T.Vector3(-2.21+.047-.509*Math.sin(yaw),1.03482,.144-.509*Math.cos(yaw));
+  const axis=new T.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+  const core=new T.Raycaster(center.clone().addScaledVector(axis,-.385),axis,0,.77);
+  assert.equal(core.intersectObject(paper).length,0);
+  const ray=new T.Raycaster(center.clone().addScaledVector(axis,.137),new T.Vector3(0,1,0),0,.06);
+  paper.material.side=T.DoubleSide;
+  const hits=ray.intersectObject(paper);
+  assert.ok(hits.length>=2);
+  const thickness=hits.at(-1).distance-hits.at(-2).distance;
+  assert.ok(thickness>.0004 && thickness<.001);
+});
+
+test('WebGPU embers use a soft edge and return to their prior state on seek', async()=>{
+  const GPU=await import('../../vendor/three/build/three.webgpu.js');
+  const g=buildArchitecture(GPU,{kind:'lodge',seed:4931},(_,options)=>new GPU.MeshStandardMaterial(options));
+  const ember=g.getObjectByName('lodge-ember');
+  assert.ok(ember.material.opacityNode.isNode);
+  assert.equal(ember.material.depthWrite,false);
+  assert.equal(ember.material.blending,GPU.AdditiveBlending);
+  const read=t=>{
+    g.userData.react(null,null,t);
+    return ember.geometry.attributes.position.array.slice();
+  };
+  const pose=read(.3);
+  assert.notDeepEqual(read(6.1),pose);
+  assert.deepEqual(read(.3),pose);
 });
 
 test('retiring a workshop material releases its generated textile',()=>{

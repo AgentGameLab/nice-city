@@ -1,5 +1,5 @@
 // Standalone, replaceable world producer. Depends only on public creators' tools.
-import {harborLots,harborName} from '../../tools/harbor-recipe.mjs';
+import {harborLots,harborName,dressFurniture} from '../../tools/harbor-recipe.mjs';
 import {HAVEN_CAPABILITIES} from '../../tools/wishdesk-contract.mjs';
 export {harborName};
 
@@ -28,7 +28,31 @@ function organ() {
   };
 }
 
-export function moonLots() {
+// The commons are environment, never an author or an implicit claim.
+export function harborCommons() {
+  const cells=[];
+  for(let gz=-4;gz<=3;gz++)for(let gx=-4;gx<=2;gx++){
+    if(gz===-4 && (gx===-4||gx===-3))continue;
+    if(gz===0 && gx<=-2)continue; // Leave a navigable mouth to the west.
+    if(gx<=-2 || gz<=-3 || gz===3 || (gz===2 && gx!==0) || (gz===-2 && gx===2))
+      cells.push({gx,gz});
+  }
+  cells.push({gx:3,gz:-3});
+  for(let gx=-1;gx<=2;gx++)cells.push({gx,gz:4});
+  return {profile:'banks@1',deckM:4,cells};
+}
+
+export function openBanks(head) {
+  const {commons}=head.template?.environment || {};
+  if(commons?.profile!=='banks@1' || !Array.isArray(head.claimedParcels))return [];
+  const taken=new Set(head.claimedParcels);
+  return commons.cells.flatMap(({gx,gz})=>{
+    const parcelId='p_'+gx+'_'+gz;
+    return taken.has(parcelId)?[]:[{parcelId,gx,gz,center:[gx*16+8,commons.deckM,gz*16+8]}];
+  });
+}
+
+export function moonLots(version=2) {
   const lots=harborLots();
   // Free the eastern channel for the crossing and reserve an unowned tidal lot
   // for the first settlers. Start from fresh public operations on every build.
@@ -68,5 +92,15 @@ export function moonLots() {
   add('organ',[11,4,20],613,'#ab753b',{},
     {machine:organ(),approach:[11,22,Math.PI]});
   add('beacon',[13.94,4,-4.03],24,'#ce8839',{sourceWorkId:'bay_p_0_1'});
+  if(version===2){
+    dressFurniture(lots);
+    lots.delete('p_-2_0');
+    for(const {gx,gz} of harborCommons().cells){
+      const key='p_'+gx+'_'+gz, lot=lots.get(key);
+      if(!lot)continue;
+      if(lot.ops.length!==1 || !lot.ops[0].node.id.startsWith('cliff_'))throw Error(key);
+      lots.delete(key);
+    }
+  }else if(version!==1)throw RangeError('Unknown Moon Bay release');
   return structuredClone(lots);
 }

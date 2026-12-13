@@ -1,0 +1,101 @@
+// Native Electron playback through the regular public map renderer.
+// Usage: electron tour.cjs <new-output-directory> [width] [samples/s] [start] [end] [clock-offset] [quality]
+const {app,BrowserWindow}=require('electron');
+const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
+const {at}=require('./path.cjs');
+for(const fd of [process.stdout,process.stderr])fd.on('error',e=>{if(e.code!=='EPIPE')throw e});
+const [take,w='1600',rate='1',from='0',until='60',stamp='4824',quality='high']=process.argv.slice(2);
+const W=+w,H=W*9/16,fps=+rate,start=+from,end=+until;
+if(!take||![960,1152,1280,1440,1600,1920,2560,3840].includes(W)||!Number.isFinite(fps)||fps<=0||fps>60||
+   !Number.isFinite(+stamp)||!(start>=0&&start<end&&end<=60)||!['high','medium','low'].includes(quality))throw Error('Invalid settings');
+const root=path.resolve(__dirname,'../../..'),out=path.resolve(take);
+fs.mkdirSync(out);
+fs.mkdirSync(path.join(root,'.tmp'),{recursive:true});
+app.setPath('userData',fs.mkdtempSync(path.join(root,'.tmp','lens-')));
+for(const k of ['mute-audio','disable-backgrounding-occluded-windows','disable-renderer-backgrounding'])app.commandLine.appendSwitch(k);
+app.commandLine.appendSwitch('disable-features','CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('force-device-scale-factor','1');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+app.whenReady().then(async()=>{
+ const {openBay}=await import(pathToFileURL(path.join(__dirname,'start.mjs')).href);
+ let offset=0;
+ const city=await openBay({now:()=>Date.now()+offset});
+ offset=+stamp*1000;
+ // Isolated rehearsal accounts, ordinary HTTP requests. Nothing touches a live world.
+ const api=async(route,token,data)=>{
+   const r=await fetch(city.origin+'/api/v4'+route,{method:data?'POST':'GET',headers:{'content-type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(data?.requestId?{'idempotency-key':data.requestId}:{})},body:data?JSON.stringify(data):undefined});
+   const b=await r.json();if(!r.ok)throw Error(route+' '+b.error?.code);return b;
+ };
+ const acts=[],instrument='/gai/v5/worlds/moon-bay';
+ const login=async i=>(await api('/auth/demo-login',null,{userId:'rehearsal_'+i})).token;
+ const play=async(token,nodeId,event,second)=>{
+   const item=(await api(instrument+'/machines?nodeId='+nodeId)).items[0];
+   const {item:receipt}=await api(instrument+'/act',token,
+     {kind:'world.interact',requestId:crypto.randomUUID(),expected:item.expected,args:{nodeId,event}});
+   acts.push([second,nodeId,event,receipt.visual,receipt.chorus?.count]);
+   return receipt;
+ };
+ const schedule=[[31.46,'orrery','send_sun'],[32.96,'orrery','grow_gold'],
+   [49.42,'moon_organ','ebb'],[50.72,'moon_organ','swell'],[52.04,'moon_organ','moon'],[53.45,'moon_organ','kindle']];
+ const player=await login(7);
+ if(end>49)for(let i=0;i<6;i++)await play(await login(i),'moon_organ','kindle',-1);
+ let cue=0;
+ while(cue<schedule.length&&schedule[cue][0]<start) {
+   const [t,id,event]=schedule[cue++];
+   if(id==='moon_organ'||start<34)await play(player,id,event,t);
+ }
+ const win=new BrowserWindow({x:-4600,y:28,width:W,height:H,useContentSize:true,show:false,frame:false,webPreferences:{backgroundThrottling:false,contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ const wc=win.webContents,js=code=>wc.executeJavaScript(code,true);
+ const waitFor=async c=>{const e=Date.now()+45000;while(Date.now()<e){if(await js('!!('+c+')'))return;await sleep(160)}throw Error('wait '+c)};
+ const problems=new Set();
+ wc.on('console-message',(_e,...args)=>{const m=String(args[0]?.message||args[1]);if(/Uncaught|TypeError|validation error|invalid shader|failed to compile|not loaded|invalid texture|device lost/i.test(m)&&problems.size<5){problems.add(m.slice(0,250));console.log('ERROR',m.slice(0,250))}});
+ wc.setWindowOpenHandler(()=>({action:'deny'}));
+ wc.session.webRequest.onBeforeRequest((d,cb)=>cb({cancel:/^https?:/.test(d.url)&&!d.url.startsWith(city.origin+'/')}));
+ win.setBounds({x:-4600,y:28,width:W,height:H});win.showInactive();
+ try{
+   await win.loadURL(city.url.replace('quality=high','quality='+quality));
+   await waitFor("window.artDesk?.basin && artDesk.env.cityTime && !document.getElementById('nc-preloader')?.offsetWidth");
+   await js('artDesk.basin.ready.then(()=>true)');
+   await js(`(()=>{const c=document.getElementById('view');c.style.setProperty('width','${W}px','important');c.style.setProperty('height','${H}px','important')})()`);
+   await waitFor(`document.querySelector('#view').width===${W}&&document.querySelector('#view').height===${H}`);
+   await sleep(1400);
+   const info=await js("(()=>{const c=document.getElementById('view'),a=artDesk;return [c.width,c.height,a.stats().backend,a.runtime.nodes.size,a.env.cityTime.hour,a.env.cityTime.tideM,a.quality.preset.tier]})()");
+   console.log('NATIVE',info.join(' '));if(info[2]!=='webgpu'||info[6]!==quality)throw Error('Renderer or tier');
+   const aim=async indoor=>{
+     const point=indoor?[8,-8]:[8,26];
+     await js('artDesk.playMode.landOnDeck({x:'+point[0]+',z:'+point[1]+',yaw:Math.PI});true');
+     await sleep(500);
+   };
+   if(start<34&&end>31)await aim(true);
+   const record=(t,grab,dt=1/24)=>js(`(()=>{const a=artDesk;a.exposeFrame(...${JSON.stringify(at(t))},${dt},3.8);return ${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null})()`);
+   for(let i=0;i<15;i++)await record(start,false);
+   await sleep(450);
+   const timelog=[],t0=Date.now();
+   const stats=await js('(()=>{const {drawCalls,triangles,backend,viewport,dpr}=artDesk.stats();return {drawCalls,triangles,backend,viewport,dpr}})()');
+   for(let i=Math.round(start*fps);i<Math.round(end*fps);i++){
+     const t=i/fps;
+     if(i===43*fps && info[5]>1){
+       if(!await js('artDesk.playMode.landOnDeck({x:24,z:16.12,yaw:Math.PI})')) throw Error('Pier unavailable');
+       await record(t,false);
+       await js("document.querySelector('.mb-harbor [data-action=board]').click();true");
+       if(!await js('artDesk.harborStatus.aboard'))throw Error('Boat not boarded');
+     }
+     if(start<34&&end>49&&i===Math.ceil(48*fps))await aim(false);
+     if(cue<schedule.length && t>=schedule[cue][0]){
+       const [,id,event]=schedule[cue++];
+       await play(player,id,event,t);
+       await sleep(1250); // real consumer refresh, including ETags
+     }
+     if(fps<10)for(let j=1;j<10/fps;j++)await record(t,false,.1);
+     const bytes=Buffer.from(await record(t,true,Math.min(.1,1/fps)),'base64');
+     if(bytes.length<W*H*.015||problems.size)throw Error('Review image at '+t+' '+bytes.length);
+     fs.writeFileSync(path.join(out,'f'+String(i).padStart(4,'0')+'.jpg'),bytes);
+     timelog.push([i,t,...at(t),bytes.length]);
+     if(i%Math.ceil(fps*5)===0){let line=[i,t,bytes.length,(Date.now()-t0)/1000];console.log('FRAME',...line);fs.appendFileSync(path.join(out,'progress.txt'),line.join(' ')+'\n')}
+   }
+   await js('artDesk.releaseLens()');
+   fs.writeFileSync(path.join(out,'camera.json'),JSON.stringify({info,stats,milliseconds:Date.now()-t0,timelog,acts,problems:[...problems]}));
+   console.log('FINISH',timelog.length,Date.now()-t0);
+ }finally{win.destroy();await city.close()}
+ app.quit();
+}).catch(e=>{console.error('FAIL',String(e.stack||e).slice(0,450));app.exit(1)});

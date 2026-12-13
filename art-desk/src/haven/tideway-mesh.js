@@ -120,8 +120,44 @@ function landings(m){
   }
 }
 
+function fruitTray(m,x,kind,bay) {
+  const {box,turn,beam,face,rand}=m;
+  const peel=[
+    ['#c3712a','#a35a24','#c68331','#cb8039'],
+    ['#ada04a','#c8a045','#9f9a4e','#c4b163'],
+    ['#9c432f','#ac5230','#812d29','#ad593d'],
+  ][kind];
+  const missing=[[2,6,10,11],[0,3,4,5,8,9,10],[5,9],[1,8,9],[6,7,10,11],[0,1,4,5,6,8]];
+  const gaps=missing[kind+(bay>0?3:0)];
+  box('wood',.59,x,2.252,-.51,.885,.063,.56);
+  for(const side of BOTH) {
+    box('wood',.89,x,2.314,-.51+.268*side,.915,.1,.036,.006,.69);
+    box('wood',.77,x+.426*side,2.325,-.51,.035,.128,.502,.006);
+  }
+  for(let i=0;i<12;i++){
+    const a=rand(-1,1),b=rand(-1,1);
+    if(gaps.includes(i))continue;
+    const row=Math.floor(i/4),u=x+(i%4-1.5)*.178+(row%2-.5)*.055+.015*a;
+    const z=-.51+(row-1)*.157+.006*b, r=.065+.005*b;
+    const h=r*(kind===1?2.42:1.87)+.006*a;
+    const y=2.2835;
+    const profile=[[0,r*.31,.37],[h*.143,r*.755,.66],[h*.412,r,1],
+      [h*.728,r*(kind===1?.648:.916),1.08],[h*.961,r*.472],[h*.935,r*.142,.57]];
+    turn('pottery',peel[(i+row+kind)%4],u,y,z,profile,9,b,true,true);
+    if(kind===0 && i%3)continue;
+    const tip=[u+.014*a,y+h+.026,z-.008*b];
+    beam('wood',.44,[u,y+h*.92,z],tip,.007);
+    if((i+kind)%3===1)continue;
+    const vein=[u+.043*a,y+h+.035,z+.057];
+    const leaf=[tip,[u+.014*a-.021,y+h+.024,z+.028],vein,[u+.018*a+.021,y+h+.031,z+.032]];
+    face('pottery','#586429',leaf,[.65,.94,.8,.56]);
+    face('pottery','#748338',leaf.reverse(),[.56,.88,.75,.5]);
+  }
+}
+
 function arcade(m) {
   const {box,beam,arch,slab,turn,at,rand}=m;
+  const counterLamps=[];
   // The two bays have deep, open reveals. The upper floor cantilevers over
   // the lower stalls, its glass reflects the water in front of the warm liner.
   at(2.42,0,0,-Math.PI/2,()=>{
@@ -132,13 +168,18 @@ function arcade(m) {
     for(const x of [-3.99,0,3.99]){
       box('ashlar',.57,x,2.11,.07,.46,1.47,.53,.033);
       box('ashlar',.93,x,2.739,.07,.62,.16,.718,.018);
-      for(let i=0;i<5;i++)box('stone',rand(.57,.97),x,1.52+i*.247,.327,.47,.235,.106,.014);
+      for(let i=0;i<5;i++) {
+        const tone=rand(.72,.97)*(.64+.091*i);
+        box('stone',[tone*.94,tone,tone*.91],x,1.52+i*.247,.327,.47,.235,.106,.014,.64);
+      }
     }
     for(const x of [-2,2]){
       const pts=(i,r=0)=>[x+(1.74+r)*Math.cos(i*Math.PI/16),2.805+(.855+r)*Math.sin(i*Math.PI/16)];
       for(let i=0;i<16;i++){
         const p=pts(i),q=pts(i+1);
-        slab('ashlar',rand(.77,1.17),[p,pts(i,.216),pts(i+1,.216),q],.183,.56,.63,i*.611);
+        slab('stone',.28,[p,pts(i,.216),pts(i+1,.216),q],.149,.548,.42,i*.611);
+        const l=i+.024,u=i+.976;
+        slab('ashlar',rand(.77,1.1),[pts(l),pts(l,.216),pts(u,.216),pts(u)],.183,.56,.48,i*.611);
         const top=3.94;
         slab('stone',.78,[q,p,[p[0],top],[q[0],top]],-.098,.34);
       }
@@ -147,28 +188,29 @@ function arcade(m) {
         box('plank',.77,x,y,-1.91,3.32,.098,.48);
         for(let j=0;j<6;j++){
           const k=rand(.8,1.18),color=['#ae6234','#758866','#986953','#caaa7b'][j%4];
-          turn('pottery',color,x-1.32+j*.508,y+.05,-1.86,[[0,.08],[.167*k,.149],[.256*k,.132],[.307*k,.074],[.338*k,.081]],9);
+          if((j+Math.round(7*y)+x)%4===0) continue;
+          const u=x-1.32+j*.508+.097*Math.sin(j*7.872+y*14),z=-1.91+.055*Math.cos(k*12);
+          turn('glaze',color,u,y+.049,z,[[0,.08,.42],[.096*k,.136],[.167*k,.148],
+            [.245*k,.131],[.308*k,.065],[.338*k,.073],[.347*k,.059,.51]],10);
         }
       }
       // Empty recessed bays remain legible even when the lower shutters close.
       for(const u of BOTH)box('wood',.74,x+u*1.52,2.22,-1.04,.119,1.72,.13);
       box('wood',.75,x,3.064,-1.04,3.24,.125,.136);
-      for(let j=0;j<4;j++){
-        const y=2.96-rand(.071,.46),u=x-1.22+j*.803;
+      for(let j=0;j<3;j++){
+        const y=2.977-rand(.041,.203),u=x-1.197+j*1.147;
         beam('wood',.9,[u,3.06,-1.04],[u,y,-1.04],.017);
         lantern(m,u,y-.506,-1.04);
+        if(j===1) {
+          const [lx,ly,lz]=m.place([u,y-.284,-1.04]);
+          const lamp={x:lx,y:ly,z:lz,color:'#ffbd7d',intensity:2.15,distance:3.1};
+          counterLamps.push(lamp);
+          m.lights.push(lamp);
+        }
       }
       box('wood',.9,x,1.775,-.53,3.18,.787,.77,.025);
       box('plank',1,x,2.18,-.53,3.28,.093,.94,.017);
-      for(let j=0;j<3;j++){
-        const u=x+.96*(j-1),color=j===0?'#bd7531':j===1?'#d7ba5b':'#944b38';
-        box('wood',.75,u,2.252,-.51,.885,.063,.56);
-        for(const side of BOTH)box('wood',.9,u,2.314,-.51+.268*side,.915,.1,.036);
-        for(let i=0;i<12;i++){
-          const dx=u+(i%4-1.5)*.184+rand(-.012,.012),dz=-.51+(Math.floor(i/4)-1)*.159;
-          turn('pottery',color,dx,2.356+rand(-.017,.017),dz,[[-.07,.028],[-.034,.077],[.037,.074],[.08,.021]],7);
-        }
-      }
+      for(let j=0;j<3;j++) fruitTray(m,x+.96*(j-1),j,x);
     }
     box('wood',.78,0,4.023,-1.822,8.89,.256,4.94,.022);
     box('wall','#e9d7b8',0,5.34,-1.79,8.52,2.66,4.55);
@@ -208,7 +250,7 @@ function arcade(m) {
     }
     box('wood',.71,0,7.532,.54,.168,2.244,.144,.01);
     box('wood',.81,0,6.654,.54,8.52,.224,.186,.014);
-    box('stone',.81,2.145,8.651,-2.27,.54,2.127,.639);
+    m.flue(2.145,7.5875,9.7145,-2.27,.54,.639);
     box('ashlar',1,2.145,9.7,-2.27,.697,.209,.823);
     arch('brass',copper,0,7.444,.601,.419,.419,.076,.1,24,0,TAU);
     for(const side of BOTH)lampBracket(side);
@@ -229,6 +271,7 @@ function arcade(m) {
       for(let j=-1;j<=1;j++)box('wood',.91,4.26*side,5.386,-1.74+j*1.76,.108,2.484,.146);
     }
   });
+  return counterLamps;
 }
 
 function skiff(T,h,surface){
@@ -273,7 +316,7 @@ export function buildTideway(T,h,surface){
   const m=workshopMesh(T,h,surface);
   paving(m);
   landings(m);
-  arcade(m);
+  const counterLamps=arcade(m);
   const root=m.finish(),boat=skiff(T,h,surface);
   root.add(boat);
   // The stallkeepers shutter the lower counter at the flood line.
@@ -296,6 +339,7 @@ export function buildTideway(T,h,surface){
     wet=level>SILL+.00001;
     boat.visible=wet && level<LAND-.09;
     gates.visible=wet;
+    for(const lamp of counterLamps)lamp.intensity=wet?0:2.15;
     pavingMat.roughness=wet?.32:.53;
   }
   function move(z,t,reduced){

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
 import * as T from '../vendor/three/build/three.webgpu.js';
-import {harborLots} from './harbor-recipe.mjs';
-import {HAVEN_CAPABILITIES, validateSceneGeometry} from './wishdesk-contract.mjs';
+import {harborLots, dressFurniture} from './harbor-recipe.mjs';
+import {HAVEN_CAPABILITIES, LIFE_LIMITS, inspectAssembly, validateSceneGeometry} from './wishdesk-contract.mjs';
 import {readSky} from '../src/haven/daylight.js';
 import {buildQuay,buildBridge,buildRelic,buildBoat,bridgeHeight,quayDeck} from '../src/haven/harbor.js';
 import {buildBotany} from '../src/haven/botany.js';
@@ -15,6 +15,56 @@ const surface=(_,options)=>new T.MeshStandardMaterial(options);
 const builders={quay:buildQuay,bridge:buildBridge,relic:buildRelic,basin:buildRelic,boat:buildBoat,
   grove:buildBotany,garden:buildBotany,crag:buildBotany,
   lodge:buildArchitecture,house:buildArchitecture,spire:buildArchitecture};
+
+test('second-edition furniture is portable and does not rewrite legacy poses or parcels',()=>{
+  const next=dressFurniture(harborLots());
+  const current=[...next.values()].flatMap(l=>l.ops.map(o=>o.node));
+  assert.equal(validateSceneGeometry({nodes:current},{enforceParcelBudget:true}).ok,true);
+  for(const [i,node] of current.entries()){
+    const original=nodes[i];
+    if(!['bay_bench','bay_lantern'].includes(node.id)){
+      assert.deepEqual(node,original);
+      continue;
+    }
+    const checked=inspectAssembly(node.params);
+    assert.equal(checked.ok,true);
+    assert.deepEqual(node.meta,original.meta);
+    assert.deepEqual(node.transform,original.transform);
+    assert.deepEqual(node.params.size,original.params.size);
+    assert.notDeepEqual(node.params.pack,original.params.pack);
+    if(node.id==='bay_lantern'){
+      assert.ok(checked.cost.triangles<=LIFE_LIMITS.itemTriangles);
+      const grip=node.meta.grips[0].p;
+      assert.ok(node.params.pack.parts.some(part=>part.form==='rail'&&
+        part.points.some(p=>Math.hypot(...p.map((a,i)=>a-grip[i]))<.001)));
+    }
+  }
+  assert.deepEqual(dressFurniture(next),dressFurniture(harborLots()));
+});
+
+test('public finishes are capabilities, never network or local file paths',()=>{
+  const ops=dressFurniture(harborLots()).get('p_0_1').ops;
+  for(const [id,finish] of [['bay_lantern','wick'],['bay_bench','wood']]){
+    const {params}=ops.find(o=>o.node.id===id).node;
+    const material=params.pack.materials.find(m=>m.finish===finish);
+    assert.ok(material);
+    assert.equal(inspectAssembly(params).ok,true);
+    for(const value of ['https://example.org','file:///material','stone.jpg',null,{}]){
+      material.finish=value;
+      assert.equal(inspectAssembly(params).code,'PACK_MATERIAL');
+    }
+  }
+});
+
+test('bridge lantern has a shaded core, a separate shell and exposed metal trim',()=>{
+  const bridge=buildBridge(T,{kind:'bridge',seed:9},surface);
+  const shade=bridge.getObjectByName('bridge-lit').geometry.attributes.color;
+  const levels=new Set(Array.from({length:shade.count},(_,i)=>shade.getX(i)));
+  assert.ok(levels.size>=4);
+  assert.ok(bridge.getObjectByName('bridge-glass').material.transparent);
+  assert.ok(bridge.getObjectByName('bridge-brass').material.roughnessMap);
+  assert.equal(typeof buildQuay(T,{kind:'quay',seed:8},surface).userData.havenTick,'function');
+});
 
 test('harbor: each plot can publish independently and the combined snapshot fits',()=>{
   for (const lot of [...harborLots().values(),null]) {

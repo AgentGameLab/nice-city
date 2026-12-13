@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createServer } from '../server.mjs';
 import { createUgcStore, DEFAULT_CONSENT_VERSION } from '../lib/ugc-store.mjs';
 import {
-  COAST, MOON_BAY, MOON_FRONTIER, readWorldTemplate, publishWorldTemplate, verifyWorldTemplate, templateBatches, templateDigest,
+  COAST, MOON_BAY, MOON_V1, MOON_FRONTIER, readWorldTemplate, publishWorldTemplate, verifyWorldTemplate, templateBatches, templateDigest,
 } from '../../tools/world-template.mjs';
 
 const source = () => JSON.parse(readFileSync(new URL('../../scenes/polite-coast.json', import.meta.url), 'utf8'));
@@ -259,7 +259,7 @@ test('Moon Bay is a second public, reproducible map even when creating personal 
   const pack = await readWorldTemplate(origin, fetch, MOON_BAY.id);
   const caps = await api('/gai/v5/capabilities');
   assert.equal(caps.worldTemplates, undefined);
-  assert.deepEqual(caps.publicReleases, [MOON_BAY]);
+  assert.deepEqual(caps.publicReleases, [MOON_BAY, MOON_V1]);
   assert.equal(templateDigest(pack), MOON_BAY.sha256);
   assert.throws(() => verifyWorldTemplate(pack, { ...caps, haven: null }), { code: 'WORLD_TEMPLATE_INCOMPATIBLE' });
   assert.throws(() => verifyWorldTemplate({ ...pack, spawn: [0, 0, 0] }, caps), { code: 'WORLD_TEMPLATE_UNAVAILABLE' });
@@ -317,7 +317,7 @@ test('Moon Bay copies isolate claims, rights, clock and machine state, including
   const sourceSlug = MOON_BAY.sourceWorldSlug;
   const slug = 'my-bay';
   const pack = await readWorldTemplate(origin, fetch, MOON_BAY.id);
-  const manifest = { version: 1, template: MOON_BAY.id };
+  const manifest = { version: MOON_BAY.version, template: MOON_BAY.id };
   const request = { selfServe: true, slug, worldManifest: manifest, mode: 'open', openConsent: consent };
   const post = (patch, code) => api('/api/v4/worlds', token, { ...request, ...patch }, code);
   await post({ mode: 'private' }, 403);
@@ -466,4 +466,43 @@ test('Moon Bay opens only after seven owners, persists and accepts a new public 
     {requestId:'island-open',ops:[{op:'add',node}]});
   assert((await render(after.api,slug)).nodes.some(n=>n.id===node.id));
   await after.store.flushPersistence();
+});
+
+test('a public client can select an empty bank, publish a workshop and keep another owner out',async t=>{
+  const {api,origin,owner}=await start(t);
+  const {openBanks}=await import('../../worlds/moon-bay/recipe.mjs');
+  const slug='moon-bay';
+  const v1=await readWorldTemplate(origin,fetch,MOON_V1.id);
+  assert.equal(templateDigest(v1),'89b9836649826f436f28c2b8594bd80265fb8bdd436a4258dfa208ec305f2a91');
+  assert.equal(v1.environment.commons,undefined);
+  const {token}=await owner('maker@example.org');
+  const {token:visitor}=await owner('guest@example.org');
+  const scopes=['world:read','scene:commit'];
+  const {deviceCode,userCode}=await api('/api/v4/auth/device/code',null,{scopes,worldSlug:slug});
+  await api('/api/v4/auth/device/approve',token,{userCode,scopes,worldSlug:slug});
+  const {accessToken}=await api('/api/v4/auth/device/token',null,{deviceCode});
+  const banks=async()=>openBanks((await render(api,slug)).head);
+  const free=await banks();
+  assert.equal(free.length,40);
+  const {gx,gz,center,parcelId}=free.find(x=>x.parcelId==='p_-2_1');
+  assert.deepEqual(center,[-24,4,24]);
+  const claim='/api/v4/worlds/'+slug+'/parcels/claim';
+  const commit='/api/v4/gai/v4/worlds/'+slug+'/commits';
+  const node={id:'studio',kind:'box',transform:{p:center},params:{size:[10,12,10],
+    haven:{kind:'lodge',seed:419,tint:'#765734'}},meta:{workId:'studio_irl',parcelId}};
+  await api(claim,accessToken,{gx,gz},201);
+  assert.equal((await banks()).length,39);
+  await api(claim,visitor,{gx,gz},409);
+  await api(commit,accessToken,{requestId:'new-workshop',ops:[{op:'add',node}]});
+  const patch={requestId:'edit-workshop',ops:[{op:'patch',id:node.id,patch:{name:'new-name'}}]};
+  await api(commit,visitor,patch,403);
+  await api(commit,accessToken,patch);
+  const built=(await render(api,slug)).nodes.find(n=>n.id===node.id);
+  assert.equal(built.name,'new-name');
+  assert.equal(built.meta.parcelId,parcelId);
+  assert(!(await banks()).some(c=>c.parcelId===parcelId));
+  const legacy=await api('/api/v4/worlds',visitor,{selfServe:true,slug:'moon-historical',mode:'open',
+    openConsent:consent,worldManifest:{template:MOON_V1.id,version:1}},201);
+  assert.equal(legacy.world.template.id,MOON_V1.id);
+  assert.equal((await render(api,'moon-historical')).head.claimedParcels.length,27);
 });

@@ -1,3 +1,4 @@
+export const isMoonTemplate = id => id === 'moon-bay@1' || id === 'moon-bay@2';
 // GAI v4 public contract. Pure data validation only. No network, credentials or disk access.
 // The server owns the trusted asset registry. Offline checks reject unresolved dependencies.
 export function canonicalJson(value) {
@@ -244,6 +245,7 @@ function scanValue(value, pathStack, depth, errors, visit) {
 export const PACK_CAPABILITIES = Object.freeze({
   format: 'nc-assembly/1', hostKind: 'box', materials: 6, parts: 48, instances: 96,
   triangles: 24000, maxBytes: 32768, maxSide: 16,
+  finishes: Object.freeze(['wood','stone','plank','wick']),
   forms: ['lathe', 'rail', 'block'], levels: [1, 0.5, 0.25],
   guide: '/pack-guide.md', tool: '/wishdesk-pack.mjs',
 });
@@ -326,7 +328,8 @@ export function inspectAssembly(params) {
   if (new TextEncoder().encode(JSON.stringify(pack)).length > limit.maxBytes) return fail('PACK_SIZE');
   for (let i = 0; i < materials.length; i++) {
     const m = materials[i];
-    if (!packKeys(m, ['color','metalness','roughness','emit','clearcoat']) || !packColor(m.color)
+    if (!packKeys(m, ['color','metalness','roughness','emit','clearcoat','finish']) || !packColor(m.color)
+      || (m.finish!==undefined && !PACK_CAPABILITIES.finishes.includes(m.finish))
       || !inRange(m.metalness ?? 0, 0, 1) || !inRange(m.roughness ?? 0.65, 0.04, 1)
       || !inRange(m.clearcoat ?? 0, 0, 1) || !inRange(m.emit ?? 0, 0, 3)) {
       return fail('PACK_MATERIAL', ['materials',i]);
