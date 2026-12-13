@@ -3,11 +3,15 @@ import { buildArchitecture } from './architecture.js';
 import { buildBotany } from './botany.js';
 import { buildBridge, buildQuay, buildBoat, buildRelic, bridgeHeight, quayDeck } from './harbor.js';
 import { createSurface } from './surfaces.js';
+import { buildTideway } from './tideway-mesh.js';
+import { buildResonance } from './resonance.js';
 
 const builders = Object.freeze({
   house:buildArchitecture, lodge:buildArchitecture, spire:buildArchitecture,
   grove:buildBotany, crag:buildBotany, garden:buildBotany,
   bridge:buildBridge, quay:buildQuay, boat:buildBoat, relic:buildRelic, basin:buildRelic,
+  tideway:buildTideway,
+  organ:buildResonance, beacon:buildResonance,
 });
 
 // A recipe is data only. Keep the ground, hull and render transforms identical.
@@ -28,7 +32,10 @@ export function buildHaven(T,p) {
   data.react=g.userData.react;
   data.waterline=g.userData.waterline;
   data.hulls=g.userData.colliders;
-  if(h.kind==='quay'||h.kind==='bridge'){
+  if(g.userData.passage) {
+    data.passage=g.userData.passage;
+    data.deck=g.userData.deck;
+  }else if(h.kind==='quay'||h.kind==='bridge'){
     const [w,,d]=shape;
     data.deck={halfW:w*.5,halfD:d*.5,at:h.kind==='bridge'?bridgeHeight:()=>4};
     if(h.kind==='quay') {

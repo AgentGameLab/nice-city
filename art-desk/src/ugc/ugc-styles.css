@@ -3626,3 +3626,66 @@ body[data-play-active=true] #stage .nc-machine-bar:not([hidden]) {
   body[data-play-active=true] #stage .life-bar { max-width: 41vw; }
   body[data-public-ui=true][data-play-active=true] .play-bubble { display: none; }
 }
+
+/* Keep the sightline between pipes and lighthouse clear. */
+#stage:has(.nc-machine-bar[data-instrument=organ]:not([hidden])) .life-neighbor { display:none }
+.mb-harbor {
+  position:absolute; top:73px; left:20px; z-index:23; pointer-events:auto;
+  font:500 13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  color:#fff4da;
+}
+.mb-harbor [hidden], .mb-harbor[hidden],
+body:is(.nc-drawer-open,.nc-wardrobe-open,.nc-guestbook-open) .mb-harbor,
+#stage:has(.life-panel:not([hidden])) .mb-harbor { display:none }
+.mb-harbor aside { margin-top:6px; pointer-events:none; font-size:12px }
+.mb-harbor aside b { display:inline-grid; place-items:center; height:18px; width:18px; color:#ffda8a; font-size:16px; line-height:1 }
+.mb-harbor summary, .mb-harbor details>div, .mb-harbor nav, .mb-harbor aside {
+  display:flex; align-items:center; gap:9px;
+  background:rgba(13,32,38,.94); border:1px solid #e0b97078;
+  border-radius:20px; width:fit-content; padding:6px 13px;
+  box-shadow:0 3px 13px #07141326;
+}
+.mb-harbor summary { cursor:pointer; min-height:26px; font-weight:650 }
+.mb-harbor summary::-webkit-details-marker { display:none }
+.mb-harbor summary::after { content:'⌄'; color:#f8cd82; transform:translateY(-2px) }
+.mb-harbor details[open] summary::after { transform:rotate(180deg) }
+.mb-harbor [data-lamps] { border-left:1px solid #cba46a88; padding-left:10px; color:#ffda8a }
+.mb-harbor [data-lamps]::before {content:'✧'; margin-right:4px}
+.mb-harbor details>div { display:block; width:min(272px,72vw); margin-top:7px; padding:14px; border-radius:11px }
+.mb-harbor p { margin:0 0 9px }
+.mb-harbor nav { margin-top:8px; padding:4px; gap:4px }
+.mb-harbor button {
+  background:#f6d69c; color:#172b2e; font:650 13px/1.35 system-ui,sans-serif;
+  border:0; border-radius:18px; min-height:34px; padding:6px 14px; cursor:pointer;
+}
+.mb-harbor button:hover { background:#fff3cc }
+.mb-harbor :focus-visible { outline:2px solid #aaf5ff; outline-offset:3px }
+.mb-harbor button[disabled] { opacity:.65; cursor:default }
+.mb-harbor button[data-action=reprise] { margin:0 4px 4px 0 }
+body[data-play-active=true] #stage .nc-machine-bar[data-instrument=organ]:not([hidden]) {
+  background:#102329f2; color:#fff4da; border:1px solid #e0b97091;
+  border-radius:16px; padding:9px; gap:6px; justify-content:center;
+}
+.nc-machine-bar[data-instrument=organ] .mb-hint {
+  position:absolute; bottom:calc(100% + 9px); left:50%; transform:translateX(-50%);
+  color:#fff6dd; font:500 13px/1.35 system-ui; background:#0b1f29cb; text-align:center;
+  padding:6px 13px; width:max-content; max-width:min(82vw,460px); border-radius:16px;
+  pointer-events:none; white-space:normal;
+}
+.nc-machine-bar[data-instrument=organ] button { flex:1; min-width:max-content; color:#1e2f31; background:#ffe6ac }
+.nc-machine-bar[data-instrument=organ] [data-event=swell] { background:#a6e6db }
+.nc-machine-bar[data-instrument=organ] [data-event=moon] { background:#d7e5fe }
+.nc-machine-bar[data-instrument=organ] [data-contribution] { color:#ffdf99; background:#17393e }
+.ugc-world-card[data-moon-bay] .ugc-tier-tag { white-space:normal; max-width:58%; text-align:right }
+@media (max-width:1080px) {
+  .mb-harbor { left:20px; top:112px }
+  #stage:has(#fc-card:not([hidden])) .mb-harbor { display:none }
+}
+@media (max-width:800px) {
+  .mb-harbor { top:155px; left:12px }
+  .mb-harbor details>div { max-height:42dvh; overflow:auto }
+  body[data-play-active=true] #stage .nc-machine-bar[data-instrument=organ]:not([hidden]) {
+    flex-wrap:wrap; max-width:calc(100vw - 40px); bottom:77px;
+  }
+  .nc-machine-bar[data-instrument=organ] span { display:none }
+}

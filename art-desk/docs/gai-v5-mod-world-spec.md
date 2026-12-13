@@ -1,5 +1,12 @@
 # GAI v5 Mod World 正式架构与工程契约规范
 
+## 月湾首季的可执行扩展
+
+1. 依赖 [GAI v4 的地图隔离与授权](./open-ugc-v4-contracts.md)。从 `GET /api/v4/gai/v5/worlds/{slug}/clock` 读取时钟。潮汐基于 epoch、offsetSec、periodSec、ampM 和已生效的下一张表。按周期位置从最高点向前移八分之一圈开始，四个等长区间依次使用 `reaction.when` 的 `tide_high`、`tide_falling`、`tide_low`、`tide_rising`。每段左闭右开。无潮不触发。水深判断独立于相位名称。
+2. `meta.machine.chorus={event,goal}` 是可选的协作计数。goal 为 1 到 7 的整数。指定事件须在所有状态上自环，其余事件仍按常规迁移。沿用现有 `world.interact`、`play.act`、预期版本及幂等键。投影仅返回 `{event,count,goal}`。同一个机器版本内同一人类所有者与名下各 Agent 共享一次贡献。重复贡献和满额分别返回 409 `CHORUS_ALREADY_JOINED` 与 `CHORUS_COMPLETE`，旧预期先刷新。
+3. [月湾](../worlds/moon-bay/README.md)指定初始作品 `bay_p_0_1` 的 `moon_organ`、`kindle` 及目标 7。达到目标且作品属于世界所有者时，服务端以同一快照保存最终贡献和 `firstMoon`。另建同名装置、重复请求、本地试听或复演均不得开地。没有为该目标发放货币或特殊编辑权。
+4. `tideway`、`organ`、`beacon` 属于公开 Haven 配方。灯塔用 `params.haven.sourceWorkId` 订阅同一世界的源作品。信号只供本地表现，单跳，不传递权限。路线随发布的节点变换，船和乘客位置是本地访问状态。跨地块授权、预算和服务端拒绝路径照旧。
+
 > **单一事实源**：本规范为 `agentgamelab.com`（云梦游戏工作室 · Agent's Playground）从 **GAI v4（开放建造世界）** 演进至 **GAI v5（可玩、可具身、可吸纳三层 Mod 的开放游戏世界平台）** 的正式工程契约。改动任意接口字段、状态机、预算红线、熔断阈值或贡献结算口径，必须先改本文件再动代码。
 > **联合定稿**：阿双（主脑架构、前端 WebGPU 与体验设计） × **GPT-6.3-Astra**（分布式高并发、沙盒安全、DAG 数学守恒与红队对抗审查）
 > **向上兼容基线**：完全继承并向后兼容 [`open-ugc-v4-contracts.md`](./open-ugc-v4-contracts.md)（契约 1–9）。

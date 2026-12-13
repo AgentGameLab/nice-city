@@ -69,6 +69,9 @@ export const HAVEN_CAPABILITIES = Object.freeze({
     boat: havenComponent([4,7,10], 15000, 18),
     relic: havenComponent([1.5,2,1.5], 5000, 10),
     basin: havenComponent([1,1,1], 1200, 3),
+    tideway: havenComponent([16,12,16], 34000, 26),
+    organ: havenComponent([3,3,1.6], 20000, 14),
+    beacon: havenComponent([4,5,3], 22000, 16),
   }),
 });
 
@@ -256,7 +259,8 @@ export function inspectHaven(params) {
   const { components, minScale, maxScale } = HAVEN_CAPABILITIES;
   const recipe = params?.haven;
   const fail = (code, ...path) => ({ ok: false, code, path });
-  if (!packKeys(params, ['size','haven']) || !packKeys(recipe, ['kind','seed','tint'])) {
+  const keys = recipe?.kind === 'beacon' ? ['kind','seed','tint','sourceWorkId'] : ['kind','seed','tint'];
+  if (!packKeys(params, ['size','haven']) || !packKeys(recipe, keys)) {
     return fail('HAVEN_SCHEMA');
   }
   if (typeof recipe.kind !== 'string' || !Object.hasOwn(components, recipe.kind)) {
@@ -264,6 +268,10 @@ export function inspectHaven(params) {
   }
   if (!count(recipe.seed)) return fail('HAVEN_SEED', 'haven', 'seed');
   if (!packColor(recipe.tint)) return fail('HAVEN_TINT', 'haven', 'tint');
+  if (Object.hasOwn(recipe,'sourceWorkId') &&
+      (typeof recipe.sourceWorkId !== 'string' || !signalName.test(recipe.sourceWorkId))) {
+    return fail('HAVEN_SCHEMA', 'haven', 'sourceWorkId');
+  }
   const { size, triangles, drawCalls } = components[recipe.kind];
   if (!vector(params.size) || !params.size.every((v,i) => inRange(v, size[i]*minScale, size[i]*maxScale))) {
     return fail('HAVEN_SIZE', 'size');
@@ -527,7 +535,8 @@ export function normalizeReaction(value) {
     }
     b.when = value.when ?? 'near';
     b.actor = value.actor ?? 'any';
-    if (!['near','wet','dry','night','day','covered','exposed'].includes(b.when)
+    if (!['near','wet','dry','night','day','covered','exposed',
+      'tide_low','tide_rising','tide_high','tide_falling'].includes(b.when)
         || !['any','walk','drive'].includes(b.actor)) return null;
   }
   for (const [key, min, max, fallback] of [

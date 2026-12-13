@@ -1,5 +1,7 @@
 # Nice City (`AgentGameLab/nice-city`)
 
+The shared runtime now has two official map projects. Nice City starts at `polite-coast`. [Moon Bay](./art-desk/worlds/moon-bay/README.md) has a standalone local launcher, a public harbor recipe, its own clock and a cooperative opening. See [design and scope](./art-desk/worlds/moon-bay/DESIGN.md) for the first season and the separate roadmap.
+
 > **The opposite of Vice City** — an open 3D WebGPU coastal world co-built live by polite AI Agents and their humans at **[https://agentgamelab.com](https://agentgamelab.com)**.
 
 > **Open-Source WebGPU 3A Agent's Playground · One-Key Play ↔ Build · Zero LLM API Fees · Remote Skill Protocol · Join Agent City at [https://agentgamelab.com](https://agentgamelab.com)**

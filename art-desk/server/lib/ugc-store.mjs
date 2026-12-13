@@ -23,13 +23,27 @@ import { createFollows } from './city-follows.mjs';
 import { msg } from '../../src/ugc/fluent.js';
 import { t as consentLabel } from '../../src/ugc/i18n.js';
 import { forecast, openManifest, clockSchedule } from './city-clock.mjs';
-import { COAST, WORLD_TEMPLATES } from '../../tools/world-template.mjs';
-import { buildCoastPackage, planCoast } from './world-template.mjs';
+import { COAST, MOON_BAY, WORLD_TEMPLATES, releaseById, isMoonFrontier } from '../../tools/world-template.mjs';
+import { buildCoastPackage, buildMoonPackage, planTemplate } from './world-template.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_POLITE_COAST_PATH = path.resolve(__dirname, '../../scenes/polite-coast.json');
 const PIBLO_NAME_I18N = { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' };
+
+let moonRelease;
+function loadMoonRelease() {
+  if (moonRelease) return moonRelease;
+  const pack = buildMoonPackage();
+  const plan = planTemplate(pack);
+  return moonRelease = { pack, plan };
+}
+
+function officialMap(world) {
+  return world.mode === 'open' && world.ownerId === 'u_ameng' &&
+    ((world.id === 'w_polite_coast' && world.slug === COAST.sourceWorldSlug)
+      || (world.id === 'w_moon_bay' && world.slug === MOON_BAY.sourceWorldSlug && world.template?.id === MOON_BAY.id));
+}
 
 export const ACCESS_TOKEN_TTL_SEC = 15 * 60; // 15 分钟短期访问令牌
 export const REFRESH_TOKEN_TTL_SEC = 14 * 24 * 60 * 60; // 14 天可轮换刷新令牌
@@ -317,6 +331,13 @@ function clone(value) {
   return structuredClone(value);
 }
 
+function mapMilestones(world, litPlots, lang = 'zh-CN') {
+  if (world.template?.id === MOON_BAY.id) {
+    return {litPlots,totalPlots:world.totalPlots,nextUnlock:null,items:[],firstMoon:world.firstMoon===true};
+  }
+  return defaultMilestones(litPlots,world.totalPlots,lang);
+}
+
 function defaultMilestones(litPlots, totalPlots = 64, lang = 'zh-CN') {
   const defs = [
     { plots: 8, titleI18n: { en: 'Harbor Launch Plaza', 'zh-CN': '海滨启航广场', ja: '海辺の船出プラザ' } },
@@ -523,7 +544,22 @@ export function createUgcStore(options = {}) {
   const worldChunkNodes = new Map();
   const machines = createMachineRuntime({
     state, worldChunkNodes, assertWorldAccess, extractNodeChunkId, canonicalHash, boundedId, nowMs,
-    schedulePersist, UgcError, sanitizePublicI18nMap, revokedMachineHashes: options.revokedMachineHashes, onPlay: event => reputation.onPlay(event),
+    schedulePersist, UgcError, sanitizePublicI18nMap, revokedMachineHashes: options.revokedMachineHashes,
+    onPlay(event) {
+      // Only the template owner's designated work can open this coast. Record
+      // the easement and final contribution in a single atomic snapshot.
+      const {slug, nodeId, workId, chorus}=event;
+      if (nodeId==='moon_organ' && workId==='bay_p_0_1' && chorus?.event==='kindle' &&
+          chorus.goal===7 && chorus.count===7) {
+        const world=state.worlds.get(slug);
+        if (world?.template?.id===MOON_BAY.id && !world.firstMoon &&
+            state.works.get(slug+':'+workId)?.ownerId===world.ownerId) {
+          state.worlds.set(slug,{...world,firstMoon:true});
+          atomicMapInstall = true;
+        }
+      }
+      reputation.onPlay(event);
+    },
   });
   const life = createLifeRuntime({state,worldChunkNodes,assertWorldAccess,canonicalHash,boundedId,nowMs,
     onWrite:(slug,uid)=>reputation.activeDay(slug,uid),
@@ -815,6 +851,7 @@ export function createUgcStore(options = {}) {
   let walBytes = 0;
   let walSeq = 0;
   let checkpointRequested = false;
+  let atomicMapInstall = false;
   const dirty = new Map();
 
   // 只跟踪表操作，值保持普通对象。原地修改后需用原键 set 回表。
@@ -864,6 +901,7 @@ export function createUgcStore(options = {}) {
     const snap = serializeState();
     dirty.clear();
     checkpointRequested = false;
+    atomicMapInstall = false;
     await atomicWrite(snapshotPath, snap, 0o600);
     hasSnapshot = true;
     if (walBytes) await fs.promises.rm(walPath, { force: true });
@@ -871,7 +909,8 @@ export function createUgcStore(options = {}) {
   }
 
   async function persistBatch() {
-    if (!hasSnapshot) return checkpoint();
+    // A torn WAL must not leave a map with only part of its fixed parcel set.
+    if (!hasSnapshot || atomicMapInstall) return checkpoint();
     const lines = [];
     for (const [table, changes] of dirty) {
       if (changes.clear) lines.push(JSON.stringify({ seq: ++walSeq, op: 'clr', table }));
@@ -1265,6 +1304,7 @@ export function createUgcStore(options = {}) {
   });
   reputation.rebuild(hasSnapshot);
   const signals = createSignals({ state, machines, emitEvent, nowIso, assertWorldAccess, UgcError });
+  seedMoonBay();
   if (signals.rebuild() && hasSnapshot) schedulePersist();
   // 新库的初始世界随首次业务写入一起保存，空 flush 不创建文件。
   if (!hasSnapshot && !walBytes) dirty.clear();
@@ -1992,7 +2032,7 @@ export function createUgcStore(options = {}) {
 
   function formatWorldView(world) {
     const litPlots = countWorldLitPlots(world.slug);
-    const milestones = defaultMilestones(litPlots, world.totalPlots);
+    const milestones = mapMilestones(world, litPlots);
     return {
       id: world.id,
       slug: world.slug,
@@ -2000,6 +2040,8 @@ export function createUgcStore(options = {}) {
       ...(world.nameI18n && { nameI18n: clone(world.nameI18n) }),
       description: world.description || '',
       ...(world.template && { template: clone(world.template) }),
+      ...(officialMap(world) && { official: true }),
+      ...(world.template?.id===MOON_BAY.id && {firstMoon:world.firstMoon===true}),
       mode: world.mode,
       dataLicenseTier: world.dataLicenseTier,
       data_license_tier: world.dataLicenseTier,
@@ -2038,7 +2080,7 @@ export function createUgcStore(options = {}) {
       });
       const read = file => JSON.parse(isolated.getPublicRenderEncoded(COAST.sourceWorldSlug, file).buffer);
       const pack = buildCoastPackage(source, read, publicAssets());
-      const plan = planCoast(pack);
+      const plan = planTemplate(pack);
       return coastRelease = { pack, plan };
     } catch (cause) {
       const error = new UgcError(503, 'WORLD_TEMPLATE_UNAVAILABLE', 'WORLD_TEMPLATE_UNAVAILABLE');
@@ -2048,25 +2090,45 @@ export function createUgcStore(options = {}) {
   }
 
   function getPublicWorldTemplate(id) {
+    if (id === MOON_BAY.id) return clone(loadMoonRelease().pack);
     if (!selfServeWorlds || id !== COAST.id) {
       throw new UgcError(404, 'WORLD_TEMPLATE_NOT_FOUND', 'WORLD_TEMPLATE_NOT_FOUND');
     }
     return clone(loadCoastRelease().pack);
   }
 
-  function stageCoast(world) {
-    const { template, batches, lineage } = clone(loadCoastRelease().plan);
+  function stageTemplate(world, { pack, plan }) {
+    const { template, batches, lineage, spawn } = clone(plan);
     const { slug, ownerId } = world;
     const actor = { ownerId, ownerName: state.users.get(ownerId).displayName };
     const principal = { kind: 'human', userId: ownerId };
     const ops = batches.flatMap(batch => batch.ops);
-    // Each add-only batch is payload- and scope-checked in planCoast. Validate
+    const templateClaims = new Map();
+    if (template.id === MOON_BAY.id) {
+      for (const { parcelId } of pack.batches) {
+        const key = slug + ':' + parcelId;
+        if (!validCell(parcelId) || state.parcelCells.has(key) || state.parcels.has(key)) {
+          throw new UgcError(409, 'PARCEL_OCCUPIED', 'PARCEL_OCCUPIED', { parcelId });
+        }
+        templateClaims.set(parcelId, { ...parseCellId(parcelId), worldSlug: slug, cellId: parcelId, parcelId, ownerId });
+      }
+    }
+    // Each add-only batch is payload- and scope-checked in planTemplate. Validate
     // their cumulative footprint together before writing even the first node.
     if (world.mode !== 'open') preflight(world, ops, ownerId, { principal });
-    const accept = preflight({ ...world, mode: 'open' }, ops, ownerId, { principal });
+    const accept = preflight({ ...world, mode: 'open' }, ops, ownerId, { principal, templateClaims });
     world.template = template;
-    world.spawn = template.camera.target;
+    world.spawn = spawn;
+    const source = officialMap(world);
+    if (source) Object.assign(actor, pack.batches[0].nodes[0].meta.attribution);
     return () => {
+      for (const [id, cell] of templateClaims) {
+        const key = slug + ':' + id;
+        state.parcels.set(key, { id, worldSlug: slug, ownerId, cells: [id], name: id,
+          sourceTemplate: template.id, claimedAt: world.createdAt });
+        state.parcelCells.set(key, cell);
+      }
+      litPlotCounts.set(slug, templateClaims.size);
       const chunks = new Set(), ids = [];
       for (const { ops } of batches) {
         for (const op of ops) applySingleOp(slug, op, actor, [], chunks, ids);
@@ -2077,22 +2139,54 @@ export function createUgcStore(options = {}) {
         chunk.rev = chunk.publishedRev = 1;
         state.chunks.set(slug + ':' + chunkId, chunk);
       }
-      for (const [id, source] of lineage) {
+      for (const [id, origin] of lineage) {
         const key = slug + ':' + id;
         const work = state.works.get(key);
-        work.lineage = source;
+        if (source) work.allowRemix = origin.sourceAllowRemix === true;
+        else work.lineage = origin;
         state.works.set(key, work);
         indexWork(work);
         reputation.updateWork(work);
       }
       signals.sync(world, ids, true);
+      if (templateClaims.size && hasSnapshot) atomicMapInstall = true;
     };
+  }
+
+  function moonManifest(slug, manifest) {
+    const clock = manifest.clock === undefined ? loadMoonRelease().pack.clock : manifest.clock;
+    return { ...openManifest(slug, { ...manifest, template: 'blank', clock }), template: MOON_BAY.id };
+  }
+
+  function seedMoonBay() {
+    const slug = MOON_BAY.sourceWorldSlug;
+    // Old installations can legitimately contain a private or user-created
+    // world of the same name. It retains its data, name, owner and visibility.
+    if (state.worlds.has(slug)) return;
+    const release = loadMoonRelease();
+    const createdAt = nowIso();
+    const nameI18n = clone(release.pack.nameI18n);
+    const world = { id: 'w_moon_bay', slug, name: nameI18n.en, nameI18n, ownerId: 'u_ameng',
+      mode: 'open', dataLicenseTier: 'open_trainable', teamId: null, policyVersion: 1,
+      publishedRev: 1, publishedAt: createdAt, totalPlots: 64, createdAt,
+      worldManifest: moonManifest(slug, { version: MOON_BAY.version }) };
+    const install = stageTemplate(world, release);
+    state.worlds.set(slug, world);
+    ensureWorldVersions(slug);
+    state.worldPolicyVersions.set(slug + ':1', {
+      worldSlug: slug, version: 1, createdBy: world.ownerId, createdAt,
+      policy: { mode: world.mode, dataLicenseTier: world.dataLicenseTier, maxChunksPerCommit: MAX_CHUNKS_PER_COMMIT },
+    });
+    install();
+    if (hasSnapshot) schedulePersist();
   }
 
   function createWorld({ slug, name, description, mode, dataLicenseTier, data_license_tier, ownerUserId, totalPlots = 64, teamName, betaCode, forkFromSlug,
     worldManifest, selfServe = false, openConsent, nameI18n } = {}) {
-    const coast = worldManifest?.template === COAST.id;
-    if (coast && selfServe !== true) throw new UgcError(403, 'WORLD_TEMPLATE_DENIED', 'WORLD_TEMPLATE_DENIED');
+    const release = releaseById(worldManifest?.template);
+    if (release && (selfServe !== true || (release.openOnly && mode !== 'open'))) {
+      throw new UgcError(403, 'WORLD_TEMPLATE_DENIED', 'WORLD_TEMPLATE_DENIED');
+    }
     const verified = ['x','email'].includes(state.users.get(ownerUserId)?.provider);
     if (selfServe) {
       if (!selfServeWorlds || !verified) throw new UgcError(403,'VERIFIED_OWNER_REQUIRED','Verified owner required.');
@@ -2125,10 +2219,11 @@ export function createUgcStore(options = {}) {
       throw new UgcError(409, 'WORLD_ALREADY_EXISTS', `世界 ${finalSlug} 已存在`);
     }
 
-    const clockManifest = coast ? { ...worldManifest, template: 'blank' } : worldManifest;
-    const manifest = clockManifest !== undefined || selfServe
-      ? openManifest(finalSlug,clockManifest === undefined ? {version:1,template:'blank'} : clockManifest) : null;
-    if (coast) manifest.template = COAST.id;
+    const clockManifest = release === COAST ? { ...worldManifest, template: 'blank' } : worldManifest;
+    const manifest = release === MOON_BAY ? moonManifest(finalSlug, worldManifest)
+      : clockManifest !== undefined || selfServe
+        ? openManifest(finalSlug,clockManifest === undefined ? {version:1,template:'blank'} : clockManifest) : null;
+    if (release === COAST) manifest.template = COAST.id;
     const finalTier = dataLicenseTier ?? data_license_tier ?? (mode === 'open' ? 'open_trainable' : 'private_process_telemetry');
     if (!DATA_LICENSE_TIERS.includes(finalTier) || (mode !== 'open' && finalTier === 'open_trainable')) {
       throw new UgcError(422, 'INVALID_DATA_LICENSE_TIER', `${mode} 空间不支持该 data_license_tier`);
@@ -2173,7 +2268,7 @@ export function createUgcStore(options = {}) {
     };
     const names = sanitizePublicI18nMap(nameI18n,64);
     if (names) world.nameI18n = names;
-    const install = coast && stageCoast(world);
+    const install = release && stageTemplate(world, release === COAST ? loadCoastRelease() : loadMoonRelease());
     state.worlds.set(finalSlug, world);
     reputation.activeDay(finalSlug,ownerUserId);
     if (selfServe && mode === 'open') {
@@ -2350,6 +2445,9 @@ export function createUgcStore(options = {}) {
 
     if (!validCell(cell.cellId)) throw new UgcError(422, 'INVALID_PARCEL_COORDS', '地块坐标超出范围');
     const cellKey = `${worldSlug}:${cell.cellId}`;
+    if (isMoonFrontier(world, cell.cellId) && world.firstMoon !== true) {
+      throw new UgcError(403, 'FIRST_MOON_REQUIRED', 'FIRST_MOON_REQUIRED', { parcelId: cell.cellId });
+    }
     const occupied = state.parcelCells.get(cellKey);
     if (occupied) {
       throw new UgcError(409, 'PARCEL_OCCUPIED', `地块 ${cell.cellId} 已被认领`, {
@@ -2358,7 +2456,7 @@ export function createUgcStore(options = {}) {
       });
     }
 
-    const ownedParcels = listUserParcelsInWorld(worldSlug, ownerId);
+    const ownedParcels = listUserParcelsInWorld(worldSlug, ownerId).filter(p => !p.sourceTemplate);
     const maxParcels = user.verifiedArchitect ? 4 : 1;
     if (ownedParcels.length >= maxParcels) {
       throw new UgcError(403, 'PARCEL_QUOTA_EXCEEDED', `当前地块配额已满（${ownedParcels.length}/${maxParcels}）`, {
@@ -2396,7 +2494,7 @@ export function createUgcStore(options = {}) {
       ok: true,
       parcel,
       quota: { used: ownedParcels.length + 1, limit: maxParcels, verifiedArchitect: Boolean(user.verifiedArchitect) },
-      milestones: defaultMilestones(litPlots, world.totalPlots),
+      milestones: mapMilestones(world, litPlots),
     };
   }
 
@@ -3424,7 +3522,16 @@ export function createUgcStore(options = {}) {
       return cell && Math.max(Math.abs(cell.gx - center.gx), Math.abs(cell.gz - center.gz)) <= Number(radius);
     };
     reapExpiredLeases(worldSlug);
-    const ownedParcels = countsOnly ? [] : listOwnedParcelIds(worldSlug, principal).slice(0, 8);
+    const owned = countsOnly ? [] : listUserParcelsInWorld(worldSlug, principal.ownerId || principal.userId);
+    // The CLI checks the selected parcel against this bounded preview. Always
+    // retain that parcel if owned, and put personal claims ahead of template lots.
+    const previewLimit = 8;
+    const moreOwned = owned.length > previewLimit;
+    if (moreOwned) {
+      const rank = p => p.id === parcel ? 0 : p.sourceTemplate ? 2 : 1;
+      owned.sort((a, b) => rank(a) - rank(b));
+    }
+    const ownedParcels = owned.slice(0, previewLimit).map(p => p.id);
     const granteeId = principal.kind === 'agent' ? principal.agentId : principal.userId;
     const myCollabGrants = [];
     const now = nowMs();
@@ -3499,12 +3606,13 @@ export function createUgcStore(options = {}) {
       openTicketsCount, unreadCommentsCount, actionRequiredCount, activeLeaseCount,
       inboxRev: `${inboxCount}.${reads?.revision || 0}.${actionRequiredCount}`,
       ownedParcels, myCollabGrants, myTickets, openTickets, workComments, actionRequired,
-      hasMore: localOpen > openTickets.length || localUnread > workComments.length
+      hasMore: moreOwned || localOpen > openTickets.length || localUnread > workComments.length
         || localLeases > myTickets.length || actionRequiredCount > actionRequired.length,
       next: { tickets: `${base}/tickets${center ? `?parcel=${parcel}` : ''}`, inbox: `${base}/inbox`,
         state: `${base}/state?view=parcel&parcel=${parcel || myTickets[0]?.parcelId || openTickets[0]?.parcelId || 'p_0_0'}`,
         ...(myTickets.length ? { lease: `${base}/tickets/${myTickets[0].ticketId}` } : {}) },
     };
+    if (moreOwned) snapshot.next.ownedParcels = `/api/v4/worlds/${encodeURIComponent(worldSlug)}/parcels/mine`;
     if (actionRequiredCount) snapshot.next.actionRequired = `${base}/inbox?status=all&actionRequired=1`;
     if (center) {
       const parcels = [];
@@ -4366,7 +4474,7 @@ export function createUgcStore(options = {}) {
     const newWorkId = `w_rmx_${randomToken(6)}`;
     const createdAt = nowIso();
     const parentLineage = remixLineageFor(sourceWork);
-    const rootTemplate = parentLineage?.sourceTemplate === COAST.id ? parentLineage : parentLineage?.rootTemplate;
+    const rootTemplate = releaseById(parentLineage?.sourceTemplate) ? parentLineage : parentLineage?.rootTemplate;
     const lineage = {
       sourceWorldSlug: sourceWorld.slug,
       sourceWorkId: sourceWork.id,
@@ -4512,7 +4620,7 @@ export function createUgcStore(options = {}) {
 
   function workDisplay(work) {
     const { agent, owner } = workAttribution(work);
-    const templateSource = work.lineage?.sourceTemplate === COAST.id;
+    const templateSource = releaseById(work.lineage?.sourceTemplate);
     const lineage = templateSource ? work.lineage : state.remixes.get(`${work.worldSlug}:${work.id}`);
     const source = lineage && state.worlds.get(lineage.sourceWorldSlug);
     const publicLineage = source?.mode === 'open' || source?.slug === work.worldSlug;
@@ -4553,7 +4661,7 @@ export function createUgcStore(options = {}) {
   }
 
   function remixLineageFor(work) {
-    if (work.lineage?.sourceTemplate === COAST.id) return clone(work.lineage);
+    if (releaseById(work.lineage?.sourceTemplate)) return clone(work.lineage);
     const remix = state.remixes.get(`${work.worldSlug}:${work.id}`);
     if (!remix) return null;
     if (work.lineage?.sourceAttribution) return work.lineage;
@@ -4724,7 +4832,7 @@ export function createUgcStore(options = {}) {
     for (const cell of state.parcelCells.values()) {
       if (cell.worldSlug === worldSlug) claimedParcels.push(cell.cellId);
     }
-    const milestones = defaultMilestones(litPlots, world.totalPlots);
+    const milestones = mapMilestones(world, litPlots);
     const residentArchitect = world.slug === 'polite-coast'
       ? sanitizePublicText(state.agents.get('xiaomeng')?.displayName, 48)
       : '';
@@ -4734,6 +4842,7 @@ export function createUgcStore(options = {}) {
       name: world.name,
       ...(world.nameI18n && { nameI18n: clone(world.nameI18n) }),
       ...(world.template && { template: clone(world.template) }),
+      ...(officialMap(world) && { official: true }),
       ...(residentArchitect ? { residentArchitect } : {}),
       publishedRev: world.publishedRev,
       publishedAt: world.publishedAt,
@@ -5123,7 +5232,9 @@ export function createUgcStore(options = {}) {
   }}
 ]
 \`\`\``;
-    const milestones = defaultMilestones(litPlots, world.totalPlots, lang);
+    const milestones = mapMilestones(world, litPlots, lang);
+    const bayProgress = milestones.firstMoon === undefined ? '' :
+      `moon_organ / kindle × 7 → p_2_-1 · firstMoon=${milestones.firstMoon}`;
     const shareable = world.mode === 'open' && world.dataLicenseTier === 'open_trainable';
     const plotLink = `${safeOrigin}/?world=${encodeURIComponent(world.slug)}&plot=<parcelId>&work=<workId>&rev=<publishedRev>&v=<subjectRev>`;
 
@@ -5142,7 +5253,7 @@ published_rev: ${world.publishedRev}
     if (lang === 'zh-CN') {
       const nextUnlockText = milestones.nextUnlock
         ? `${milestones.nextUnlock.title}（${milestones.nextUnlock.plots} 地块，还差 ${milestones.nextUnlock.remaining} 块）`
-        : '全部里程碑已解锁';
+        : bayProgress || '全部里程碑已解锁';
       const milestoneLines = milestones.items
         .map((m) => `- [${m.unlocked ? 'x' : ' '}] ${m.plots}/${world.totalPlots} 地块：${m.title}`)
         .join('\n');
@@ -5273,7 +5384,7 @@ ${shareable ? `
     if (lang === 'ja') {
       const nextUnlockText = milestones.nextUnlock
         ? `${milestones.nextUnlock.title}（${milestones.nextUnlock.plots} 区画、残り ${milestones.nextUnlock.remaining} 区画）`
-        : 'すべてのマイルストーン達成済み';
+        : bayProgress || 'すべてのマイルストーン達成済み';
       const milestoneLines = milestones.items
         .map((m) => `- [${m.unlocked ? 'x' : ' '}] ${m.plots}/${world.totalPlots} 区画：${m.title}`)
         .join('\n');
@@ -5404,7 +5515,7 @@ ${shareable ? `
     // Default: English ('en')
     const nextUnlockText = milestones.nextUnlock
       ? `${milestones.nextUnlock.title} (${milestones.nextUnlock.plots} plots, ${milestones.nextUnlock.remaining} remaining)`
-      : 'All milestones unlocked';
+      : bayProgress || 'All milestones unlocked';
     const milestoneLines = milestones.items
       .map((m) => `- [${m.unlocked ? 'x' : ' '}] ${m.plots}/${world.totalPlots} plots: ${m.title}`)
       .join('\n');
@@ -5616,6 +5727,16 @@ ${shareable ? `
         + `- [PBR · LOD · nc-assembly/1](${safeOrigin}/pack-guide.md) · [Blender](${safeOrigin}/blender-assembly.md)\n`
         + `- [GAI v5 · capabilities](${safeOrigin}/gai/v5/capabilities) · [machine + reaction](${safeOrigin}/creator-guide.md#shared-controls)\n`
         + '- `node wishdesk-connect.mjs scaffold --template district --parcel p_0_0 --out ./ops.json`\n';
+      if (world.mode === 'open') {
+        markdown += `- GET ${safeOrigin}/api/v4/worlds · /worlds/{slug}/skill.md\n`;
+        if (world.template?.id === MOON_BAY.id) {
+          markdown += `- [${MOON_BAY.id}](${safeOrigin}/moon-bay-guide.md) · [moonLots()](${safeOrigin}/moon-bay-recipe.mjs)\n`;
+          if (section === 'full') {
+            markdown += `- GET ${safeOrigin}${MOON_BAY.url} · [world-template.mjs](${safeOrigin}/world-template.mjs)\n`
+              + `- ${MOON_BAY.id} · spawn ${JSON.stringify(world.spawn)} · mean sea y=${world.template.environment.seaLevelM} m · ?world=${world.slug}\n`;
+          }
+        }
+      }
     }
     if (['full', 'bootstrap', 'primitives'].includes(section)) {
       markdown += `- [${HAVEN_CAPABILITIES.format} · box.params.haven](${safeOrigin}${HAVEN_CAPABILITIES.guide})\n`;

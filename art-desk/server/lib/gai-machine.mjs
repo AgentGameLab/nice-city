@@ -23,6 +23,7 @@ export function machineCapabilities(resourcePacks = null) {
     machine: {
       publish: 'meta.machine', read: 'worlds/{slug}/machines?nodeId={nodeId}', act: 'worlds/{slug}/act',
       scopes: { publish: ['scene:commit', 'mod.publish'], interact: ['play.act'] },
+      chorus: { field:'meta.machine.chorus', maxOwners: 7, perOwner:1, projection:'item.chorus' },
       outputs: ['set_visual_state'], limits,
     },
     dictionaries: { kindCode: { 4: 'work' }, affordanceBits: { 1: 'inspect', 2: 'interact' } },
@@ -44,7 +45,7 @@ function compile(machine, reject) {
     if (actual > limit) reject(422, 'MOD_BUDGET_EXCEEDED', { field, limit, actual });
   };
   const invalid = field => reject(422, 'INVALID_MACHINE', { field });
-  if (!only(machine, ['initial', 'states','labels']) || !identifier(machine.initial)
+  if (!only(machine, ['initial', 'states','labels','chorus']) || !identifier(machine.initial)
       || !Array.isArray(machine.states) || !machine.states.length) invalid('machine');
   check('states', machine.states.length);
   if (!validMachineLabels(machine)) invalid('labels');
@@ -60,6 +61,14 @@ function compile(machine, reject) {
     states.set(entry.id, { id: entry.id, visual: entry.visual ?? entry.id, on });
   }
   if (!states.has(machine.initial)) invalid('initial');
+  // A contribution is a self-edge in every state. It cannot change the note,
+  // reset another owner's contribution or synthesize follow-up actions.
+  if (Object.hasOwn(machine,'chorus')) {
+    const c=machine.chorus;
+    if (!only(c,['event','goal']) || !identifier(c.event) ||
+        !Number.isInteger(c.goal) || c.goal<1 || c.goal>7 ||
+        [...states.values()].some(s => s.on.get(c.event)!==s.id)) invalid('chorus');
+  }
   for (const { on } of states.values()) for (const [event, target] of on) {
     if (!identifier(event) || !states.has(target)) invalid('on');
   }
@@ -168,17 +177,21 @@ export function createMachineRuntime({
     const live = saved?.generation === generation ? saved : { state: rule.initial, stateRev: 1 };
     const current = rule.states.get(live.state);
     if (!current) reject(503, 'RUNTIME_UNAVAILABLE');
-    return { world, node, key, rule, subjectRev, generation, current, stateRev: live.stateRev };
+    const chorus=node.meta.machine.chorus;
+    return { world, node, key, rule, subjectRev, generation, current, stateRev: live.stateRev,
+      chorus, contributors: chorus ? (live.contributors ?? []) : undefined };
   }
 
-  function project({ world, node, subjectRev, generation, current, stateRev }) {
+  function project({ world, node, subjectRev, generation, current, stateRev, chorus, contributors }) {
     const labels=node.meta.machine.labels;
-    const visible=labels && Object.fromEntries([current.id,...current.on.keys()]
+    const actions=[...current.on.keys()].filter(id=>id!==chorus?.event || contributors.length<chorus.goal);
+    const visible=labels && Object.fromEntries([current.id,...actions]
       .filter(id=>Object.hasOwn(labels,id)).map(id=>[id,sanitizePublicI18nMap(labels[id],96)]));
     return {
       nodeId: node.id, workId: node.meta.workId, subjectRev, generation, stateRev,
       ...(visible && Object.keys(visible).length && {labels:visible}),
-      state: current.id, visual: current.visual, actions: [...current.on.keys()],
+      state: current.id, visual: current.visual, actions,
+      ...(chorus && {chorus:{event:chorus.event,count:contributors.length,goal:chorus.goal}}),
       expected: { policyVer: world.policyVersion ?? 1, runtimeEpoch, subjectRev, generation, stateRev },
     };
   }
@@ -266,6 +279,12 @@ export function createMachineRuntime({
     if (expected.stateRev !== instance.stateRev) reject(409, 'MACHINE_STATE_STALE');
     const to = instance.current.on.get(args.event);
     if (!to) reject(422, 'MACHINE_EVENT_NOT_ALLOWED');
+    const owner = principal.kind === 'agent' ? principal.ownerId : principal.userId;
+    if (instance.chorus?.event === args.event) {
+      if (instance.contributors.includes(owner)) reject(409,'CHORUS_ALREADY_JOINED');
+      if (instance.contributors.length >= instance.chorus.goal) reject(409,'CHORUS_COMPLETE');
+      instance.contributors = [...instance.contributors,owner];
+    }
     charge(instance, now);
     const stateRev = instance.stateRev + 1;
     const item = project({ ...instance, stateRev, current: instance.rule.states.get(to) });
@@ -273,13 +292,14 @@ export function createMachineRuntime({
     const previous = state.machineRuntime.get(instance.key)?.lastStep;
     const lastStep = { principal: principal.kind === 'agent' ? principal.ownerId : principal.userId,
       from: instance.current.id, to, at: now, stateRev, generation: instance.generation };
-    state.machineRuntime.set(instance.key, { generation: instance.generation, stateRev, state: to, lastStep });
+    state.machineRuntime.set(instance.key, { generation: instance.generation, stateRev, state: to, lastStep,
+      ...(instance.chorus && { contributors:instance.contributors }) });
     rememberReceipt(receipts,key,JSON.stringify([principal.kind,principal.userId,principal.agentId]),
       {hash,expiresAt:now+limits.receiptTtlMs,response});
     menus.delete(JSON.stringify([slug, node.id, null]));
     menus.delete(JSON.stringify([slug, null, extractNodeChunkId(node)]));
     // Only new, accepted actions reach here. Include credit in the same WAL batch.
-    onPlay?.({ slug, workId: item.workId, step: lastStep, previous });
+    onPlay?.({ slug, workId: item.workId, nodeId:item.nodeId, chorus:item.chorus, step: lastStep, previous });
     schedulePersist();
     return structuredClone(response);
   }

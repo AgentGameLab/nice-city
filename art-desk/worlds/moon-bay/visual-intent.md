@@ -1,0 +1,5 @@
+# Moon Bay • First full moon
+
+A first-time walker should see the brass pipes and a distant beacon answer over the water. The east shore becomes a street at ebb and a short boat passage at flood. The west side of the crossing and the stone bridge remain legible as dry ways home. The upper windows, limed masonry, weed lines and wet paving must read at eye height, from a seated boat, and when looking back from the far stair. Warm lit glass and restrained silver highlights against slate-blue water; organ notes differ by silhouette and movement as well as hue. Bells and the return path must be usable with sound off.
+
+Compare a 1600 by 900 Electron WebGPU view at both extremes, while travelling and after landing, and check the game controls in Chinese, English and Japanese at a narrower size. Keep the horizon and current path clear. The frame should have depth from geometry and waterlines at all states, with no image overlays standing in for the crossing. A clock failure leaves a usable dry route. Inspect the original coastal world separately for regression.

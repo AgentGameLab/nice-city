@@ -264,6 +264,7 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
       assert.equal(data.actionRequiredCount, 0);
       assert.equal(data.activeLeaseCount, 1);
       assert.equal(data.ownedParcels.length, 8);
+      assert.equal(data.next.ownedParcels, `/api/v4/worlds/${slug}/parcels/mine`);
       assert.deepEqual(data.myCollabGrants, []);
       assert.equal(data.yourTurn, 1);
       assert.equal(data.hasMore, true);
@@ -273,6 +274,9 @@ test('GAI context budget on a full city', { timeout: 45_000 }, async (t) => {
       assert.ok(summaries.every((body) => [...body].length <= 80 && Buffer.byteLength(body) <= 192));
       assert.ok(Buffer.byteLength(summaries.join('')) <= 768);
     }
+    const last = await json(`${gai}/state?format=json&view=parcel&parcel=p_7_7`, 200, 8192);
+    assert.equal(last.ownedParcels.length, 8);
+    assert.equal(last.ownedParcels[0], 'p_7_7');
     const parcel = await json(`${gai}/state?format=json&view=parcel&parcel=p_1_1&radius=1`, 200, 8192);
     assert.equal(parcel.parcels.length, 9);
     for (const [view, cap] of [['', 6144], ['&view=parcel&parcel=p_1_1&radius=1', 8192]]) {

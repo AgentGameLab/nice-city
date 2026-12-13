@@ -212,6 +212,16 @@
   const stageEl = document.getElementById('nc-pl-stage');
   const fillEl = document.getElementById('nc-pl-fill');
   const pctEl = document.getElementById('nc-pl-pct');
+  const identify = (title, sub, ready) => {
+    el.querySelector('.nc-pl-title').textContent = title;
+    dict.sub = sub;
+    for (const key of ['boot','world','scene','adopt','ready']) dict[key] = ready;
+    subEl.textContent = sub;
+    stageEl.textContent = ready;
+  };
+  if (qs.get('world') && qs.get('world') !== 'polite-coast') {
+    identify('AgentGameLab', dict.sub, dict.engine);
+  }
   if (subEl) subEl.textContent = dict.sub;
   if (stageEl) stageEl.textContent = dict.boot;
   let currentPct = 16;
@@ -237,7 +247,7 @@
     }
   };
   const failSafe = setTimeout(done, 8500);
-  window.__ncPreloader = { setStage, done };
+  window.__ncPreloader = { setStage, done, identify };
 })();
 </script>
 <!-- Warm Atelier Instrument（方向 B 升级版）：场景占 >90% 视口；工具按需展开，Esc 一键清场 -->

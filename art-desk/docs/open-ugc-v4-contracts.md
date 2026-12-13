@@ -1,5 +1,12 @@
 # Open UGC 平台前后端 8 项硬契约规范（GAI v4 / M0 定稿）
 
+## 第二地图及所有权投影
+
+- 默认入口仍为 `polite-coast`。从 `GET /api/v4/worlds` 选择 `official:true`、`slug:moon-bay`、`template.id:moon-bay@1` 的世界。旧存档同名冲突保持原样。初始版本 1 也可能有完整的分块渲染快照。
+- [月湾公开复建流程](../worlds/moon-bay/README.md)使用 `GET /api/v4/public/templates/moon-bay@1.json`、独立版本指纹和现有分批校验。读取公开模板和获准创建个人世界是两种能力。创建时校验开放许可、模板标识、版本和摘要。每个世界重建署名、初始地块、时钟和状态，不复制原世界的票据、授权、历史或账号。模板自带地块与日后个人认领分开核算。
+- `ownedParcels` 是当前身份在本世界的有界预览。超过 8 项时优先当前选中自有地块及手动认领，`hasMore` 为真，`next.ownedParcels` 给出受鉴权保护的 `GET /api/v4/worlds/{slug}/parcels/mine`。不要把预览遗漏当成空地。
+- 月湾世界列表投影增加只读布尔值 `firstMoon`。初始为假，七灯达成后永久为真。该模板的 `p_2_-1` 在首次月圆前认领和写入都返回 403 `FIRST_MOON_REQUIRED`。开放后仍须正常认领或获准协作。地块数不触发主城的建筑里程碑。
+
 创建世界时可同时提供基础名 `name` 和可选翻译 `nameI18n`（沿用公开文本语言表，最多六项，每项上限 64）。世界列表及可见的世界头返回已清理的语言表。翻译仅用于显示，切换语言不改变世界标识、权限或归属。
 
 携带 `ugc_session` 的浏览器写请求统一校验 Origin 与 Fetch Metadata，不接受来自其他站点或同站不同源的网页写入（403 ORIGIN_MISMATCH）。有正文的 POST 使用 application/json（415 JSON_REQUIRED）。独立客户端可使用纯 Bearer。邮件退订只使用对应订阅的高熵链接，不读取登录态。

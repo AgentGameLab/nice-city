@@ -212,7 +212,8 @@ export function renderLifeMenu({bar, panel, menu, state, owner, nodes, nearby, e
   if (seat) gripAction(seat.row,seat.grip,bar);
   if (quick.length) {
     const row = quick[0];
-    button(bar,'life-nearby',()=>open({page:'nearby'}),false,false,label('ui-nearby')+' · '+name(row));
+    const index=button(bar,'life-nearby',()=>open({page:'nearby'}),false,false,label('ui-nearby'));
+    el('span',index,' · '+name(row),'life-neighbor');
     const grip = row.grips.find(g=>!row.item && !g.mine && g.used<g.cap);
     if (grip && !seat) gripAction(row,grip,bar);
     else if (row.item) take(row,bar);

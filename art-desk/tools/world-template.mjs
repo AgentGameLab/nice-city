@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import {
-  canonicalJson, ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, validateOpsBatchPayload,
+  canonicalJson, ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, HAVEN_CAPABILITIES, validateOpsBatchPayload,
 } from './wishdesk-contract.mjs';
 
 export const COAST = Object.freeze({
@@ -11,7 +11,15 @@ export const COAST = Object.freeze({
   url: '/api/v4/public/templates/polite-coast@1.json',
   sha256: '3385b36b40b80cf7f94665542a1ce5c38e706e2a8d488185f0dc39b2f56c89df',
 });
-export const WORLD_TEMPLATES = Object.freeze([Object.freeze({ id: 'blank', version: 1 }), COAST]);
+export const MOON_BAY = Object.freeze({
+  id: 'moon-bay@1', version: 1, sourceWorldSlug: 'moon-bay', sourceRev: 1, openOnly: true,
+  url: '/api/v4/public/templates/moon-bay@1.json',
+  sha256: '89b9836649826f436f28c2b8594bd80265fb8bdd436a4258dfa208ec305f2a91',
+});
+export const WORLD_TEMPLATES = Object.freeze([Object.freeze({ id: 'blank', version: 1 }), COAST, MOON_BAY]);
+export const releaseById = id => [COAST, MOON_BAY].find(release => release.id === id);
+export const MOON_FRONTIER = 'p_2_-1';
+export const isMoonFrontier = (world, parcelId) => world.template?.id === MOON_BAY.id && parcelId === MOON_FRONTIER;
 export const SCENE_CAPABILITIES = Object.freeze({
   kinds: Object.freeze([...BUILTIN_PUBLIC_KINDS, 'asset']),
   behaviors: ALLOWED_BEHAVIOR_TYPES, assetLicenses: Object.freeze(['CC0']),
@@ -24,8 +32,8 @@ function check(condition, code = 'WORLD_TEMPLATE_UNAVAILABLE') {
 
 // Never submit attribution, rights or revision metadata as an editable operation.
 export function templateBatches(pack) {
-  return pack.batches.map(({ chunkId, nodes }) => ({
-    chunkId,
+  return pack.batches.map(({ chunkId, parcelId, nodes }) => ({
+    chunkId, ...(parcelId && { parcelId }),
     ops: nodes.map(node => {
       const { attribution, subjectRev, allowRemix, ...meta } = node.meta;
       return { op: 'add', node: { ...node, id: node.kind === 'terrain' ? 'n_ground' : node.id, meta } };
@@ -34,11 +42,13 @@ export function templateBatches(pack) {
 }
 
 export function verifyWorldTemplate(pack, caps) {
-  const pin = caps?.worldTemplates?.find(item => item.id === COAST.id);
-  check(pin && Object.keys(COAST).every(k => pin[k] === COAST[k]));
-  check(pack && templateDigest(pack) === COAST.sha256 && pack.id === COAST.id
-    && pack.format === 'nc-world-template/1' && pack.version === COAST.version
-    && pack.sourceRev === COAST.sourceRev && pack.sourceWorldSlug === COAST.sourceWorldSlug);
+  const release = releaseById(pack?.id);
+  check(release);
+  const pin = (caps?.worldTemplates ?? caps?.publicReleases)?.find(item => item.id === release.id);
+  check(pin && Object.keys(release).every(k => pin[k] === release[k]));
+  check(templateDigest(pack) === release.sha256
+    && pack.format === 'nc-world-template/1' && pack.version === release.version
+    && pack.sourceRev === release.sourceRev && pack.sourceWorldSlug === release.sourceWorldSlug);
   check(caps.protocols?.includes(4) && caps.nodeSchema === pack.nodeSchema, 'WORLD_TEMPLATE_INCOMPATIBLE');
   const assets = new Set();
   for (const { id, license } of pack.assets) {
@@ -49,13 +59,22 @@ export function verifyWorldTemplate(pack, caps) {
     for (const { kind, params, meta } of nodes) {
       check(caps.scene?.kinds?.includes(kind)
         && (meta.behaviors || []).every(b => caps.scene.behaviors?.includes(b.type)), 'WORLD_TEMPLATE_INCOMPATIBLE');
+      if (params?.haven) {
+        const component = params.haven.kind;
+        check(caps.haven?.format === HAVEN_CAPABILITIES.format && caps.haven.components?.[component]
+          && canonicalJson(caps.haven.components[component]) === canonicalJson(HAVEN_CAPABILITIES.components[component]),
+          'WORLD_TEMPLATE_INCOMPATIBLE');
+      }
+      if (meta.machine?.chorus) {
+        check(caps.machine?.chorus?.maxOwners >= meta.machine.chorus.goal, 'WORLD_TEMPLATE_INCOMPATIBLE');
+      }
       if (kind === 'asset') check(assets.has(params.asset));
       if (meta.workId) check(meta.allowRemix === true && meta.attribution?.ownerId === 'u_ameng');
     }
   }
   const ids = new Set();
-  for (const { chunkId, ops } of templateBatches(pack)) {
-    const payload = { requestId: 'template-' + chunkId, ops };
+  for (const { chunkId, parcelId, ops } of templateBatches(pack)) {
+    const payload = { requestId: 'template-' + (parcelId || chunkId), ops };
     const result = validateOpsBatchPayload(payload, Buffer.byteLength(JSON.stringify(payload)));
     check(ops.length && result.ok, result.code || 'EMPTY_OPS');
     for (const { node } of ops) {
@@ -75,9 +94,12 @@ async function json(request, origin, path, init) {
   return body;
 }
 
-export async function readWorldTemplate(origin, request = fetch) {
+export async function readWorldTemplate(origin, request = fetch, id = COAST.id) {
+  const release = releaseById(id);
+  check(release, 'WORLD_TEMPLATE_NOT_FOUND');
   const caps = await json(request, origin, '/gai/v5/capabilities');
-  const pack = await json(request, origin, COAST.url);
+  const pack = await json(request, origin, release.url);
+  check(pack?.id === id);
   return verifyWorldTemplate(pack, caps);
 }
 
@@ -92,14 +114,16 @@ export async function publishWorldTemplate(origin, pack, { slug, name, mode, clo
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , command, origin, file] = process.argv;
-  check(file && ['export', 'verify'].includes(command), 'Usage: world-template.mjs export|verify <origin> <file>');
+  const [, , command, origin, file, id] = process.argv;
+  check(file && ['export', 'verify'].includes(command), 'Usage: world-template.mjs export|verify <origin> <file> [template@version]');
+  let pack;
   if (command === 'export') {
-    const pack = await readWorldTemplate(origin);
+    pack = await readWorldTemplate(origin, fetch, id);
     await writeFile(file, JSON.stringify(pack) + '\n', { encoding: 'utf8', flag: 'wx' });
   } else {
     const caps = await json(fetch, origin, '/gai/v5/capabilities');
-    verifyWorldTemplate(JSON.parse(await readFile(file, 'utf8')), caps);
+    pack = verifyWorldTemplate(JSON.parse(await readFile(file, 'utf8')), caps);
+    if (id) check(pack.id === id);
   }
-  console.log(COAST.id, COAST.sha256);
+  console.log(pack.id, templateDigest(pack));
 }
