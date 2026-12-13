@@ -233,9 +233,9 @@ function wovenRunner(m) {
   const nx=21,nz=41;
   const point=(u,v)=>{
     const x=u*1.73-.865,z=z0+v*3.55;
-    const crease=.027*Math.exp(-((z-1.92+.62*x)**2)/.012)*u**4;
-    const fold=.014*Math.exp(-((z-.671+.23*x)**2)/.019)*(1-u)**5;
-    const corner=.037*u**12*v**18;
+    const crease=.044*Math.exp(-((z-1.92+.62*x)**2)/.012)*u**4;
+    const fold=.029*Math.exp(-((z-.671+.23*x)**2)/.019)*(1-u)**5;
+    const corner=.056*u**12*v**18;
     const wrinkle=(.0023+.0018*Math.cos(x*23+z*7)+.00048*Math.sin(54*x-28*z));
     const height=.063+wrinkle+corner+crease+fold;
     return [x+.009*Math.sin(z*3.32)+.016*v*v,height,z+.012*Math.sin(x*6.1)];
@@ -245,7 +245,7 @@ function wovenRunner(m) {
     const mark=.34*Math.exp(-((z-1.66)**2*42+(x+.41)**2*73));
     const track=Math.exp(-((x-.22*Math.sin(z*1.197))**2)*6.5);
     const heel=Math.sin(z*6.67+Math.sin(x*10)*2.16);
-    const q=.852+track*(.26+.093*heel)-.16*dust-mark+.074*Math.sin(x*27-z*4.7)*Math.cos(z*16);
+    const q=.876+track*(.247+.151*heel)-.16*dust-mark+.074*Math.sin(x*27-z*4.7)*Math.cos(z*16);
     return [q,q-.141*mark,q-.26*mark-.077*dust];
   };
   const selvage=(a,b)=>{
@@ -380,7 +380,7 @@ function chart(m) {
       [.05,.093,.87],[.035,.093,.5]],81,0,false,true);
     turn('glaze','#ba9b69',.115,.038,.16,[[0,.094,.37],[.007,.094]],71);
     // A shallow, clear cover above the balanced needle.
-    turn('glass','#ceefef',.115,.054,.16,[[0,.093,.2],[.004,.092,.71],[.014,.01,.91]],48,0,true,true);
+    turn('glass','#ceefef',.115,.054,.16,[[0,.093,.2],[.004,.092,.71],[.014,.01,.91]],48,0,false,true);
     for(let j=0;j<96;j++) {
       const a=j*TAU/96,w=j%4?.007:.019;
       const p=(d,t)=>[.115+Math.sin(t)*d,.0455,.16+Math.cos(t)*d];
@@ -422,7 +422,7 @@ function chart(m) {
         face('brass','#bd8243',[p(a,0),tip,p(a+.38,.012)]);
       }
     }
-    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],39);
+    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],45);
     turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.013,.015],[.018,.011]],31);
     for(const x of [-.241,.046]) {
       const a=[x,.0112,.181],b=[-.157,.0112,.288];
@@ -882,7 +882,7 @@ function hearth(m) {
   // Offset the light toward the left fork, above the grate and away from
   // the polished centreline of the metalwork.
   const [x,y,z]=m.place([-.216,.573,.302]);
-  m.lights.push({x,y,z,color:'#ff9c48',intensity:4.17,distance:4.8,dayGain:.89});
+  m.lights.push({x,y,z,color:'#ff9c48',intensity:4.17,distance:4.8,dayGain:.89,firebox:true});
   // Brush, rake and long-handled iron shovel hung from the mantel.
   for(let j=0;j<3;j++) {
     const x=.669+j*.108;

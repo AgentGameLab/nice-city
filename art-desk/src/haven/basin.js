@@ -223,7 +223,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   // Keep each socket in the same slot while it is in view. Fade a departing
   // light to zero before lending its slot to a new socket. The camera never
   // carries a lit point across the room when two candidates exchange rank.
-  let lastTick=-1;
+  let lastTick=-1, shadowMix=0;
   const slots=bulbs.map(()=>({item:null,gain:0}));
   function updateLights(t,night) {
     const initial=lastTick<0;
@@ -251,6 +251,25 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       for(let i=0;i<candidates.length;i++)candidates[i].wanted=i<slots.length;
       for(const slot of slots)if(slot.item && !candidates.includes(slot.item))slot.item.wanted=false;
     }
+    // Assign the existing cube shadow to the largest close emitter.
+    // Swap whole sockets, including ramp state, with the shadow fully
+    // withdrawn. No extra point lights or intermediate light positions.
+    const key=bulbs[0];
+    if(key.castShadow){
+      const nearest=candidates.find(a=>a.wanted&&a.score<48&&!a.l.moving);
+      const target=slots.findIndex(s=>s.item && s.item===nearest);
+      const change=target>0 && (!slots[0].item?.wanted ||
+        nearest.projected<slots[0].item.projected*.69);
+      shadowMix=T.MathUtils.clamp(shadowMix+dt*(change?-4.2:3.4),0,1);
+      if(change&&shadowMix===0)[slots[0],slots[target]]=[slots[target],slots[0]];
+      key.shadow.intensity=shadowMix;
+      const near=slots[0].item?.l.localGain?.259:.112;
+      if(key.shadow.camera.near!==near){
+        key.shadow.camera.near=near;
+        key.shadow.camera.updateProjectionMatrix();
+        key.shadow.needsUpdate=true;
+      }
+    }
     bulbs.forEach((b,i)=>{
       const slot=slots[i];
       if(!slot.item?.wanted){
@@ -267,7 +286,11 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       b.position.copy(a.p);
       b.color.set(a.l.color);
       b.distance=a.l.distance;
-      b.intensity=a.l.intensity*(a.l.localGain?.22:1)*(night?1.05:(a.l.dayGain??.378))*(.99+.015*Math.sin(t*3.2+i)+.017*Math.sin(t*6.3-i*.8))*
+      // Replace the close lamp's unoccluded local diffuse with the
+      // shadowed contribution. Retain some fill from the chimney.
+      const direct=b.castShadow && a.l.localGain ? shadowMix*slot.gain : 0;
+      if(direct)a.l.localGain.value*=1-.527*direct;
+      b.intensity=a.l.intensity*(a.l.localGain?.22+.56*direct:1)*(night?1.05:(a.l.dayGain??.378))*(.99+.015*Math.sin(t*3.2+i)+.017*Math.sin(t*6.3-i*.8))*
         T.MathUtils.smoothstep(slot.gain,0,1)*(1-T.MathUtils.smoothstep(a.score,196,676));
     });
   }

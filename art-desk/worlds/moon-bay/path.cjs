@@ -21,6 +21,16 @@ const shots=[
 ];
 function at(t) {
  const keys=shots.find(s=>t<s.at(-1)[0])||shots.at(-1);
+ // Ease the hips into a planted turn. The glance takes less time
+ // than the change of direction, and the last step ends at rest.
+ const seconds=t;
+ const turn=(u,span)=>u*Math.exp(-((u/span)**2));
+ if(t>=14&&t<26)t-=.82*turn(t-18.37,.63);
+ if(t>=36&&t<43){
+    t-=.67*turn(t-39.28,.53);
+    const r=Math.max(0,(t-41.81)/1.19);
+    t+=1.19*r*r*(1-r);
+ }
  const i=t>=keys.at(-1)[0]?keys.length-1:Math.max(1,keys.findIndex(k=>k[0]>t));
  const a=keys[i-1],b=keys[i],p=keys[i-2]||a,n=keys[i+1]||b;
  const d=b[0]-a[0],r=(t-a[0])/d,s=r*r,u=s*r;
@@ -32,14 +42,18 @@ function at(t) {
     const ramp=t>=36;
     const travel=(ramp?15.77:15.98)-v[3];
     const stride=ramp?1.21:1.68;
-    const a=travel*2*Math.PI/stride+.12*Math.sin(4.13*t);
-    const plant=.73+.16*Math.sin(t*1.23)+.11*Math.cos(2.17*t);
-    v[1]+=plant*(.042*Math.cos(a)+.009*Math.sin(a*2.1));
-    v[2]-=plant*(.038*Math.cos(a*2)+.009*Math.cos(a*4)+.008*Math.sin(a));
+    const a=travel*2*Math.PI/stride+.12*Math.sin(4.13*seconds);
+    const end=ramp?Math.min(1,(43-seconds)*1.37):1;
+    const plant=(.9+.17*Math.sin(seconds*1.23)+.13*Math.cos(2.17*seconds))*end;
+    const shoulder=.044*Math.sin(3.73*seconds)+.015*Math.sin(a+.25);
+    const dip=-plant*(.046*Math.cos(a*2)+.011*Math.cos(a*4)+.013*Math.sin(a));
+    const lateral=plant*(.052*Math.cos(a)+.009*Math.sin(a*2.1));
+    v[1]+=lateral+shoulder;
+    v[2]+=dip;
     v[3]+=.017*Math.sin(a*2-.51);
     const depth=Math.hypot(v[4]-v[1],v[6]-v[3]);
-    v[4]+=depth*(.0068*Math.sin(a-.54)+.0038*Math.sin(t*2.68));
-    v[5]+=depth*(.0031*Math.cos(a*2-.67)+.0047*Math.cos(t*2.09));
+    v[4]+=.37*lateral+shoulder+depth*(.0115*plant*Math.sin(a-.72)+.0064*Math.sin(seconds*2.68));
+    v[5]+=dip*.59+depth*(plant*(.008*Math.sin(a*2-.3)+.0027*Math.sin(a*4-.7))+.0082*Math.cos(seconds*2.09));
  }
  if(t>=43&&t<49){
     v[2]+=.041*Math.sin((t-43)*2.3)+.029*Math.cos(3.16*t);

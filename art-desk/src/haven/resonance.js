@@ -25,16 +25,16 @@ function luminous(T,h,surface,name,draw) {
 function pipe(m,x,z,base,height,r,front) {
   const {turn,box,rand}=m;
   const metal=front ? (x<-.3?'#d0aa70':x>.3?'#bf894d':gilding) : brass;
-  turn('brass',bronze,x,base,z,[[0,r*.62],[.083,r*.62],[.11,r*.84],[.18,r*.84]],12);
+  turn('brass',bronze,x,base,z,[[0,r*.62],[.083,r*.62],[.11,r*.84],[.18,r*.84]],10,0,false);
   turn('brass',metal,x,base,z,[
     [.16,r*.95,.58],[.19,r*1.07],[.24,r*1.07],[.26,r,.65],
     [height-.16,r,rand(.74,.98)],[height-.06,r*1.12],[height-.041,r*1.24],
     [height-.012,r*1.24],[height,r*1.16],[height-.003,r*1.04,.57],
     [height-.094,r*.94,.15],[height-.21,r*.92,.04],
-  ],front?35:16,0,false);
+  ],front?35:15,.49*Math.cos(17.32*x),false);
   turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],9);
   for(const y of [.282,height-.175]){
-    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],front?21:14,0,false);
+    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],front?21:12,0,false);
   }
   if(front){
     // A lap joint, dark solder line and hammered rivets run between the two
@@ -68,7 +68,7 @@ function lampRail(T,h,surface,m,sources){
   const ports=[];
   let previous;
   for(let i=0;i<7;i++){
-    const j=(i-3)/3, x=j*1.128, y=.734-.201*j*j,z=.605-.038*j*j;
+    const j=(i-3)/3, x=j*1.128, y=.734-.201*j*j+.016*Math.sin(i*5.203),z=.605-.038*j*j;
     const joint=[x,y-.123,z];
     sources.push({x,y,z:z+.036,color:'#ffbb67',intensity:0,dayGain:1,distance:.82});
     if(previous)m.beam('brass',gilding,previous,joint,.044,.045);
@@ -76,7 +76,7 @@ function lampRail(T,h,surface,m,sources){
     m.beam('brass',bronze,[x,y-.146,.369],joint,.058,.053);
     const angle=.34*i, salt=.91+.12*Math.cos(i*3.1+.2);
     m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],24,angle,false,true);
-    m.turn('brass',i%3===0?'#5d796c':patina,x,y,z,[[.091,.104,.56],[.103,.139,salt],[.135,.11],[.162,.032]],32,angle,false,true);
+    m.turn('brass',i%3===0?'#5d796c':patina,x,y,z,[[.091,.104,.56],[.103,.139,salt],[.135,.11],[.162,.032]],44,angle,false,true);
     m.turn('brass',gilding,x,y,z,[[.149,.027],[.176,.034],[.196,.009]],8);
     for(const side of BOTH)m.box('brass',gilding,x+.11*side,y,z,.016,.192,.021);
     const port=luminous(T,h,surface,'organ-port-'+i,({turn})=>{
@@ -231,6 +231,7 @@ function organ(T,h,surface) {
       if(note===i){
         reed.color.setRGB(...light[i]).multiplyScalar(.93);
         reed.x=(i-1)*.806;
+        reed.y=1.944-i*.153;
         reed.intensity=1.17+attack*.69;
       }
       reeds[i].material.color.setRGB(...light[i]).multiplyScalar(gain);
@@ -238,7 +239,7 @@ function organ(T,h,surface) {
     for(let i=0;i<7;i++){
       const color=ports[i].material.color;
       const power=1+.071*Math.sin(t*2.15-i*.513)+.117*Math.cos(i*4.01);
-      if(sources[i].localGain)sources[i].localGain.value=i<lit?.384*power:0;
+      if(sources[i].localGain)sources[i].localGain.value=i<lit?.257*power:0;
       if(i<lit)color.setRGB(2.54,1.014+.119*Math.sin(4.61*i),.207).multiplyScalar(power);
       else color.setRGB(.113,.139,.143);
     }
@@ -322,6 +323,13 @@ function beacon(T,h,surface) {
     opalGlass(T,lamp,y+.31+.023*Math.cos(i*7.39),5.77);
     lamps.push(lamp);
   }
+  // Optical cage. Thin brass louvers receive spill from the live lens
+  // and break up its reflection as the observer crosses the harbour.
+  for(let i=-2;i<=2;i++) {
+    const y=3.215+i*.192;
+    turn('brass',i===0?brass:bronze,0,y,z,[[-.019,.588],[-.009,.633],[.011,.636],[.022,.589]],58,.183,false,true);
+  }
+  turn('brass',brass,0,2.62,z,[[0,.597],[.043,.624],[.076,.557],[.094,.498]],50);
   const iris=luminous(T,h,surface,'beacon-lens',({turn})=>{
     turn('lit',1,0,0,0,[[-.518,.124,.13],[-.493,.211,.21],[-.437,.287,.38],
       [-.339,.37,.59],[-.238,.431,.71],[-.133,.468,.97],[0,.481,1.2],
@@ -335,26 +343,27 @@ function beacon(T,h,surface) {
       turn('lit',1,0,h,0,[[-.048,.411,.27],[0,.558],[.048,.411,.27]],44);
     }
   });
+  opalGlass(T,shutters,.013,3.9);
   shutters.position.copy(iris.position);
   const rays=notes.map((_,i)=>signalGlass(T,h,surface,i));
   const body=m.finish();
   body.add(iris,shutters,...lamps,...rays);
   const spill=[
-    {x:0,y:3.213,z:z+.229,color:'#d5e8ff',distance:2.33,intensity:1,dayGain:.1},
+    {x:0,y:3.213,z:z+.319,color:'#b7e1ff',distance:4.12,intensity:1,dayGain:.1},
     ...[-1,0,1].map(i=>({x:i*1.107,y:1.58-i*i*.19,z:1.07,color:'#ffbd74',distance:2.35,intensity:1,dayGain:.1}))
   ];
   localLamps(T,body,spill);
   return {body,update(note,lit,t,attack,dt){
     if(spill[0].localGain){
-      spill[0].localGain.value=(note===-1?.53:1.68)+attack;
+      spill[0].localGain.value=(note===-1?1.21:6.38)+2.1*attack;
       for(let i=0;i<3;i++){
         const strength=Math.min(1,Math.max(0,(lit-i*2.5)/2));
         spill[i+1].localGain.value=strength*(.63+.059*Math.sin(2.33*t+i));
       }
     }
     const tone=note<0?[.53,.836,.895]:light[note];
-    iris.material.color.setRGB(...tone).multiplyScalar(.614+attack*1.54);
-    shutters.material.color.setRGB(...tone).multiplyScalar(.914+attack*2.1);
+    iris.material.color.setRGB(...tone).multiplyScalar(.322+attack*.87);
+    shutters.material.color.setRGB(...tone).multiplyScalar(.274+attack*.72);
     // The lens narrows to an upright shaft or opens to a disc. The three
     // flashing horizontal prisms make the change legible across the water.
     const width=[.93,.736,.469][note]??.674;
@@ -364,9 +373,9 @@ function beacon(T,h,surface) {
     shutters.visible=note!==-1;
     for(let i=0;i<3;i++){
       const ray=rays[i];
-      const goal=note===i ? .38 : 0;
+      const goal=note===i ? .23 : 0;
       ray.material.opacity=dt>0 ? T.MathUtils.damp(ray.material.opacity,goal,12,dt) : goal;
-      ray.material.color.setRGB(...light[i]).multiplyScalar(1.13+attack);
+      ray.material.color.setRGB(...light[i]).multiplyScalar(.593+attack*.61);
       ray.visible=ray.material.opacity>.005;
     }
     for(let i=0;i<7;i++) {

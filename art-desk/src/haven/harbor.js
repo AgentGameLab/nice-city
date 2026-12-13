@@ -80,19 +80,46 @@ function lamp(m,x,y,z,k=1) {
 function finial(m,x,y,z) {
   const {rand,turn,face,curvedFace}=m;
   const phase=rand(0,TAU), stone=rand(.74,1.11), high=rand(.912,1.084);
+  // Reserve the globe for the crown of the arch. The lower posts
+  // have octagonal coping and the iron eyes used to tie street bunting.
+  if(Math.abs(z)>1){
+    const light=Math.abs(z)>3;
+    turn('grit',stone,x,y,z,[[0,.217,.41],[.019,.226,.87],[.041,.22,.94],
+      [.058,.172,.76],[.065,.17,.92],[.105,.074,.87],[.11,.044,.91]],
+      8,Math.PI/8+.016*Math.sin(phase),true);
+    if(!light){
+      const t=phase*.37;
+      const point=(i,j)=>{
+        const a=i*TAU/24,b=j*TAU/7,d=.076+.012*Math.cos(b),v=.012*Math.sin(b);
+        const v0=d*Math.sin(a);
+        return [x+v0*Math.cos(t)-v*Math.sin(t),y+.169+d*Math.cos(a),
+          z+v0*Math.sin(t)+v*Math.cos(t)];
+      };
+      for(let i=0;i<24;i++)for(let j=0;j<7;j++)face('brass','#705638',
+        [point(i,j),point(i,j+1),point(i+1,j+1),point(i+1,j)],[.81,.76,.89,.94]);
+      turn('brass','#504031',x,y,z,[[.092,.047],[.112,.041],[.123,.026]],12);
+    }
+    return;
+  }
   turn('grit',stone,x,y,z,[[0,.201,.42],[.031,.201],[.047,.171],[.074,.156],[.083,.168]],26,phase,false);
-  const section=[[.079,.138],[.108,.12],[.133,.121],[.166,.141],[.207,.153],
+  const controls=[[.079,.138],[.108,.12],[.133,.121],[.166,.141],[.207,.153],
     [.248,.153],[.291,.142],[.324,.118],[.35,.086],[.367,.046],[.372,.013]];
-  const count=32;
+  const section=[];
+  for(let n=0;n<controls.length-1;n++){
+    const a=controls[n],b=controls[n+1],p=controls[n-1]??a,q=controls[n+2]??b;
+    section.push(a,a.map((v,j)=>(9*(v+b[j])-p[j]-q[j])/16));
+  }
+  section.push(controls.at(-1));
+  const count=57;
   const sample=(i,j)=>{
     const a=phase+TAU*(j%count)/count, c=Math.cos(a), s=Math.sin(a);
     const [h,r]=section[i], [p,u]=section[Math.max(0,i-1)], [q,v]=section[Math.min(i+1,section.length-1)];
-    const stain=Math.max(0,.61*Math.cos(3*a+.279*i+z)+.39*Math.sin(7*a+1.51*i+x*.93));
-    const scour=Math.max(0,Math.sin(phase+a*2+z*.29)*Math.sin(phase*1.47+i*.418));
-    const gouge=i>0&&i<9 ? .009*Math.max(0,stain-.44)+.012*scour**4+.0012*(1+Math.cos(5*a+i*.61)) : 0;
+    const stain=Math.max(0,.61*Math.cos(3*a+.1395*i+z)+.39*Math.sin(7*a+.755*i+x*.93));
+    const scour=Math.max(0,Math.sin(phase+a*2+z*.29)*Math.sin(phase*1.47+i*.209));
+    const gouge=i>0&&i<18 ? .007*Math.max(0,stain-.44)+.012*scour**4+.0012*(1+Math.cos(5*a+i*.61)) : 0;
     const radius=r-gouge, chip=Math.max(.42,1-39*gouge);
     const dx=(q-p)*high,dy=u-v,n=Math.hypot(dx,dy);
-    const moss=Math.min(.84,Math.max(0,(6-i)/6)*stain+.34*scour**2);
+    const moss=Math.min(.84,Math.max(0,(12-i)/12)*stain+.34*scour**2);
     return {
       p:[x+c*radius,y+h*high,z+s*radius],
       n:[dx*c/n,dy/n,dx*s/n],
@@ -103,9 +130,9 @@ function finial(m,x,y,z) {
     for(let i=0;i<section.length-1;i++){
       const q=[sample(i,j),sample(i+1,j),sample(i+1,j+1),sample(i,j+1)];
       curvedFace('grit',stone,q.map(k=>k.p),q.map(k=>k.n),q.map(k=>k.tint),
-        (_,k)=>[phase*.71+x*.48+z*.362+(j+(k>1?1:0))*.031,phase*.571+.81*z+(i+(k===1||k===2?1:0))*.032]);
+        (_,k)=>[phase*.71+x*.48+z*.362+(j+(k>1?1:0))*.018,phase*.571+.81*z+(i+(k===1||k===2?1:0))*.018]);
     }
-    face('grit',stone,[sample(10,j).p,[x,y+.373*high,z],sample(10,j+1).p]);
+    face('grit',stone,[sample(20,j).p,[x,y+.373*high,z],sample(20,j+1).p]);
   }
 }
 
@@ -444,7 +471,7 @@ export function buildRelic(T,h,surface) {
   const gears=root.children.find(c=>c.name==='relic-brass');
   burnish(T,gears);
   for(let j=0;j<3;j++) {
-    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,7,69),
+    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,7,67),
       new T.MeshStandardMaterial({color:j===1?bronze:gilt,roughness:.285,metalness:.79}));
     ring.position.y=1.395;
     ring.rotation.y=j*TAU/6;
@@ -460,13 +487,17 @@ export function buildRelic(T,h,surface) {
   root.add(flower);
   const petal=new T.BufferGeometry();
   const xyz=[],indices=[],rgb=[],pivots=[];
+  // Three longitudinal ribs define a bent strip. Allocate the samples
+  // along its exposed edge, preserving a separate seam on the underside.
+  const steps=10, width=3, skin=width*(steps+1);
   for(let i=0;i<16;i++){
     const theta=i*2.39996323, r=.527-i*.011+.021*Math.sin(i*2.74), k=i/15;
     const x=Math.cos(theta),z=Math.sin(theta);
     pivots.push({x,z,first:xyz.length,k});
-    for(let back=0;back<2;back++)for(let j=0;j<=6;j++){
-      const v=j/6,f=Math.sin(v*Math.PI)**.56;
-      for(let l=0;l<5;l++){
+    for(let back=0;back<2;back++)for(let j=0;j<=steps;j++){
+      const v=j/steps,f=Math.sin(v*Math.PI)**.56;
+      for(let col=0;col<width;col++){
+        const l=col*2;
         const side=(l-2)*f*(.031+.023*v+.006*Math.cos(i));
         const y=(.53*k-.31)*v+.134*f+.119*v**4+side*side*4.06+Math.sin(theta+v)*side*.61
           +.013*f*Math.cos(4*v+i)-back*(.001+.011*f*(1-.17*Math.abs(l-2)));
@@ -474,15 +505,15 @@ export function buildRelic(T,h,surface) {
         xyz.push(x*v*r-z*side,y,z*v*r+x*side);
         const g=back?.43:.65+.36*Math.sin(2.97*i+v)*Math.cos(l*.45+v);
         rgb.push(g*q*(l===2?1.41:.94),g*q*(.51+.6*v),g*q*(.51+.5*v));
-        if(l>0&&j>0) {
+        if(col>0&&j>0) {
           // The first and last rows taper to points.
-          if(j>1)indices.push(a-6,back?a:a-5,back?a-5:a);
-          if(j<6)indices.push(a-6,back?a-1:a,back?a:a-1);
+          if(j>1)indices.push(a-width-1,back?a:a-width,back?a-width:a);
+          if(j<steps)indices.push(a-width-1,back?a-1:a,back?a:a-1);
         }
         if(back && j>0 && (l===0||l===4)){
-          const b=a-35;
-          if(l===0)indices.push(b-5,b,a,a,a-5,b-5);
-          else indices.push(b-5,a,b,a,b-5,a-5);
+          const b=a-skin;
+          if(l===0)indices.push(b-width,b,a,a,a-width,b-width);
+          else indices.push(b-width,a,b,a,b-width,a-width);
         }
       }
     }
@@ -502,10 +533,13 @@ export function buildRelic(T,h,surface) {
       const eased=T.MathUtils.smoothstep(stroke,Math.max(0,.57*k+offset),.35+.65*k);
       const tilt=(1-eased)*(1.014-.642*k);
       const c=Math.cos(tilt),s=Math.sin(tilt);
-      for(let j=first;j<first+70*3;j+=3){
+      for(let j=first;j<first+skin*6;j+=3){
         const u=xyz[j]*x+xyz[j+2]*z, v=xyz[j+1], w=xyz[j+2]*x-xyz[j]*z;
-        const r=.091+(u*c-v*s)*.465;
-        p.setXYZ(j/3,r*x-z*w*.465,(u*s+v*c)*.465,r*z+x*w*.465);
+        // The brass flexes most between the pinned foot and free tip.
+        const section=Math.floor(((j-first)/3%skin)/width)/steps;
+        const bend=-.035*Math.sin(Math.PI*section)*Math.sin(eased*Math.PI)*(.67+.33*k);
+        const r=.091+(u*c-(v+bend)*s)*.465;
+        p.setXYZ(j/3,r*x-z*w*.465,(u*s+(v+bend)*c)*.465,r*z+x*w*.465);
       }
     }
     p.needsUpdate=true;

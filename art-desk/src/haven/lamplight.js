@@ -10,7 +10,9 @@ export function localLamps(T,group,individual) {
   for(const s of sockets){
     const colour=new T.Color(s.color);
     const gain=s.localGain=uniform(s.intensity*s.dayGain);
-    const delta=vec3(s.x,s.y,s.z).sub(positionLocal);
+    const origin=vec3(s.x,s.y,s.z);
+    if(s.firebox)s.draught=uniform(new T.Vector3());
+    const delta=(s.draught?origin.add(s.draught):origin).sub(positionLocal);
     const dd=dot(delta,delta);
     const falloff=dd.div(s.distance**2).pow2().oneMinus().clamp(0,1).pow2();
     const cosine=dot(normalLocal,delta).div(dd.add(.003).sqrt()).clamp(0,1);

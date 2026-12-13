@@ -130,12 +130,17 @@ export function makeBanks(scene,tier,commons){
           const u=16*(j/steps-.5),{x,z,f,v,spread,shelf}=verge(u);
           const salt=noise(x*1.41,z*1.23);
           const crown=spread>0?y+.17*shelf-.36*f-.18*salt:y-.14;
-          let i=0;
+          // Unroll across the shoulder as well as down the cliff. World
+          // height alone collapses the texture on level ledges.
+          let i=0,lastY=y,lastD=0,length=0;
           for(const [alt,r,w,green] of [[y,0,.72,.89],[crown,.36+.21*shelf,.94,.72],
             [3.23-f*.52,.69,.83,.39],[2.14-v*.47,.79-.17*f,.59,.2],[1.26-f*.41,.97,.36,.12],[-1.65,1.05,.19,0]]){
             const b=w*(.66+f*.51+random()*.24);
-            const k=edge.point(x+dx*r*spread,alt,z+dz*r*spread,
-              [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],u+x*.24+z*.17,alt+.24*v);
+            const out=r*spread;
+            length+=Math.hypot(alt-lastY,out-lastD);
+            lastY=alt;lastD=out;
+            const k=edge.point(x+dx*out,alt,z+dz*out,
+              [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],u*1.31+x*.19+z*.27,y-1.17*length+.17*v);
             if(i++ && j)edge.quad(k-7,k-6,k,k-1);
           }
         }
@@ -151,14 +156,21 @@ export function makeBanks(scene,tier,commons){
           const centre=spread*(toe?.94+.14*r():.13+r()*.57);
           const wide=Math.min(7.99-Math.abs(u),size*.92);
           const thick=.22+.49*size;
-          const count=low?6:8,phase=r()*Math.PI;
+          const count=low?7:12,phase=r()*Math.PI;
           const slate=.57+.58*r(),wind=.48*r()-.24;
           const lean=.51*Math.sin(x*.38-z*.27+3.4*f);
           const px=x+dx*centre,pz=z+dz*centre;
-          const cap=edge.point(px,top,pz,[.43,.55,.31],px*1.56+.72*pz,pz*1.31+top*1.37);
+          const u0=px*1.56+.72*pz,v0=pz*1.31+top*1.37;
+          // Lay the crust flat across the crown. Above the shoulder an
+          // independent ring shares positions with the vertical joint faces.
+          const cap=edge.point(px,top,pz,[.43,.55,.31],u0,v0);
+          const crown=[];
+          let distance=0,previous;
           for(let h=0;h<=count;h++){
             const a=phase+2*Math.PI*(h%count)/count;
             const face=Math.sin(a)*thick*(.91+.08*Math.cos(5*a)),run=Math.cos(a)*wide;
+            if(previous)distance+=Math.hypot(face-previous[0],run-previous[1]);
+            previous=[face,run];
             let i=0;
             for(const [yy,s,k] of [[-.93,1,.21],[top*.42,.98,.48],[top-.38,.89,.83],[top-.073,.54,.98]]){
               const reach=centre+face*s+lean*(1-yy/top);
@@ -167,12 +179,15 @@ export function makeBanks(scene,tier,commons){
               const moss=i>=3?.32+.48*v:.17*f;
               const height=yy+wind*run+face*.17+.043*Math.sin(a*3+phase);
               const id=edge.point(bx,height,bz,[tint*(.96-.43*moss),tint*(.94+.13*moss),tint*(.92-.56*moss)],
-                bx*1.56+.72*bz,bz*1.31+height*1.37);
+                u0+distance*1.46,v0+(height-top)*1.52+(1-s)*size);
+              if(i===3)crown.push([bx,height,bz,[tint*.61,tint*1.01,tint*.47],
+                u0+(bx-px)*1.46,v0+(bz-pz)*1.46]);
               if(h&&i)edge.quad(id-5,id-4,id,id-1);
-              if(h&&i===3)edge.tri(cap,id-4,id);
               i++;
             }
           }
+          const rim=crown.slice(0,-1).map(p=>edge.point(...p));
+          for(let h=0;h<count;h++)edge.tri(cap,rim[h],rim[(h+1)%count]);
         }
         // Clumps taper out on paths and reach slightly over the water.
         // Root them on the level deck rather than on the changing tide.

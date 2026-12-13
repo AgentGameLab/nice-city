@@ -132,6 +132,19 @@ function refineWicks(pack){
     credit+=open*p.segments*p.copies.length;
     chosen.set(p,{sides:p.segments,open,price});
   }
+  // A single turned wick diffuser can expose its fuel cup. Keep the
+  // burner within the inscribed radius and use the existing metal draw.
+  // Multiple bulbs in one draw keep their original, diffuse finish.
+  const casing=collars.find(p=>!pack.materials[p.slot].finish);
+  if(casing && credit>=90){
+    for(const [part,item] of chosen){
+      if(!item.insert||part.copies.length!==1||
+         pack.parts.some(p=>p!==part&&p.slot===part.slot))continue;
+      item.burner=casing.slot;
+      credit-=90;
+      break;
+    }
+  }
   for(let i=0;i<28;i++){
     let spent=0;
     for(const p of collars){
@@ -164,6 +177,23 @@ export function bakeLevel(T, pack, level) {
       list.push(instance.scale(scale,scale,scale).rotateY((copy.yaw ?? 0) * Math.PI / 180).translate(...copy.p));
     }
     template.dispose();
+  }
+  if(refinement)for(const [part,detail] of refinement){
+    if(detail.burner==null)continue;
+    const glass=groups.get(part.slot)[0];
+    glass.computeBoundingBox();
+    const center=glass.boundingBox.getCenter(new T.Vector3());
+    const span=glass.boundingBox.getSize(new T.Vector3());
+    const bore=Math.min(...part.points.map(p=>p[0]))*(part.copies[0].scale??1);
+    const offsetX=.041*span.x,offsetZ=-.074*span.z;
+    const room=bore*Math.cos(Math.PI/detail.sides)-Math.hypot(offsetX,offsetZ);
+    if(room<.095*span.x)continue;
+    const radius=Math.min(room,.261*span.x),width=.061*span.x;
+    const shape=[[radius,-.5],[radius*.82,-.455],[width,-.362],
+      [width*1.24,-.33],[width*.4,-.31],[width*.32,-.119]];
+    const burner=new T.LatheGeometry(shape.map(([r,h])=>new T.Vector2(r,h*span.y)),9);
+    burner.translate(center.x+offsetX,center.y,center.z+offsetZ);
+    groups.get(detail.burner).push(burner);
   }
   return [...groups].map(([slot, list]) => {
     const geometry = mergeGeometries(list, false);
@@ -224,17 +254,17 @@ function lightMantle(T,material,geometry) {
     const miss=o.sub(d.mul(dot(o,d).min(0)));
     return dot(miss,miss).negate().exp();
   };
-  const warm=kernel(.147,.234,-.053,.016).mul(.64)
-    .add(kernel(.041,.067,-.117,.009).mul(10.6))
-    .add(kernel(.022,.089,-.023,.079).mul(curl.mul(3.03).add(7.3)));
+  const warm=kernel(.134,.193,-.046,.016).mul(.5)
+    .add(kernel(.035,.043,-.092,.006).mul(11.6))
+    .add(kernel(.022,.114,.002,.087).mul(curl.mul(3.03).add(7.3)));
   material.userData.mantle=curl;
   material.emissiveNode=materialEmissive.add(vec3(1,.626,.236).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
   material.transmission=.89;
-  material.thickness=.008;
+  material.thickness=.032;
   material.ior=1.509;
   material.attenuationColor=new T.Color('#eacb91');
-  material.attenuationDistance=.032;
+  material.attenuationDistance=.124;
   material.clearcoat=.48;
   material.clearcoatRoughness=.079;
   material.roughness=.068;

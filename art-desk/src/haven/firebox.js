@@ -151,5 +151,8 @@ export function lightFirebox(T,root) {
     power.value=hearthPower(time);
     feedBed(power.value,time);
     socket.intensity=nominal*power.value;
+    // Tilting flames move the centre of emission across the fireback.
+    if(socket.draught)socket.draught.value.set(0,.199*(power.value-1),
+      .094*Math.sin(5.1*time-.28*Math.cos(9.62*time))+.043*Math.cos(7.51*time));
   };
 }

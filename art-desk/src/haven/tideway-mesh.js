@@ -152,7 +152,7 @@ function lantern(m,x,y,z,style='quay') {
     hood?[[.347,.169],[.375,.223],[.421,.124],[.469,.083],[.511,.019]]:
     oil?[[.317,.087],[.34,.184],[.374,.129],[.415,.068],[.507,.027]]:
     [[.341,.106],[.359,.148],[.381,.148],[.458,.061],[.507,.034]];
-  turn('brass',metal,x,y,z,cover,cabin?24:oil?24:22,.171*x,true,true);
+  turn('brass',metal,x,y,z,cover,cabin?32:oil?28:22,.171*x,true,true);
   turn('lit',tone,x,y,z,[[.088,r*.768,.11],[.14,r,.35],[.211,r*(oil?.92:1),1.16],
     [.278,r*(hood?1.133:.77),.71],[.357,r*.61,.12]],oil?18:14,0,false,true);
   if(cabin||hood) turn('brass',dark,x,y,z,[[.263,r*1.168],[.277,r*1.174]],12,0,false);
@@ -233,7 +233,7 @@ function landings(m){
 function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   const pear=kind===1;
   const angle=seed*12.331,offset=Math.cos(seed*8.46);
-  const tilt=(pear?.832:.49)*offset;
+  const tilt=(pear?.394:.43)*offset;
   const dx=Math.cos(angle),dz=Math.sin(angle),ct=Math.cos(tilt),st=Math.sin(tilt);
   const rotate=(u,v,w)=>{
     const a=u*ct+v*st;
@@ -247,7 +247,7 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   const rings=profile.map(([v,u],j)=>{
     const [a,b]=profile[Math.max(0,j-1)],[c,d]=profile[Math.min(j+1,profile.length-1)];
     const ny=(b-d)*r,nx=(c-a)*h,len=Math.hypot(nx,ny);
-    const n=profile[j][2]+(j===3||j===5||j===7?2:0);
+    const n=profile[j][2]+(j===3||j===5||j===7?2:0)+(j>1&&j<9&&pear?4:0);
     return Array.from({length:n},(_,i)=>{
       const t=i*TAU/n,w=u*r*(1+.018*Math.cos(5*t+angle)+.021*Math.sin(t*2+v*3.7));
       const p=rotate(w*Math.cos(t),h*v,w*Math.sin(t));
@@ -257,7 +257,15 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
       return {p,normal,tint:[shade*(.84+.37*ripe),shade*(1.13-.49*ripe),shade*(1-.32*ripe)]};
     });
   });
-  const y=bed-Math.min(...rings.flat().map(k=>k.p[1]));
+  // A ripe skin flattens over a small patch of the tray. Follow
+  // gravity after rotating the fruit, including the contact darkening.
+  const y=bed-Math.min(...rings.flat().map(k=>k.p[1]))-.0035;
+  for(const ring of rings)for(const point of ring){
+    const d=Math.max(0,point.p[1]+y-bed);
+    point.p[1]=bed-y+d;
+    const shadow=.16+.84*Math.min(1,d/.047)**.68;
+    point.tint=point.tint.map(c=>c*shadow);
+  }
   const place=([a,b,c])=>[x+a,y+b,z+c];
   // Advance the next longitude on the narrower or wider ring, keeping
   // every edge shared. Spend the saved pole vertices on the shoulders.
@@ -289,7 +297,7 @@ function fruitTray(m,x,kind,bay) {
     ['#ada04a','#c8a045','#9f9a4e','#c4b163'],
     ['#9c432f','#ac5230','#812d29','#ad593d'],
   ][kind];
-  const missing=[[2,6,10,11],[0,3,4,5,8,9,10],[0,1,4,5,9],[1,4,5,8,9],[3,6,7,10,11],[0,1,4,5,6,8]];
+  const missing=[[2,6,10,11],[0,3,4,5,8,9,10],[0,1,4,5,9,11],[1,4,5,8,9,11],[3,6,7,10,11],[0,1,4,5,6,8]];
   const gaps=missing[kind+(bay>0?3:0)];
   box('wood',.59,x,2.252,-.51,.885,.063,.56);
   for(const side of BOTH) {
@@ -424,7 +432,7 @@ function arcade(m) {
             const radius=(9*(a[1]+b[1])-p[1]-q[1])/16;
             lip.push([(a[0]+b[0])/2,radius,(a[2]+b[2])/2]);
           }
-          turn(finish,color,u,y+.049,z,lip,y<2?16:y<2.8?26:24,u*.711,true,true);
+          turn(finish,color,u,y+.049,z,lip,y<2?15:y<2.8?29:22,u*.711,true,true);
           if(ware===1){
             turn('brass','#c1904c',u,y+.049+.245*k,z,[[0,.066],[.017,.065]],10,0,false);
             turn('wood',.724,u,y+.049+.36*k,z,[[0,.039],[.034,.032]],9);
@@ -506,7 +514,7 @@ function arcade(m) {
       for(const z of [1.106,-4.578])beam('wood',.74,[0,8.76,z],[b[0],6.484,z],.198,.221,.024);
       for(let i=0;i<14;i++){
         const x=side*(.12+.324*i),y=8.925-.49*Math.abs(x);
-        box('roof',rand(.6,.89),x,y,.964,.322,.149,.442,.016);
+        box('roof',rand(.6,.89),x,y,.964,.322,.149,.442);
       }
       box('wood',.63,side*4.542,6.56,-1.74,.125,.202,5.686,.015);
     }
@@ -647,7 +655,7 @@ function skiff(T,h,surface){
   // while the boat is guided between the two iron rings on shore.
   box('wood',.83,.618,.414,0,.326,.081,.257,.013);
   m.turn('brass',copper,.641,.449,0,[[0,.112],[.025,.11],[.04,.073],
-    [.079,.073],[.092,.114],[.113,.113]],13);
+    [.079,.073],[.092,.114],[.113,.113]],24);
   m.turn('brass',dark,.641,.562,0,[[0,.046],[.022,.046]],8);
   lantern(m,0,.598,1.381,'skiff');
   return m.finish();
