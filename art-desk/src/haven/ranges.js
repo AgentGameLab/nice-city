@@ -219,7 +219,7 @@ function forestBatch(rand) {
 // above the flood line and never move with the viewer. No parcel is used.
 function foothills(pos, count, stride, bearing, seed) {
   const sites = [], rand = mulberry32(seed ^ 0xa5123);
-  for (let i=0; i<2300 && sites.length<41; i++) {
+  for (let i=0; i<2300 && sites.length<36; i++) {
     const cluster = i%9;
     const centre = (cluster+.47)*TAU/9;
     const a = centre + (rand()+rand()-1)*.331;
@@ -250,7 +250,8 @@ function hillsideRoofs(sites, seed, pos, rgb, tex, indices, hollows) {
     const wall=rand()<.21?[.177,.116,.079]:rand()<.72?[.62,.536,.409]:[.49,.322,.203];
     const roof=rand()<.22?[.23,.104,.064]:[.074,.068,.063];
     const stone=[.215,.192,.164], dark=[.061,.041,.031], pane=[.052,.066,.075];
-    const patina=.61+rand()*.49;
+    const patina=.56+rand()*.47;
+    const dye=mulberry32(v^seed);
     const face=(tint,points,glow=0)=>{
       const first=pos.length/3;
       for (const [u,b,r] of points) {
@@ -270,11 +271,20 @@ function hillsideRoofs(sites, seed, pos, rgb, tex, indices, hollows) {
         face(stone,plane(-width,depth,width,low-y,.31));
         face(wall,plane(-width,depth,width,.31,h));
         face(dark,plane(-width,depth+.025,width,h-.29,h));
+        if(h>5)face(dark,plane(-width,depth+.038,width,2.69,2.892));
+        for(const j of [-1,1])face(dark,plane(j*(width-.105)-.095,depth+.048,j*(width-.105)+.095,.26,h));
         for(let k=0;k<(h>5?2:1);k++)for(const j of [-1,0,1]) {
           const u=j*width*.62, level=.97+k*2.53;
           const entry=plane===end && j===0 && k===0;
-          face(entry?dark:pane,plane(u-.457,depth+.052,u+.457,entry?.25:level,level+1.19),
-            !entry && rand()<.51?.21+rand()*.96:0);
+          const l=level-.081*dye(),t=level+1.08;
+          const glow=!entry && rand()<.51?.21+rand()*.96:0;
+          // A hood and shutters make a dark reveal. A partly drawn
+          // curtain changes the width of the actual emitting surface.
+          face(dark,plane(u-.611,depth+.078,u+.611,entry?.25:l-.084,t+.14));
+          if(entry)continue;
+          const r=dye()<.4?.13+.247*dye():.428;
+          face(pane,plane(u-.417,depth+.105,u+r,l,t),glow*.74);
+          if(glow)face(dark,plane(u-.093,depth+.134,u+.015,l,t));
         }
       }
       face(wall,[[-f*w,h,f*d],[f*w,h,f*d],[0,peak,f*d]]);
@@ -343,7 +353,6 @@ export function makeRanges(seed, tier) {
       const span = outer - edge;
       const shoulder=arc(2.3,174)*.61+arc(4.5,36)*.39;
       const profile = [.06, .18, .26][band] + .25*headland + .65*(main-.4) + .69*(shoulder-.37);
-      let v = 0;
       for (let j = 0; j <= steps; j++) {
         // More samples on the exposed escarpment, but preserve its reverse
         // slope and the completely submerged ends of each cross section.
@@ -379,8 +388,10 @@ export function makeRanges(seed, tier) {
         const dome=band===0?ridge*max(.024,profile+spur):
           massif(noise,x,z,ridge,max(.047,profile+saddle*.61+spur*.29),band);
         const y=relief*(dome+(incision+ledge)*sqrt(ridge))-4;
-        if (j) v += Math.hypot(y - pos.at(-2), x - pos.at(-3), z - pos.at(-1));
-        tex.push(wrap * i / count + 2.1 * arc(11, f * 4), v + 2.6 * arc(9, f * 3));
+        // Project the cliff onto the local cylindrical wall. Cumulative
+        // arc lengths diverge on neighbouring scree channels, stretching
+        // a single rock layer into kilometres of horizontal striping.
+        tex.push(wrap*i/count+2.1*arc(11,f*4),y*.84+(x*dx+z*dz)*.42);
         pos.push(x, y, z);
         if (j < steps && i < count) {
           const p = base + i * stride + j;
@@ -394,7 +405,7 @@ export function makeRanges(seed, tier) {
 
     if (!low && band===0) {
       sites=foothills(pos,count,stride,bearing,seed);
-      trees-=sites.length*17;
+      trees-=sites.length*37;
     }
     // Sample the actual triangles, not a second height function: larger
     // branches stay attached even as the low-detail tessellation changes.
@@ -448,14 +459,14 @@ export function makeRanges(seed, tier) {
     roughnessMap: stone.roughnessMap, vertexColors: true,
   });
   const { mix, smoothstep: smooth, materialColor, materialNormal, materialRoughness,
-    normalViewGeometry, positionLocal, vec3, uv, texture } = T.TSL;
+    normalViewGeometry, positionLocal, vec3, texture } = T.TSL;
   const distance = smooth(96, 296, positionLocal.xz.length());
   // Preserve measured grain and a second oblique layer at outcrop scale.
   // The elevation tint is a reflectance. Modulate around unity instead of
   // multiplying it by another near-black reflectance in deep shade.
-  const slopeUV=uv().yx.mul(.031).add(positionLocal.xz.mul(.043));
+  const slopeUV=positionLocal.xz.mul(.043).add(positionLocal.y.mul(T.TSL.vec2(.017,.036)));
   const stratum=texture(stone.map,slopeUV).g;
-  const breaks=texture(stone.map,uv().mul(.089).add(slopeUV.yx)).g;
+  const breaks=texture(stone.map,positionLocal.xy.mul(.082).sub(slopeUV.yx)).g;
   const coarse = smooth(.047,.33,stratum.mul(.65).add(breaks.mul(.35)));
   // Metre-space projection across the two cliff aspects. A steep
   // escarpment can span many more metres vertically than in the map.
@@ -464,9 +475,9 @@ export function makeRanges(seed, tier) {
   const a=texture(stone.map,T.TSL.vec2(positionLocal.x.mul(.057),f)).g;
   const b=texture(stone.map,T.TSL.vec2(positionLocal.z.mul(.057),f)).g;
   const fracture=mix(a,b,smooth(.47,.89,aspect));
-  const detail=materialColor.g.mul(.64).add(fracture.mul(1.963)).add(.693);
+  const detail=materialColor.g.mul(.42).add(fracture.mul(2.18)).add(.69);
   material.colorNode = vec3(detail.mul(coarse.mul(.86).add(.673)).min(1.53));
-  material.normalNode = mix(materialNormal, normalViewGeometry, distance.mul(.67).add(.17)).normalize();
+  material.normalNode = mix(materialNormal, normalViewGeometry, distance.mul(.73).add(.23)).normalize();
   material.roughnessNode = mix(materialRoughness, .91, .74);
   if(sites.length) {
     const lamps=T.TSL.uniform(0).onRenderUpdate(({scene})=>scene.fog?.color.g<.11?.61:0);

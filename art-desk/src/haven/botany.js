@@ -541,6 +541,9 @@ export function buildBotany(THREE, h, surface) {
       const base = bank(.89), height = range(.39, .94);
       for (let k = 0; k < 6; k++) {
         const p = around(base, angle(), rng() * .29, 0);
+        // Keep the tall, wind-bent growth behind the edging. Low rosettes
+        // and fallen leaves can spread into the adjoining furniture line.
+        p.z = .546 * Math.tanh(p.z / .729);
         tuft(p, height * .77, true);
         bloom(p, height * range(.78, 1.12), j % 4);
       }

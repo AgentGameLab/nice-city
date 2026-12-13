@@ -185,9 +185,9 @@
     },
     {
       "file": "atmosphere.hdr",
-      "source": "https://polyhaven.com/a/kloofendal_28d_misty_puresky",
-      "origin": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_28d_misty_puresky_2k.hdr",
-      "sha256": "7adde668fb821069a05e4dcaf09c08ebf2de6503bdd99fd5bdf7bcfddff4236a"
+      "source": "https://polyhaven.com/a/kloofendal_38d_partly_cloudy_puresky",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_38d_partly_cloudy_puresky_2k.hdr",
+      "sha256": "a24bde75b46707fb51770626fad7dbd6986eb80754e4b05bc76739d4f3122cd7"
     },
     {
       "file": "rock_face_01.glb",

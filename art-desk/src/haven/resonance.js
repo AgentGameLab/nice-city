@@ -83,21 +83,25 @@ function lampRail(T,h,surface,m,sources){
       turn('lit',1,x,y,z,[[-.089,.081,.35],[-.047,.102,.74],[-.014,.096],[0,.112],
         [.015,.096,1.27],[.062,.102,.59],[.099,.078,.24]],26,0,false,true);
     });
-    // The opal glass stays reflective when the reed goes dark. Its
-    // projected filament is shortest through the rim, fuller at the centre.
-    if(T.TSL && T.MeshPhysicalNodeMaterial) {
-      const {normalViewGeometry,positionViewDirection,materialColor,vertexColor,positionLocal}=T.TSL;
-      const shell=new T.MeshPhysicalNodeMaterial({vertexColors:true,roughness:.24,clearcoat:.79,clearcoatRoughness:.16});
-      shell.colorNode=materialColor.rgb.mul(.073);
-      const path=normalViewGeometry.dot(positionViewDirection).abs().pow(.74);
-      const hot=positionLocal.y.sub(y+.007*Math.cos(i*6.91)).abs().mul(17).oneMinus().max(0).pow(2);
-      shell.emissiveNode=materialColor.rgb.mul(vertexColor().rgb).mul(path.mul(hot.mul(.89).add(.76)).add(.32));
-      port.material.dispose();
-      port.material=shell;
-    }
+    opalGlass(T,port,y+.007*Math.cos(i*6.91),17);
     ports.push(port);
   }
   return ports;
+}
+
+function opalGlass(T,port,centre,falloff) {
+  // The opal glass stays reflective when the reed goes dark. Its
+  // projected filament is shortest through the rim, fuller at the centre.
+  if(T.TSL && T.MeshPhysicalNodeMaterial) {
+    const {normalViewGeometry,positionViewDirection,materialColor,vertexColor,positionLocal}=T.TSL;
+    const shell=new T.MeshPhysicalNodeMaterial({vertexColors:true,roughness:.24,clearcoat:.79,clearcoatRoughness:.16});
+    shell.colorNode=materialColor.rgb.mul(.081);
+    const path=normalViewGeometry.dot(positionViewDirection).abs().pow(.74);
+    const hot=positionLocal.y.sub(centre).abs().mul(falloff).oneMinus().max(0).pow(2);
+    shell.emissiveNode=materialColor.rgb.mul(vertexColor().rgb).mul(path.mul(hot.mul(.89).add(.76)).add(.32));
+    port.material.dispose();
+    port.material=shell;
+  }
 }
 
 // The projecting nose takes foot traffic and salt. Two staggered beds,
@@ -310,18 +314,23 @@ function beacon(T,h,surface) {
     turn('brass',patina,x,y,d,[[.517,.166],[.563,.225],[.635,.118],[.739,.022]],24);
     for(const side of BOTH)box('brass',brass,x+side*.153,y+.335,d,.026,.382,.04,.006);
     const lamp=luminous(T,h,surface,'beacon-port-'+i,({turn})=>{
-      turn('lit',1,x,y,d,[[.126,.116,.4],[.219,.152],[.452,.152],[.531,.116,.47]],24);
+      turn('lit',1,x,y,d,[[.126,.116,.4],[.177,.137,.69],[.221,.154],[.327,.159,1.18],
+        [.441,.154,.97],[.486,.141,.74],[.531,.116,.47]],36,0,false,true);
     });
+    opalGlass(T,lamp,y+.31+.023*Math.cos(i*7.39),5.77);
     lamps.push(lamp);
   }
   const iris=luminous(T,h,surface,'beacon-lens',({turn})=>{
-    turn('lit',1,0,0,0,[[-.518,.19,.07],[-.408,.279,.25],[-.293,.408,.5],[0,.481],
-      [.293,.408,.5],[.408,.279,.25],[.518,.19,.07]],16);
+    turn('lit',1,0,0,0,[[-.518,.124,.13],[-.493,.211,.21],[-.437,.287,.38],
+      [-.339,.37,.59],[-.238,.431,.71],[-.133,.468,.97],[0,.481,1.2],
+      [.133,.468,.98],[.238,.431,.79],[.339,.37,.63],[.437,.287,.36],
+      [.493,.211,.21],[.518,.124,.13]],48,0,true,true);
   });
+  opalGlass(T,iris,-.024,2.94);
   iris.position.set(0,3.212,z);
   const shutters=luminous(T,h,surface,'beacon-shutters',({turn})=>{
     for(const h of [-.283,0,.283]){
-      turn('lit',1,0,h,0,[[-.048,.411,.27],[0,.558],[.048,.411,.27]],16);
+      turn('lit',1,0,h,0,[[-.048,.411,.27],[0,.558],[.048,.411,.27]],44);
     }
   });
   shutters.position.copy(iris.position);
@@ -360,7 +369,7 @@ function beacon(T,h,surface) {
     }
     for(let i=0;i<7;i++) {
       const lamp=lamps[i];
-      if(i<lit)lamp.material.color.setRGB(2.63,1.03,.213).multiplyScalar(1+.073*Math.cos(t*1.9+i));
+      if(i<lit)lamp.material.color.setRGB(2.63,1.03,.213).multiplyScalar(.88+.137*Math.cos(t*1.9+i)+.097*Math.sin(t*(6.21+i*.22)+3.3*i));
       else lamp.material.color.setRGB(.104,.132,.11);
     }
   }};

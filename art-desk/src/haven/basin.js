@@ -19,7 +19,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   const tier=quality.preset.tier;
   const ranges=makeRanges(spec.seed,tier);
   root.name='Basin'; root.add(ranges); scene.add(root);
-  const yaw=-.178, moonDir=moonBearing(T);
+  const yaw=-.997, moonDir=moonBearing(T);
   let daySky,nightSky;
   const rotation=scene.environmentRotation.clone();
   let reflection, prior=scene.environment;
@@ -84,7 +84,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     }
     emitters.clear();
   }
-  const sunDir=new T.Vector3(.87,.385,.167).normalize().applyAxisAngle(up,yaw);
+  const sunDir=new T.Vector3(.63892,.61523,-.46181).normalize().applyAxisAngle(up,yaw);
   const tide=makeTide(quality.preset,sunDir,new T.Color(spec.tint));
   root.add(tide.water);
   const banks=moonBay?makeBanks(scene,tier,commons):null;
@@ -105,7 +105,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     return r.arrayBuffer();
   }).then(data=>{
     if(signal.aborted)return;
-    sky.material.map=daySky=skyImage(T,new Uint8Array(data),.83);
+    sky.material.map=daySky=skyImage(T,new Uint8Array(data),1.29);
     if(tier!=='low')reflection=skyLighting(T,sky.material.map);
     sky.material.needsUpdate=true;
     sky.visible=true;

@@ -5,13 +5,14 @@ export function paveSlip(m,damp,streetY) {
   const {rand}=damp;
   const width=1.876,phase=rand(0,6.28);
   // Settlement is continuous across adjoining rows. Keep the joints on
-  // the exact grade transitions and on both banks of the drain.
+  // the exact grade transitions while following the settling of the slip.
   const settle=(x,z)=>{
     const v=Math.abs(z);
-    if(v>=7.95 || v>=2.94 && v<=4.22)return z;
+    if(v>=7.95)return z;
     // The boundary is affine across x. Two stones of different widths
     // sharing a bed joint must meet even when their corners do not align.
-    return z+.024*Math.sin(.79*z+phase)+.018*x*Math.cos(2.23*z+phase);
+    const bow=v>=2.94&&v<=4.22?.52:1;
+    return z+bow*(.051*Math.sin(1.31*z+phase)+.034*x*Math.cos(2.23*z+phase));
   };
   const wash=(x,z)=>{
     const run=.52+.29*Math.sin(z*2.47+x*3.82+phase)+.21*Math.cos(x*5.1-z*4.61);
@@ -20,7 +21,7 @@ export function paveSlip(m,damp,streetY) {
   };
   function course(low,high,row) {
     const mid=(low+high)*.5, onSlip=Math.abs(mid)>3;
-    const count=(onSlip?6:7)+(row%2);
+    const count=(onSlip?6:5)+(row%2);
     const span=Array.from({length:count},()=>rand(.52,1.51));
     const scale=2*width/span.reduce((a,b)=>a+b,0);
     const cut=[-width];
@@ -40,11 +41,11 @@ export function paveSlip(m,damp,streetY) {
       const tone=[value*(.54+ochre),value*(.661+ochre*.49+chalk*.4),value*(.77+chalk)];
       const left=outer&&i===0?a+rand(-.029,.042):a;
       const right=outer&&i===count-1?b+rand(-.042,.029):b;
-      const height=rand(.009,.017), offset=rand(0,7), lip=[],bed=[];
+      const height=rand(.008,.016), offset=rand(0,7), lip=[],bed=[];
       const corner=(u,v,s,t,broken=false)=>{
         const z=settle(u,v),eased=broken?.015:rand(.009,.028);
         bed.push(place(u+s*.002,z+t*.002,-.002));
-        lip.push(place(u+s*eased,z+t*(broken?.016:rand(.011,.031)),height+rand(-.005,.002)));
+        lip.push(place(u+s*eased,z+t*(broken?.016:rand(.011,.031)),height+rand(-.006,.003)));
       };
       const shape=[[left,low,1,1],[left,high,1,-1],[right,high,-1,-1],[right,low,-1,1]];
       shape.forEach(([x,z,dx,dz],j)=>{
@@ -70,7 +71,7 @@ export function paveSlip(m,damp,streetY) {
       // Small clumps follow the side joint, outside the swept keel.
       const tufts=Math.floor(rand(3,8));
       for(let j=0;j<tufts;j++){
-        const x=Math.sign(a)*(1.654+rand(0,.132));
+        const x=Math.sign(a)*(1.21+rand(0,.043));
         const z=settle(x,low)+rand(-.006,.008),h=rand(.045,.173);
         const f=rand(-.062,.062),g=rand(-.048,.048),w=rand(.007,.021);
         const q=[place(x-w,z,.001),place(x+w,z,.001),
@@ -82,11 +83,10 @@ export function paveSlip(m,damp,streetY) {
   }
 
   // Keep every change in the physical grade as a course boundary.
-  const stations=[0,.51,1.04,1.529,1.968,2.469,3,3.2,3.4,3.6,3.718,3.882,4,4.2,
+  const stations=[0,.51,1.04,1.529,1.968,2.469,3,3.2,3.4,3.6,3.8,4,4.2,
     4.584,4.941,5.305,5.708,6.132,6.504,6.867,7.244,7.631,8];
   const z=stations.slice(1).reverse().map(v=>-v).concat(stations);
   for(let i=1;i<z.length;i++){
-    if(Math.abs(Math.abs((z[i]+z[i-1])/2)-3.8)<.001)continue;
     course(z[i-1],z[i],i);
   }
 }

@@ -66,21 +66,22 @@ function paving(m) {
   for(const end of BOTH){
     const z=end*(toe+4*step);
     const p=(x,t,dy)=>[x,streetY(z+end*t)+dy,z+end*t];
-    const bed=[p(-1.741,-.084,.002),p(-1.741,.081,.002),p(1.741,.081,.002),p(1.741,-.084,.002)];
-    face('grit','#46392e',end>0?bed:bed.reverse(),[.37,.29,.41,.48]);
-    for(const side of BOTH){
-      beam('brass','#795835',p(-1.749,.079*side,.012),p(1.749,.079*side,.012),.022,.019);
-    }
-    for(let j=-15;j<=15;j++){
-      const x=j*.112;
-      // Both ends disappear into the rails. The bed occludes the lower
-      // edge, leaving only the crown and the two long returns exposed.
-      const w=j%6?.011:.017, shade=j%6?'#4b3c2b':'#807154';
-      const section=(dx,h)=>[p(x+dx,-.071,h),p(x+dx,.071,h)];
-      const bands=[section(-w,.002),section(-w,.024),section(w,.024),section(w,.002)];
-      for(let i=0;i<3;i++){
-        const q=[...bands[i],bands[i+1][1],bands[i+1][0]];
-        face('brass',shade,end>0?q:q.reverse());
+    for(const flank of BOTH){
+      const block=(x,w,depth,base,top,shade)=>{
+        const row=(a,h)=>[p(x+a,-depth,h),p(x+a,depth,h)];
+        const bands=[row(-w,base),row(-w,top),row(w,top),row(w,base)];
+        for(let i=0;i<3;i++){
+          const q=[...bands[i],bands[i+1][1],bands[i+1][0]];
+          face('brass',shade,end>0?q:q.reverse());
+        }
+      };
+      // Water drains into two short gratings behind the stair cheeks.
+      // Leave the broad central bed continuous down to the channel.
+      const x=flank*1.49;
+      block(x,.327,.095,-.012,.023,'#362f26');
+      for(let j=-4;j<=4;j++)block(x+j*.071,j%3?.009:.016,.093,.021,.039,j%3?'#796548':'#997552');
+      for(const side of BOTH){
+        beam('brass','#997041',p(x-.335,.095*side,.026),p(x+.335,.095*side,.026),.023,.031);
       }
     }
     for(let i=0;i<15;i++){
@@ -199,16 +200,30 @@ function landings(m){
     });
     m.lights.push({x,y:4.43,z,color:'#ffc277',intensity:2.35,distance:3.7,dayGain:.045});
 
-    // Scarred oak boat runners and brass straps lead from the mud to the
-    // quay. They sit on the non-walkable shoulders, outside the deck polygon.
-    const along=(a,b,material,tone,w,lift,d)=>{
-      const p=q=>[side*1.505,streetY(q)+lift,end*q];
-      beam(material,tone,p(a),p(b),w,d,.007);
-    };
-    along(3.73,4.2,'wood','#b29b73',.165,.012,.039);
-    along(4.2,7.951,'wood','#b29b73',.165,.012,.039);
-    for(const a of [3.87,4.915,5.93,6.99,7.795]){
-      along(a-.044,a+.044,'brass','#bd9458',.176,.032,.031);
+    // Narrow stone steps for hauling a boat by hand on either side of
+    // the slip. The noses stay clear of the 2.42 m wide sliding surface.
+    const count=13, step=(END-3.91)/count;
+    for(let i=0;i<count;i++) {
+      const a=3.91+i*step, b=a+step;
+      const worn=Math.sin(i*82.3+side*3.8+end);
+      const front=a+.012*worn, toe=streetY(a)-.022;
+      const height=streetY(b)+(i===count-1?.009:.023+.006*worn);
+      const w=1.27+.026*worn, outside=1.825+.014*worn;
+      const chisel=(x,k)=>[
+        [side*x,toe,end*front],[side*x,height-.026+k,end*(front+.007)],
+        [side*x,height-.008+k,end*(front+.031+.01*worn)],
+        [side*x,height+k,end*(b-.002)],[side*x,toe,end*(b-.002)]
+      ];
+      const left=chisel(w,-.004+.004*worn), right=chisel(outside,.003);
+      const shade=.786+.129*Math.sin(3.53*i+side+end);
+      const stone=(v,l,reverse)=>m.face('grit',shade,reverse?v.reverse():v,
+        reverse?l.reverse():l,i*.87+side);
+      for(let j=0;j<3;j++){
+        stone([left[j],left[j+1],right[j+1],right[j]],
+          j===0?[.42,.78,.73,.34]:[.94,.89,.8,.93],side!==end);
+      }
+      stone(left,[.39,.67,.74,.69,.37],side===end);
+      stone(right,[.42,.78,.82,.75,.53],side!==end);
     }
   }
 }
@@ -658,7 +673,14 @@ export function buildTideway(T,h,surface){
         slats.face('wood',dye,[a[1],a[0],b[0],b[1]],[1,.42,.48,.97],x);
       }
     }
-    for(const y of [1.672,2.516])slats.box('metal',.56,2.29,y,z,.062,.084,3.436);
+    // Iron dogs pass through water-darkened oak ledgers.
+    for(const y of [1.672,2.516]) {
+      slats.box('wood',y<2?.47:.681,2.273,y,z,.096,.157,3.436,.016);
+      for(const k of [-1.48,-.69,.37,1.48]){
+        slats.box('brass','#443729',2.214,y,z+k,.026,.121,.103,.008);
+        slats.box('brass','#837965',2.193,y+.01*Math.cos(k*32),z+k,.031,.044,.042);
+      }
+    }
   }
   const gates=slats.finish();
   root.add(gates);
@@ -690,11 +712,12 @@ export function buildTideway(T,h,surface){
     const motion=reduced?0:Math.min(1,Math.max(.22,(level-SILL)/.68));
     // Sample the same long and short waves at bow and stern. The change of
     // immersion creates pitch, while the mean determines displacement.
-    const height=k=>.052*Math.sin(1.71*t+.83*k)+.021*Math.sin(2.71*t-1.35*k+.62);
+    const height=k=>.074*Math.sin(1.71*t+.71*k)+.028*Math.sin(2.71*t-1.17*k+.62)
+      +.012*Math.sin(4.18*t+.67*k-1.63);
     const bow=height(z+1.05), stern=height(z-1.05);
     const trim=-.042*surge*Math.abs(surge);
     const pitch=motion*((stern-bow)/2.1+trim+.015*surge*Math.sin(3.81*t+.47*z));
-    const roll=motion*(.053*Math.sin(1.53*t+.41*z)+.018*Math.sin(2.46*t-z)+.018*surge*Math.cos(3.3*t));
+    const roll=motion*(.078*Math.sin(1.53*t+.41*z)+.027*Math.sin(2.46*t-z)+.018*surge*Math.cos(3.3*t));
     const heave=motion*((bow+stern)*.5-.015*surge*surge);
     boat.userData.surge=speed;
     boat.position.set(0,level+lift+heave,z);

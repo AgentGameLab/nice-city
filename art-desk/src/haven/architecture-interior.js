@@ -279,13 +279,13 @@ function wovenRunner(m) {
 function rolledEdge(m,side,r) {
   // The actual sheet winds into a hollow roll. A narrow rim joins both skins,
   // leaving the centre open to the room and the light at the far end.
-  const count=side>0?89:62, half=.00032;
+  const count=side>0?98:71, half=.00032;
   const angle=t=>(.731*t+.269*t*t)*TAU*(side<0?1.64:2.24);
   function p(t,end,skin) {
     const a=angle(t),bend=Math.sin(a*.83+end)*t;
     const oldFold=t*Math.sin(a*2+end*1.7+side);
     const radius=r*(1-.67*t+.046*bend+.058*oldFold)+half*skin;
-    const edge=t*(.0021*Math.cos(5*a+end)+.00087*Math.cos(17*a-end));
+    const edge=t*(.00181*Math.cos(5*a+end)+.00056*Math.cos(11*a-end));
     const curl=t*(1-end*end)*(.003*Math.sin(1.3*a+side)+.0013);
     return [side*(.509+radius*Math.sin(a)+.003*bend+curl),
       .005+r-half-radius*Math.cos(a)+.002*oldFold+curl*.41,
@@ -377,7 +377,7 @@ function chart(m) {
     // balanced needle, rather than a bar standing proud of the dial.
     turn('brass',gold,.115,.007,.16,[[0,.102,.46],[.004,.107,.92],[.009,.111],[.029,.111,.72],
       [.033,.113,1.11],[.038,.111],[.04,.105,.63],[.048,.105],[.05,.101,1.3],
-      [.05,.093,.87],[.035,.093,.5]],95,0,false,true);
+      [.05,.093,.87],[.035,.093,.5]],86,0,false,true);
     turn('pottery','#34302c',.115,.038,.16,[[0,.094],[.007,.094]],80);
     for(let j=0;j<96;j++) {
       const a=j*TAU/96,w=j%4?.007:.019;
@@ -396,7 +396,7 @@ function chart(m) {
     const mark=(a,r,z)=>[.115+Math.cos(a)*r,.142+Math.sin(a)*r,z];
     const rim=[[.078,.056,.5],[.082,.059,1.21],[.085,.059,.88],[.086,.057,.47],
       [.09,.057,1.06],[.093,.055,.68],[.093,.047,.61],[.09,.042,.86],[.076,.04,.79]];
-    const rimSteps=106;
+    const rimSteps=96;
     for(let k=1;k<rim.length;k++) {
       const [r,z,f]=rim[k-1],[q,w,g]=rim[k];
       for(let j=0;j<rimSteps;j++) {
@@ -420,7 +420,7 @@ function chart(m) {
         face('brass','#bd8243',[p(a,0),tip,p(a+.38,.012)]);
       }
     }
-    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.007,.009],[.011,.004]],29);
+    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],39);
     turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.013,.015],[.018,.011]],31);
     for(const x of [-.241,.046]) {
       const a=[x,.0112,.181],b=[-.157,.0112,.288];

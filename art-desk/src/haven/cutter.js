@@ -229,7 +229,36 @@ function canvasWeave(T) {
 
 // Shared surface vertices let the cloth billow without face cracks. Hem and
 // seam colours have separate vertices but use the same envelope on each side.
-function sails(T,h,surface) {
+// The sheet lets the boom and gaff pivot around the same mast. The jib's
+// clew moves on a shorter sheet, dying out towards the bow stay. Cache the
+// rest pose so the rail, deadeyes and foredeck light never drift.
+function runningRigging(T,hull) {
+  const batches=[];
+  for(const mesh of hull.children) {
+    if(mesh.name!=='boat-wood'&&mesh.name!=='boat-pottery')continue;
+    const {position:p,normal:n}=mesh.geometry.attributes;
+    const points=[];
+    for(let i=0;i<p.count;i++) {
+      const z=p.getZ(i)-mast;
+      const w=T.MathUtils.smoothstep(p.getY(i),2.077,2.271)*(1-T.MathUtils.smoothstep(z,.77,3.24));
+      if(w>0)points.push({i,x:p.getX(i),z,w,nx:n.getX(i),nz:n.getZ(i)});
+    }
+    if(points.length)batches.push({p,n,points});
+  }
+  return (c,s)=>{
+    for(const {p,n,points} of batches) {
+      for(const {i,x,z,w,nx,nz} of points){
+        const a=1+(c-1)*w,b=s*w;
+        p.setX(i,x*a+z*b); p.setZ(i,mast+z*a-x*b);
+        n.setX(i,nx*a+nz*b); n.setZ(i,nz*a-nx*b);
+      }
+      p.needsUpdate=n.needsUpdate=true;
+    }
+  };
+}
+
+function sails(T,h,surface,hull) {
+  const swing=runningRigging(T,hull),sheet=[];
   const xyz=[],uv=[],colors=[],index=[],weight=[],phase=[],seams=[];
   const edge=new T.Color(h.tint).toArray();
   const steps=34,rows=43;
@@ -249,8 +278,8 @@ function sails(T,h,surface) {
         (seams[joint]??=[]).push(weight.length);
         colors.push(...stripe.map(x=>x*shade));
         weight.push(flutter*(fore?.214:.271));
-        // Only the loose edge can luff. Head, clew, tack, luff and
-        // the knots on the mast retain the rigging's authored positions.
+        // Knots move with their own spar and have no free flutter.
+        sheet.push(fore?1-T.MathUtils.smoothstep(p[2]-mast,.77,3.24):1);
         leech.push(Math.sin(Math.PI*v)**.85*(fore?1-u:u)**2.3*(fore?.63:1));
         phase.push(3*u+4*v+.34*Math.sin(7*v-u)+(fore?1.75:0));
       }
@@ -291,6 +320,10 @@ function sails(T,h,surface) {
   function wind(t) {
     const p=g.attributes.position,albedo=g.attributes.color;
     const pressure=.45+.38*Math.sin(.91*t)+.17*Math.sin(2.41*t+.35);
+    const lag=t-.28;
+    const yaw=.032*Math.sin(.91*lag)+.009*Math.sin(2.41*lag+.35)+.007*Math.cos(.61*t);
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    swing(c,s);
     for(let i=0;i<p.count;i++) {
       // A light headsail fills first. The heavier main filters the high
       // frequencies of the same gust and loses tension in the wake.
@@ -300,15 +333,18 @@ function sails(T,h,surface) {
       const gust=.74*Math.sin(1.37*clock+fold*.54)+.26*Math.sin((jib?3.92:2.37)*t+fold*1.83);
       const ripple=(jib?.168:.097)*Math.sin(curl)*(.31+.69*(1-pressure));
       const pulse=.41+.59*Math.cos(t*(jib?1.82:1.11)+fold*.41)**4;
-      const edge=leech[i]*(.118*gust+.19*pulse*Math.sin(curl+fold*.63));
+      const edge=leech[i]*(.034*gust+.055*pulse*Math.sin(curl+fold*.63));
       // The footprint of a filling sail shrinks in both the chord
       // and vertical directions. A slack leech curls alternately in
       // and out before the belly is loaded. Corners have zero weight.
-      const tension=weight[i]*(.64*gust+.36*(2*pressure-1));
-      const pull=leech[i]*Math.sin(curl*.47+v*2.8)*(.103+.091*pulse);
-      p.setX(i,xyz[3*i]+tension+weight[i]*ripple+edge);
+      const tension=weight[i]*(.15*gust-.33*(2*pressure-1));
+      const pull=leech[i]*Math.sin(curl*.47+v*2.8)*(.031+.026*pulse);
+      const x=xyz[3*i]+tension+weight[i]*ripple+edge;
+      const z=xyz[3*i+2]+pull+.381*edge+(jib?-.213:.286)*tension-mast;
+      const a=1+(c-1)*sheet[i],b=s*sheet[i];
+      p.setX(i,x*a+z*b);
       p.setY(i,xyz[3*i+1]+weight[i]*ripple*.92-.28*edge+.211*tension-.17*pull);
-      p.setZ(i,xyz[3*i+2]+pull+.381*edge+(jib?-.213:.286)*tension);
+      p.setZ(i,mast+z*a-x*b);
       const gather=1-(.02+leech[i]*.117)*Math.max(0,-Math.sin(curl))**3*(1-pressure);
       albedo.setXYZ(i,colors[3*i]*gather,colors[3*i+1]*gather,colors[3*i+2]*gather);
     }
@@ -383,7 +419,7 @@ export function buildBoat(T,h,surface) {
   plankHull(m);
   deckGear(m);
   rig(m);
-  const root=new T.Group(),hull=m.finish(),cloth=sails(T,h,surface),water=wash(T);
+  const root=new T.Group(),hull=m.finish(),cloth=sails(T,h,surface,hull),water=wash(T);
   root.name=h.kind;
   const wick=hull.getObjectByName('boat-lit');
   if(wick)wick.material.userData.dayGain=.13;

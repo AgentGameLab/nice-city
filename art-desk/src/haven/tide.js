@@ -339,7 +339,7 @@ export function makeTide(quality, sun, tint) {
   let reflected,mirror;
   if(high) {
     mirror=reflector({resolutionScale:quality.tier==='high'?.48:.28,samples:0,bounces:false});
-    const offset=d.mul(vec2(.041,.079)).mul(float(1).sub(forward.mul(.76)));
+    const offset=d.mul(vec2(.029,.046)).mul(float(1).sub(forward.mul(.76)));
     mirror.uvNode=clamp(vec2(screenUV.x.oneMinus(),screenUV.y).add(offset),.001,.999);
     water.add(mirror.target);
     // Subpixel ripple glints should not turn a reflected sky into a solid white stripe.
@@ -396,14 +396,14 @@ export function makeTide(quality, sun, tint) {
   const tiny=texture(tile,p.mul(1.16).add(r3.xy.mul(.042)).sub(vec2(.127,.046).mul(t)));
   const foam=smoothstep(.48,.78,tiny.r.mul(.54).add(tiny.g.mul(.23)).add(r3.r.mul(.23)));
   const bubbles=foam.mul(.64).add(.048).mul(shade.mul(-.61).add(1));
-  const entrained=smoothstep(.29,.81,tiny.r.mul(.37).add(tiny.g.mul(.31)).add(r3.b.mul(.32)))
+  const entrained=smoothstep(.43,.79,tiny.r.mul(.37).add(tiny.g.mul(.31)).add(r3.b.mul(.32)))
     .mul(spindrift).mul(shade.mul(-.44).add(1));
   const foot=smoothstep(.87,.997,edge.add(wave.x.mul(.057)).add(r2.z.sub(.5).mul(.029)));
   color.colorNode=mix(refracted,reflected,reflection).mul(foot.mul(-.42).add(1))
     .add(vec3(.33,.43,.43).mul(wash.mul(fleck)).mul(sky))
     .mul(occlusion.mul(-.6).add(1))
     .add(vec3(.28,.32,.29).mul(pearls).mul(bubbles).mul(.74).mul(sky))
-    .add(vec3(.76,.861,.795).mul(entrained).mul(sky))
+    .add(vec3(.481,.546,.501).mul(entrained).mul(sky))
     .add(ray.mul(7.1).mul(glint));
   return {water,t,survey,interact,illuminate,dispose(){
     geometry.dispose();color.dispose();tile.dispose();chart.dispose();patch?.map.dispose();mirror?.dispose();
