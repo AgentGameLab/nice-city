@@ -27,7 +27,7 @@ import { mountPlotHud, recordHumanCorrection, recordPlaySample } from './ugc/plo
 import { createLivePulseStage } from './ugc/live-pulse-stage.js';
 
 import { loadCatalogMap } from './objects/gltf-loader.js';
-import { loadWorldScene, loadWorldHead, loadWorldDelta, loadWorldWindow, diffSceneNodes } from './ugc/world-scene.js';
+import { loadWorldScene, loadWorldHead, loadWorldDelta, loadWorldWindow, diffSceneNodes, prefetchPublicScene } from './ugc/world-scene.js';
 import { CHUNK_SIZE_M, isMoonTemplate } from '../tools/wishdesk-contract.mjs';
 import { safeFetchJson } from './ugc/request.js';
 import { t } from './ugc/i18n.js';
@@ -2023,6 +2023,8 @@ function mountPlayground() {
   if (!legacy && !cityTime) cityTime = followClock({slug:SCENE_ID, apply:applyCityHour});
   worldShell = mountWorldShell({
     bootFeatures,
+    // Proposals and streamed windows load differently; keep their own path.
+    prefetchScene: proposalId || streamRequested ? null : prefetchPublicScene,
     mountEl: $('stage'),
     currentWorldSlug: SCENE_ID,
     onSwitchWorld: navigateWorld,
@@ -2221,9 +2223,10 @@ async function startWorld(world) {
     const streaming = streamRequested && world.visibility === 'open';
     // The open coast uses catalog assets. Share the loader's promise with its first mesh.
     if (world.visibility === 'open' && world.slug === 'polite-coast' && !streaming) void loadCatalogMap();
+    const early = worldShell.takeScenePrefetch();
     const sceneData = streaming
       ? (await loadWorldWindow(world, { x: 0, z: 0 })).scene
-      : await loadWorldScene(world, authenticated);
+      : await loadWorldScene(world, authenticated, fetch, early);
     window.__ncPreloader?.setStage?.(90, 'adopt');
     if (viewerEpoch !== epoch) return location.reload();
     await adopt({ rev: sceneData.publishedRev ?? world.publishedRev ?? 1, scene: sceneData });

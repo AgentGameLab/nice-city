@@ -191,6 +191,27 @@ function canvasWeave(T) {
   return tex;
 }
 
+// The cloth weave is fixed. Each sail owns its material, tint and
+// movement, but shares the immutable texels until the last owner leaves.
+const weaves=new WeakMap();
+function bindWeave(T,cloth) {
+  let pool=weaves.get(T);
+  if(!pool){
+    pool={map:canvasWeave(T),users:0};
+    weaves.set(T,pool);
+  }
+  pool.users++;
+  cloth.map=pool.map;
+  function release(){
+    cloth.removeEventListener('dispose',release);
+    if(--pool.users)return;
+    weaves.delete(T);
+    pool.map.dispose();
+  }
+  cloth.addEventListener('dispose',release);
+  return pool.map;
+}
+
 // Shared surface vertices let the cloth billow without face cracks. Hem and
 // seam colours have separate vertices but use the same envelope on each side.
 function sails(T,h,surface) {
@@ -234,9 +255,7 @@ function sails(T,h,surface) {
   };
   smooth();
   const cloth=surface('wall',{color:'#fff4e1',vertexColors:true,roughness:1}).clone();
-  const map=canvasWeave(T);
-  cloth.map=map;
-  cloth.addEventListener('dispose',()=>map.dispose());
+  bindWeave(T,cloth);
   cloth.side=T.DoubleSide;
   cloth.forceSinglePass=true;
   const mesh=new T.Mesh(g,cloth);
