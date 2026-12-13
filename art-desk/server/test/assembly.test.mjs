@@ -13,6 +13,35 @@ const hooks = registerHooks({ resolve(name, context, next) {
 const { buildAssembly } = await import('../../src/render/assembly.js');
 hooks.deregister();
 
+test('wick optics require a single hollow diffuser and never repaint another slot', async()=>{
+  const GPU=await import('../../vendor/three/build/three.webgpu.js');
+  const {dressFurniture,harborLots}=await import('../../tools/harbor-recipe.mjs');
+  const {params}=dressFurniture(harborLots()).get('p_0_1').ops.find(({node})=>node.id==='bay_lantern').node;
+  const stem=params.pack.parts.find(p=>params.pack.materials[p.slot].finish==='wick');
+  const plain=group=>{
+    const metal=group.children.find(o=>o.material.color.getHexString()==='335e54').material;
+    assert.equal(metal.isMeshPhysicalMaterial,true);
+    assert.equal(metal.roughness,.39);
+    assert.equal(metal.metalness,.64);
+    assert.ok(!metal.map && !metal.normalMap && !metal.colorNode);
+  };
+  const bulb=group=>group.children.find(o=>o.material.userData.wickIntensity).material;
+  const single=buildAssembly(params,GPU);
+  plain(single);
+  assert.ok(bulb(single).backdropNode && bulb(single).userData.mantle);
+  const simple=part=>{
+    const pack={...params.pack,parts:params.pack.parts.filter(p=>p!==stem).concat(part?[part]:[])};
+    const group=buildAssembly({...params,pack},GPU);
+    plain(group);
+    if(!part)return;
+    assert.ok(!bulb(group).transparent && !bulb(group).backdropNode && !bulb(group).userData.mantle);
+  };
+  simple(null);
+  simple({slot:stem.slot,form:'block',size:[.12,.12,.12],copies:[{p:[0,.2,0]}]});
+  simple({...stem,points:[[0,.11],...stem.points.slice(1)]});
+  simple({...stem,copies:[{p:[-.08,.19,0],scale:.4},{p:[.08,.19,0],scale:.4}]});
+});
+
 test('one near diffuser can reuse fine wire triangles without overspending any LOD',async()=>{
   const {dressFurniture,harborLots}=await import('../../tools/harbor-recipe.mjs');
   const {params}=dressFurniture(harborLots()).get('p_0_1').ops.find(({node})=>node.id==='bay_lantern').node;
@@ -29,8 +58,7 @@ test('one near diffuser can reuse fine wire triangles without overspending any L
       const mantle=group.children.find(m=>m.material.userData.wickIntensity);
       const y=new Set(Array.from(mantle.geometry.attributes.position.array).filter((_,i)=>i%3===1));
       assert.ok(y.size>params.pack.parts.find(p=>params.pack.materials[p.slot].finish==='wick').points.length);
-      // All four rotated guards must actually widen into a foot at the
-      // tank, including after re-entering the near LOD from the far one.
+      // Rotated rails retain the authored radius at both rings across LOD changes.
       const rod=group.children.find(m=>m.material.color.getHexString()==='bb8846');
       const p=rod.geometry.attributes.position;
       for(let j=0;j<4;j++){
@@ -38,11 +66,11 @@ test('one near diffuser can reuse fine wire triangles without overspending any L
         const spans=[0,0];
         for(let i=0;i<p.count;i++){
           const x=p.getX(i),z=p.getZ(i),y=p.getY(i);
-          if(x*Math.sin(a)+z*Math.cos(a)<.1||y>.11)continue;
+          if(x*Math.sin(a)+z*Math.cos(a)<.1||y>.17)continue;
           const k=Number(y>.08);
           spans[k]=Math.max(spans[k],Math.abs(x*Math.cos(a)-z*Math.sin(a)));
         }
-        assert.ok(spans[1]>.005 && spans[0]>2*spans[1]);
+        assert.ok(spans.every(r=>Math.abs(r-.006)<1e-6));
       }
       // Look straight down onto the annulus where glass meets the fuel
       // tank. The return must close the opening all the way around.

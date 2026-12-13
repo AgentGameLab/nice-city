@@ -138,10 +138,6 @@ function surface(T, part, level, finish, refinement) {
   }
   // A ring at every authored control point, no spline overshoot outside the paid proxy.
   const path = part.points.map(v => new T.Vector3(...v));
-  if(chosen?.socket){
-    const seat=path[0].clone().lerp(path[1],3.91*part.radius/path[0].distanceTo(path[1]));
-    path.splice(1,0,seat);
-  }
   const vertices = [], normals = [], uv = [], indices = [];
   const n = new T.Vector3(), b = new T.Vector3(), dir = new T.Vector3();
   const side = new T.Vector3();
@@ -159,7 +155,7 @@ function surface(T, part, level, finish, refinement) {
       const a = j * 2 * Math.PI / slices;
       side.copy(n).multiplyScalar(Math.cos(a)).addScaledVector(b, Math.sin(a));
       normals.push(side.x, side.y, side.z);
-      side.multiplyScalar(chosen?.socket&&i===0?part.radius*2.47:part.radius).add(point);
+      side.multiplyScalar(part.radius).add(point);
       vertices.push(side.x, side.y, side.z);
       uv.push(j / slices, i / (path.length-1));
       if (i && j) {
@@ -174,6 +170,11 @@ function surface(T, part, level, finish, refinement) {
   g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
   return g;
+}
+
+function openDiffuser(part){
+  return part.form==='lathe' && part.points.length>=4 &&
+    part.points.every(([r,h],i)=>r>0 && (!i||h>part.points[i-1][1]));
 }
 
 // The carrying wire has a very small projected radius. Keep all its
@@ -192,8 +193,7 @@ function refineWicks(pack){
   }
   let lit=false;
   for(const p of pack.parts){
-    if(p.form!=='lathe'||pack.materials[p.slot].finish!=='wick'||p.points.length<4||
-       p.points.some(([r,h],i)=>r<=0||i>0&&h<=p.points[i-1][1]))continue;
+    if(pack.materials[p.slot].finish!=='wick'||!openDiffuser(p))continue;
     const fee=2*p.segments*p.copies.length;
     if(credit<fee)continue;
     const intervals=p.points.slice(1).map(([x,y],i)=>[i,Math.hypot(x-p.points[i][0],y-p.points[i][1])]);
@@ -249,32 +249,6 @@ function refineWicks(pack){
     item.returnRadius=base*.89;
     credit-=fee*item.sides;
     item.price+=fee;
-  }
-  // A short swaged foot seats each guard in the fuel tank. Charge one
-  // extra section per rod. Keep its expanded ring inside the bounds of
-  // an actual coaxial shell, including every scaled or rotated copy.
-  for(const [p,item] of chosen){
-    if(p.form!=='rail'||!(pack.materials[p.slot].metalness>=.55)||p.copies.length<2)continue;
-    const fee=2*item.sides*p.copies.length;
-    if(credit<fee)continue;
-    const [[x,y,z],[u,v,w]]=p.points,r=p.radius;
-    const radial=Math.hypot(x,z),length=Math.hypot(u-x,v-y,w-z);
-    if(v-y<.9*length||length<7*r)continue;
-    const supported=p.copies.every(({p:[cx,cy,cz],scale=1})=>collars.some(c=>
-      c.copies.some(({p:[a,b,d],scale:k=1})=>{
-        if(cx!==a||cz!==d)return false;
-        const h=(cy+scale*y-b)/k, gauge=r*scale/k;
-        const j=c.points.findIndex((q,i)=>i&&c.points[i-1][1]<h&&q[1]>h);
-        if(j<1)return false;
-        const [rim,hi]=c.points[j],[base,lo]=c.points[j-1];
-        const edge=base+(rim-base)*(h-lo)/(hi-lo);
-        return base>rim&&h-lo>gauge&&hi-h>gauge&&
-          radial*scale/k+2.49*gauge<=base&&Math.abs(radial*scale/k-edge)<1.7*gauge;
-      })));
-    if(supported){
-      item.socket=true;
-      credit-=fee;
-    }
   }
   for(let i=0;i<28;i++){
     let spent=0;
@@ -406,6 +380,18 @@ function finishMap(T,finish) {
   return {map:diffuser,emissiveMap:diffuser,bumpMap:diffuser,bumpScale:.00058};
 }
 
+// Samples of a single viewport node share one capture per render pass.
+// Three keys the node's texture by target (main view vs. reflection).
+const diffuserViews=new WeakMap();
+function diffuserView(tsl,renderer){
+  let view=diffuserViews.get(renderer);
+  if(!view){
+    view={color:tsl.viewportTexture(),depth:tsl.viewportDepthTexture()};
+    diffuserViews.set(renderer,view);
+  }
+  return view;
+}
+
 // Ray distance to a warm, upright light inside a turned diffuser. Compute
 // this after object transforms so the hot region follows the view through
 // the shell. Separate rays keep the narrow flame and the broader mantle.
@@ -460,7 +446,7 @@ function lightMantle(T,material,geometry) {
   // surfaces. First order Snell deviation for two walls of gauge h:
   // 2 h/r sin(i) [1/cos(i) - 1/sqrt(n²-sin²(i))]. Do not fill the
   // entire chimney with glass. The wick is inside the hollow centre.
-  const {vec2,screenUV,cameraProjectionMatrix,viewportTexture,smoothstep,mix}=T.TSL;
+  const {vec2,screenUV,cameraProjectionMatrix,smoothstep,mix}=T.TSL;
   const ripple=T.TSL.modelNormalMatrix.mul(grain).normalize();
   const n=normalViewGeometry.add(ripple.mul(.018)).normalize();
   const v=positionViewDirection,c=n.dot(v).clamp(.015,1);
@@ -479,19 +465,19 @@ function lightMantle(T,material,geometry) {
   const attenuation=vec3(.745,.318,.104).pow(distance.div(.009));
   // The guard wires in front of the chimney do not have a refracted
   // image. A flame or burner inside only sees the front wall.
-  const {Fn,viewportDepthTexture,linearDepth,cameraFar,cameraNear}=T.TSL;
+  const {Fn,linearDepth,cameraFar,cameraNear}=T.TSL;
   material.backdropNode=Fn((_,builder)=>{
     const target=builder.renderer.getRenderTarget();
+    const {color,depth}=diffuserView(T.TSL,builder.renderer);
     let sample=uv;
     if(target?.depthTexture && !target.samples){
-      const depth=viewportDepthTexture();
       const gap=q=>linearDepth(depth.sample(q)).sub(linearDepth()).mul(cameraFar.sub(cameraNear));
       const sizeZ=Math.min(size.x,size.z);
       const far=smoothstep(sizeZ*.93,sizeZ*2,gap(screenUV));
       const projected=mix(screenUV,uv,far);
       sample=gap(projected).greaterThan(sizeZ*1.14).select(projected,screenUV);
     }
-    return viewportTexture(sample).rgb.mul(attenuation).mul(fresnel.oneMinus());
+    return color.sample(sample).rgb.mul(attenuation).mul(fresnel.oneMinus());
   })();
   material.backdropAlphaNode=mix(.945,.656,fresnel);
   material.transparent=true;
@@ -503,43 +489,24 @@ function lightMantle(T,material,geometry) {
   material.envMapIntensity=1.53;
 }
 
-// A painted alloy can share the same calibrated finish as its glass.
-// Keep the author's base colour. Use photographed pits as loss of paint,
-// down to a rough brown substrate, rather than a second tint over the model.
-function weatheredMetal(T,m,slot){
-  const scan=scanned(T,'patina');
-  const {materialColor,uv,texture,mix,smoothstep,vec2,vec3,normalMap}=T.TSL;
-  const p=uv().add(vec2(slot*.327,slot*.419));
-  const coat=texture(scan.map,p).rgb;
-  const bare=smoothstep(.002,.062,coat.r.sub(coat.g.mul(.589)));
-  const roughness=texture(scan.roughnessMap,p).g;
-  const wear=coat.g.mul(13.1).add(.15).min(1.52);
-  m.colorNode=mix(materialColor.rgb.mul(wear),vec3(.32,.128,.04).mul(wear),bare);
-  m.metalnessNode=bare.oneMinus().mul(m.metalness);
-  m.roughnessNode=mix(roughness.mul(.74).add(m.roughness*.19),.78,bare);
-  m.normalNode=normalMap(texture(scan.normalMap,p),vec2(.89));
-}
-
 export function buildAssembly(params, T) {
   const result = inspectAssembly(params);
   if (!result.ok) throw new Error(result.code);
   const group = new T.Group();
   const { pack, size } = params;
-  const lantern=pack.materials.some(m=>m.finish==='wick');
   let current = 2;
   for (const { slot, geometry } of bakeLevel(T, pack, current)) {
     const m = pack.materials[slot];
-    const painted=lantern && !m.finish && m.metalness>=.55 && T.TSL?.normalMap;
-    const Finish=((painted||m.finish==='wick') && T.MeshPhysicalNodeMaterial)||T.MeshPhysicalMaterial;
+    const Finish=(m.finish==='wick' && T.MeshPhysicalNodeMaterial)||T.MeshPhysicalMaterial;
     const material = new Finish({
       ...finishMap(T,m.finish),
       color: m.color, roughness: m.roughness ?? 0.65, metalness: m.metalness ?? 0,
       emissive: m.color, emissiveIntensity: m.emit ?? 0, clearcoat: m.clearcoat ?? 0,
     });
-    if(painted)weatheredMetal(T,material,slot);
     if(m.finish==='wick' && m.emit>0){
       material.userData.wickIntensity=m.emit;
-      if(pack.parts.filter(p=>p.slot===slot).reduce((n,p)=>n+p.copies.length,0)===1)
+      const parts=pack.parts.filter(p=>p.slot===slot);
+      if(parts.length===1 && parts[0].copies.length===1 && openDiffuser(parts[0]))
         lightMantle(T,material,geometry);
     }
     if(m.finish==='wick' && m.emit>0 && !group.userData.lights){
