@@ -26,6 +26,7 @@ import { mountWorldShell } from './ugc/world-shell.js';
 import { mountPlotHud, recordHumanCorrection, recordPlaySample } from './ugc/plot-hud.js';
 import { createLivePulseStage } from './ugc/live-pulse-stage.js';
 
+import { loadCatalogMap } from './objects/gltf-loader.js';
 import { loadWorldScene, loadWorldHead, loadWorldDelta, loadWorldWindow, diffSceneNodes } from './ugc/world-scene.js';
 import { CHUNK_SIZE_M, isMoonTemplate } from '../tools/wishdesk-contract.mjs';
 import { safeFetchJson } from './ugc/request.js';
@@ -2223,6 +2224,8 @@ async function startWorld(world) {
     window.__ncPreloader?.setStage?.(78, 'scene');
     const authenticated = worldShell.getAuthState().authenticated;
     const streaming = streamRequested && world.visibility === 'open';
+    // The open coast uses catalog assets. Share the loader's promise with its first mesh.
+    if (world.visibility === 'open' && world.slug === 'polite-coast' && !streaming) void loadCatalogMap();
     const sceneData = streaming
       ? (await loadWorldWindow(world, { x: 0, z: 0 })).scene
       : await loadWorldScene(world, authenticated);

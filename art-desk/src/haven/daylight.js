@@ -84,9 +84,18 @@ export function skyImage(THREE, bytes, gain) {
   const {data,width,height}=readSky(bytes);
   const pixels=new Uint16Array(data.length);
   const half=THREE.DataUtils.toHalfFloat;
+  // Each RGBE channel depends only on its byte and the shared exponent.
+  // Keep Three's exact clamping and half-float conversion, once per pair.
+  const lut=new Uint16Array(256*256);
+  for(let e=0;e<256;e++){
+    const scale=gain*Math.pow(2,e-136);
+    for(let v=0;v<256;v++) lut[(e<<8)+v]=half(Math.min(v*scale,35));
+  }
   for(let i=0;i<data.length;i+=4){
-    const scale=gain*Math.pow(2,data[i+3]-136);
-    for(let c=0;c<3;c++) pixels[i+c]=half(Math.min(data[i+c]*scale,35));
+    const base=data[i+3]<<8;
+    pixels[i]=lut[base+data[i]];
+    pixels[i+1]=lut[base+data[i+1]];
+    pixels[i+2]=lut[base+data[i+2]];
     pixels[i+3]=0x3c00;
   }
   const t=new THREE.DataTexture(pixels,width,height,THREE.RGBAFormat,THREE.HalfFloatType);

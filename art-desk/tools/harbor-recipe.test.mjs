@@ -5,7 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import * as T from '../vendor/three/build/three.webgpu.js';
 import {harborLots, dressFurniture} from './harbor-recipe.mjs';
 import {HAVEN_CAPABILITIES, LIFE_LIMITS, inspectAssembly, validateSceneGeometry} from './wishdesk-contract.mjs';
-import {readSky} from '../src/haven/daylight.js';
+import {readSky,skyImage} from '../src/haven/daylight.js';
 import {buildQuay,buildBridge,buildRelic,buildBoat,bridgeHeight,quayDeck} from '../src/haven/harbor.js';
 import { unload } from '../src/haven/deliveries.js';
 import {buildTideway} from '../src/haven/tideway-mesh.js';
@@ -195,7 +195,19 @@ test('harbor: shipped files match the CC0 inventory and the sky decoder rejects 
     const data=readFileSync(new URL(item.file,home));
     assert.equal(createHash('sha256').update(data).digest('hex'),item.sha256,item.file);
     if(item.file.endsWith('.hdr')){
-      assert.equal(readSky(data).data.length,2048*1024*4);
+      const {data: rgbe}=readSky(data);
+      assert.equal(rgbe.length,2048*1024*4);
+      const gain=1.23, texture=skyImage(T,data,gain);
+      const pixels=texture.image.data;
+      for(let i=0;i<rgbe.length;i+=4){
+        const scale=gain*Math.pow(2,rgbe[i+3]-136);
+        for(let c=0;c<3;c++){
+          if(pixels[i+c]!==T.DataUtils.toHalfFloat(Math.min(rgbe[i+c]*scale,35)))
+            assert.fail('sky channel mismatch at '+(i+c));
+        }
+        if(pixels[i+3]!==0x3c00)assert.fail('sky alpha mismatch at '+i);
+      }
+      texture.dispose();
       assert.throws(()=>readSky(data.subarray(0,800)));
     }
   }

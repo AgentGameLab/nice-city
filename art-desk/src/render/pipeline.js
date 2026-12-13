@@ -4,7 +4,7 @@
 import { diffuseReturn } from './diffuse-return.js';
 import * as THREE from 'three/webgpu';
 import {
-  pass, renderOutput, convertToTexture, uniform, float, vec2, vec3, vec4,
+  pass, renderOutput, rtt, convertToTexture, uniform, float, vec2, vec3, vec4,
   mix, clamp, length, smoothstep, screenUV, screenCoordinate, interleavedGradientNoise, luminance, abs, max,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -305,7 +305,8 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
       if (preset.fxaa) {
         rp.outputColorTransform = false;
         const tonemapped = renderOutput(hdr);
-        const antiAlias = fxaa(tonemapped);
+        // FXAA reads only colour from this full-screen pass. Keep the scene depth for AO/outline.
+        const antiAlias = fxaa(rtt(tonemapped, null, null, { depthBuffer: false }));
         ownedPasses.push(antiAlias.textureNode, antiAlias);
         if(currentLook.coastal && preset.tier==='high'){
           // Independent sub-code-value noise in the mids and shadow toe.
