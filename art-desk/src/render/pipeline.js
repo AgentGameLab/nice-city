@@ -461,6 +461,37 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     }
   }
 
+  // Cold start under the opaque loading card: compile the world pass's visible
+  // render list concurrently, against the context its first frame will use.
+  // With FXAA the nesting is fixed: pipeline quad 0, FXAA input rtt 1, scene 2.
+  // Low quality draws directly to the default framebuffer, at depth zero.
+  // Culling and visibility are untouched. Live render state is restored before
+  // the first await. Resolves to false when skipped.
+  const FIRST_VIEW_DEPTH = 2;
+  const canWarmFirstView = () => isWebGPU && typeof renderer.compileAsync === 'function' && renderer._initialized === true
+    && typeof renderer.backend?.device?.createRenderPipelineAsync === 'function';
+  async function warmFirstView() {
+    if (!canWarmFirstView()) return false;
+    const target = renderer.getRenderTarget();
+    const mrt = renderer.getMRT();
+    if (mode === 'direct' && currentPreset?.tier === 'low' && !currentPreset.postFx && !target && !mrt) {
+      await renderer.compileAsync(scene, camera, null, null, { firstView: true, callDepth: 0 });
+      return true;
+    }
+    if (!pipeline || !worldPass || !currentPreset?.fxaa) return false;
+    let promise;
+    try {
+      renderer.setRenderTarget(worldPass.renderTarget);
+      renderer.setMRT(worldPass.getMRT());
+      promise = renderer.compileAsync(scene, camera, null, null, { firstView: true, callDepth: FIRST_VIEW_DEPTH });
+    } finally {
+      renderer.setRenderTarget(target);
+      renderer.setMRT(mrt);
+    }
+    await promise;
+    return true;
+  }
+
   function getInfo() {
     return {
       active: !!pipeline,
@@ -492,7 +523,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     setLook, setLens,
     setPostFxEnabled,
     render,
-    warmObject,
+    warmObject, warmFirstView,
     getInfo,
     dispose,
   };

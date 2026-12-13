@@ -62,7 +62,14 @@ app.whenReady().then(async()=>{
  });
  const waitFor=async (c,timeout=45000)=>{const e=Date.now()+timeout;while(Date.now()<e){if(await js('!!('+c+')'))return;await sleep(160)}throw Error('wait '+c)};
  const problems=new Set();
- wc.on('console-message',(_e,...args)=>{const m=String(args[0]?.message||args[1]);if(/Uncaught|TypeError|validation\s*error|destroyed texture|invalid shader|failed to compile|not loaded|invalid texture|device lost|Basin cliffs unavailable|Basin daylight fallback/i.test(m)&&problems.size<5){problems.add(m.slice(0,250));console.log('ERROR',m.slice(0,250))}});
+ wc.on('console-message',event=>{
+   const m=String(event.message);
+   if(problems.size>=5)return;
+   if(event.level==='error'||/Uncaught|TypeError|validation\s*error|destroyed texture|invalid shader|invalid generated code|failed to compile|not loaded|invalid texture|device lost|Basin cliffs unavailable|Basin daylight fallback/i.test(m)){
+     problems.add(m.slice(0,250));
+     console.log('ERROR',m.slice(0,250));
+   }
+ });
  wc.session.webRequest.onErrorOccurred(({url,error})=>{
    if(!url.startsWith(city.origin+'/art-desk/assets/showcase/haven/'))return;
    const asset=path.basename(new URL(url).pathname);

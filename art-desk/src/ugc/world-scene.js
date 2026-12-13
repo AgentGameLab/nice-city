@@ -254,11 +254,15 @@ function hasAllParents(nodes) {
   return true;
 }
 
-async function publicRender(slug, publishedRev, previous, request, focus = null) {
-  if (!/^[a-z0-9][a-z0-9-]{1,48}$/.test(slug)) throw new Error('Invalid world slug');
+const SLUG = /^[a-z0-9][a-z0-9-]{1,48}$/;
+const renderIndexUrl = (slug, rev) => `/api/v4/public/world/${slug}/render-${rev}.json`;
+const baseUrl = slug => slug === 'polite-coast' ? '/art-desk/scenes/polite-coast.json' : '/art-desk/bases/lot.json';
+
+async function publicRender(slug, publishedRev, previous, request, focus = null, earlyIndex = null) {
+  if (!SLUG.test(slug)) throw new Error('Invalid world slug');
   const base = `/api/v4/public/world/${slug}/`;
   const index = focus && previous?.index?.publishedRev === publishedRev
-    ? previous.index : await publicFile(`${base}render-${publishedRev}.json`, request);
+    ? previous.index : await (earlyIndex || publicFile(renderIndexUrl(slug, publishedRev), request));
   if (index?.format !== 1 || index.slug !== slug || index.publishedRev !== publishedRev || !Array.isArray(index.chunks)) {
     throw new Error('Invalid render index');
   }
@@ -329,11 +333,11 @@ async function publicRender(slug, publishedRev, previous, request, focus = null)
   return { blocks, nodes, publishedRev, index, partial };
 }
 
-async function loadPublishedScene(world, request, prevScene, focus = null) {
+async function loadPublishedScene(world, request, prevScene, focus = null, early = null) {
   const previous = prevScene?.id === world.slug ? renders.get(prevScene) : null;
   async function load() {
     try {
-      return await publicRender(world.slug, world.publishedRev, previous, request, focus);
+      return await publicRender(world.slug, world.publishedRev, previous, request, focus, early?.index);
     } catch (error) {
       // A publish between reading the index and a block invalidates that
       // index. Retry the entire newer version once, never merge generations.
@@ -341,7 +345,7 @@ async function loadPublishedScene(world, request, prevScene, focus = null) {
       return publicRender(world.slug, error.newRev, previous, request, focus);
     }
   }
-  const [base, render] = await Promise.all([previous?.base || loadBase(world, request), load()]);
+  const [base, render] = await Promise.all([previous?.base || loadBase(world, request, early?.base), load()]);
   const keepGround = world.slug !== 'polite-coast' && !render.nodes.has('n_ground');
   const scene = { ...base, publishedRev: render.publishedRev,
     nodes: [...(keepGround ? base.nodes : []), ...render.nodes.values()] };
@@ -380,9 +384,9 @@ export async function loadWorldWindow(world, { x, z, radius = 2, prevScene = nul
   return { mode: 'delta', rev, partial, scene, upsertNodes: scene.nodes.filter(n => changed.has(n.id)), removeIds: removedIds };
 }
 
-async function loadBase(world, request) {
+async function loadBase(world, request, early = null) {
   const flagship = world.slug === 'polite-coast';
-  const scene = await json(flagship ? '/art-desk/scenes/polite-coast.json' : '/art-desk/bases/lot.json', request, 'omit');
+  const scene = await (early || json(baseUrl(world.slug), request, 'omit'));
   scene.id = world.slug;
   scene.name = world.name;
   const camera = world.template?.camera;
@@ -397,8 +401,36 @@ async function loadBase(world, request) {
   return scene;
 }
 
-export async function loadWorldScene(world, authenticated, request = fetch) {
-  if (usePublicRender(world, authenticated)) return loadPublishedScene(world, request);
+// A public head can omit access fields. Never use a speculative read if
+// any supplied field contradicts the explicit open catalogue mode.
+export function conflictsWithPublicAccess(record) {
+  return [record.mode, record.visibility, record.tier].some(value => value !== undefined && value !== 'open')
+    || [record.data_license_tier, record.dataLicenseTier].some(value => value !== undefined && value !== 'open_trainable');
+}
+
+/** First entry only. Given a raw catalogue row, start the two public reads the
+ * loader would make for it, while the shell is still reading head.json. Returns
+ * null unless the row itself says open, a valid slug and a published revision
+ * that takes the public render path. Never guesses a URL or a default version. */
+export function prefetchPublicScene(row, request = fetch) {
+  const rev = row?.publishedRev;
+  if (row?.mode !== 'open' || conflictsWithPublicAccess(row) || typeof row.slug !== 'string' || !SLUG.test(row.slug)
+    || !Number.isSafeInteger(rev) || rev < 1 || !usePublicRender(row, false)) return null;
+  const early = { slug: row.slug, publishedRev: rev, templateId: row.template?.id ?? null,
+    base: json(baseUrl(row.slug), request, 'omit'), index: publicFile(renderIndexUrl(row.slug, rev), request) };
+  // An unused read must not surface as an unhandled rejection. A consumer
+  // still awaits the original promise and sees the original error.
+  early.base.catch(() => {});
+  early.index.catch(() => {});
+  return early;
+}
+
+export async function loadWorldScene(world, authenticated, request = fetch, early = null) {
+  if (usePublicRender(world, authenticated)) {
+    const same = early && !conflictsWithPublicAccess(world) && early.slug === world.slug && early.publishedRev === world.publishedRev
+      && early.templateId === (world.template?.id ?? null) && (world.visibility || world.mode) === 'open';
+    return loadPublishedScene(world, request, null, null, same ? early : null);
+  }
   const flagship = world.slug === 'polite-coast';
   const scene = await loadBase(world, request);
   if (!authenticated || (flagship && world.publishedRev === 1)) return scene;

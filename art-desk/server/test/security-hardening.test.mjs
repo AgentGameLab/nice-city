@@ -124,6 +124,23 @@ test('public mode exposes v4 and the static whitelist while closing legacy route
     three[coreName] = await (await request(prefix + `dist/${coreName}`)).text();
     const preloads = [...html.matchAll(/<link rel="modulepreload" href="\.\/dist\/([^"]+)">/g)].map((match) => match[1]).sort();
     assert.deepEqual(preloads, [webgpuName, coreName, tslName].sort());
+    // Every add-on the entry bundle statically imports, plus its nested static imports, is warmed
+    // at the exact import-map URL, once each; dynamic-only add-ons and non-script paths are not.
+    const allPreloads = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((match) => match[1]);
+    assert.equal(new Set(allPreloads).size, allPreloads.length);
+    const addonPreloads = allPreloads.filter((href) => href.startsWith(imports['three/addons/']))
+      .map((href) => href.slice(imports['three/addons/'].length)).sort();
+    assert.equal(allPreloads.length, preloads.length + addonPreloads.length);
+    const staticAddons = [...source.matchAll(/\bimport(?:[^"'()]*?\bfrom)?\s*["']three\/addons\/([^"']+)["']/g)].map((match) => match[1]);
+    assert.deepEqual(addonPreloads, [...new Set([...staticAddons, 'csm/CSMFrustum.js'])].sort());
+    assert.ok(staticAddons.includes('csm/CSMShadowNode.js'));
+    assert.ok(addonPreloads.every((file) => file.endsWith('.js')));
+    assert.ok(!addonPreloads.some((file) => file.startsWith('libs/')));
+    for (const file of addonPreloads) {
+      const res = await request(prefix + 'vendor/three/addons/' + file, { method: 'HEAD' });
+      assert.equal(res.status, 200, file);
+      assert.match(res.headers.get('content-type'), /^text\/javascript/, file);
+    }
     const license = await fs.readFile(new URL('../../vendor/three/LICENSE', import.meta.url), 'utf8');
     for (const [name, text] of Object.entries(three)) {
       assert.ok(text.includes(license), name);

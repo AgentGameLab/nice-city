@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from '../server.mjs';
-import { loadWorldHead, loadWorldScene, loadWorldDelta } from '../../src/ugc/world-scene.js';
+import { loadWorldHead, loadWorldScene, loadWorldDelta, prefetchPublicScene } from '../../src/ugc/world-scene.js';
+import { keepScenePrefetch } from '../../src/ugc/world-shell.js';
 import { HAVEN_CAPABILITIES, validateSceneGeometry } from '../../tools/wishdesk-contract.mjs';
 import { preflightWork } from '../../tools/wishdesk-connect.mjs';
 
@@ -500,4 +501,118 @@ test('ticket · only requester and active lease holder receive the exact wish ta
   assert.deepEqual(held.target, target);
   assert.equal(held.camera, undefined);
   await json(ticket, guest, undefined, 404);
+});
+
+// What the shell hands the loader on first entry: the catalogue row merged with the live head.
+const firstEntry = (row, head) => ({ ...row, visibility: row.mode, publishedRev: head.publishedRev });
+const countReads = (reads, suffix) => reads.filter((p) => p.endsWith(suffix)).length;
+
+test('first entry · a matching head reuses the overlapped base and index exactly once', async (t) => {
+  const { commit, claim, owner, visitor, reads, json } = await start(t);
+  await claim(world, owner, 0);
+  const { publishedRev } = await commit([add(publicWork('early_lamp', 2, 'lamp'))]);
+  const row = (await json('/worlds')).worlds.find((w) => w.slug === world);
+  assert.equal(row.publishedRev, publishedRev);
+  reads.length = 0;
+  const early = prefetchPublicScene(row, visitor);
+  assert.deepEqual([early.slug, early.publishedRev, early.templateId], [world, publishedRev, null]);
+  assert.deepEqual(reads, ['/art-desk/bases/lot.json', `${root}render-${publishedRev}.json`]);
+  const head = await loadWorldHead(world, visitor);
+  const target = firstEntry(row, head);
+  assert.equal(keepScenePrefetch(early, { ok: true, data: head }, target), true);
+  reads.length = 0;
+  const scene = await loadWorldScene(target, false, visitor, early);
+  assert.ok(reads.length > 0 && reads.every((p) => p.startsWith(root + 'block-')), reads.join());
+  assert.ok(scene.nodes.some((n) => n.id === 'early_lamp'));
+  reads.length = 0;
+  const plain = await loadWorldScene(target, false, visitor);
+  assert.deepEqual(plain.nodes, scene.nodes);
+  assert.equal(countReads(reads, `/render-${publishedRev}.json`), 1);
+  assert.equal(countReads(reads, '/lot.json'), 1);
+});
+
+test('first entry · a newer head, another template, world or tier discards the overlapped reads', async (t) => {
+  const { commit, claim, owner, visitor, reads, json } = await start(t);
+  await claim(world, owner, 0);
+  await commit([add(publicWork('early_lamp', 2, 'lamp'))]);
+  const row = (await json('/worlds')).worlds.find((w) => w.slug === world);
+  const early = prefetchPublicScene(row, visitor);
+  const { publishedRev } = await commit([add(publicWork('late_sign', 5, 'sign'))]);
+  const head = await loadWorldHead(world, visitor);
+  assert.equal(head.publishedRev, publishedRev);
+  const target = firstEntry(row, head);
+  assert.equal(keepScenePrefetch(early, { ok: true, data: head }, target), false);
+  reads.length = 0;
+  const scene = await loadWorldScene(target, false, visitor, early);
+  assert.equal(scene.publishedRev, publishedRev);
+  assert.equal(countReads(reads, `/render-${publishedRev}.json`), 1);
+  assert.equal(countReads(reads, '/lot.json'), 1);
+  assert.ok(scene.nodes.some((n) => n.id === 'late_sign'));
+  const same = { ...row, visibility: 'open' };
+  for (const changed of [{ template: { id: 'moon-bay@2' } }, { slug: 'other-tide' }]) {
+    reads.length = 0;
+    await loadWorldScene({ ...same, ...changed }, false, visitor, early).catch(() => {});
+    assert.equal(countReads(reads, '/lot.json') + countReads(reads, '/polite-coast.json'), 1, JSON.stringify(changed));
+  }
+  reads.length = 0;
+  await assert.rejects(loadWorldScene({ ...same, visibility: 'private' }, false, visitor, early), /World access required/);
+  assert.deepEqual(reads, []);
+});
+
+test('first entry · catalogue rows that are not plainly open and published start no request', () => {
+  let calls = 0;
+  const request = () => { calls++; throw new Error('must not fetch'); };
+  const open = { slug: world, mode: 'open', publishedRev: 3 };
+  for (const row of [undefined, null, { ...open, mode: 'private' }, { ...open, mode: 'team' }, { ...open, mode: undefined },
+    { slug: world, visibility: 'open', publishedRev: 3 }, { ...open, slug: 'Bad Slug' }, { ...open, slug: '../x' },
+    { ...open, publishedRev: 0 }, { ...open, publishedRev: '3' }, { ...open, publishedRev: 2.5 },
+    { ...open, visibility: 'team' }, { ...open, tier: 'private' }, { ...open, data_license_tier: 'private_strict' },
+    { ...open, data_license_tier: 'open_trainable', dataLicenseTier: 'private_strict' },
+    { ...open, publishedRev: undefined }, { ...open, publishedRev: 1 }]) {
+    assert.equal(prefetchPublicScene(row, request), null, JSON.stringify(row));
+  }
+  assert.equal(calls, 0);
+});
+
+test('first entry · only a successful, identical head keeps the prefetch', () => {
+  const early = { slug: 'moon-bay', publishedRev: 1, templateId: 'moon-bay@2' };
+  const target = { slug: 'moon-bay', visibility: 'open', publishedRev: 1, template: { id: 'moon-bay@2' } };
+  const head = { slug: 'moon-bay', publishedRev: 1, template: { id: 'moon-bay@2' } };
+  assert.equal(keepScenePrefetch(early, { ok: true, data: head }, target), true);
+  assert.equal(keepScenePrefetch(early, { ok: true, data: { world: head } }, target), true);
+  for (const [res, w] of [
+    [{ ok: false, status: 503, data: head }, target],
+    [{ ok: false, offline: true, data: null }, target],
+    [{ ok: true, notModified: true, data: null }, target],
+    [{ ok: true, data: { ...head, publishedRev: 2 } }, target],
+    [{ ok: true, data: { ...head, slug: 'polite-coast' } }, target],
+    [{ ok: true, data: { ...head, mode: 'team' } }, target],
+    [{ ok: true, data: { world: { ...head, visibility: 'private' } } }, target],
+    [{ ok: true, data: { world: head, mode: 'private' } }, target],
+    [{ ok: true, data: head }, { ...target, mode: 'private' }],
+    [{ ok: true, data: { ...head, template: { id: 'moon-bay@3' } } }, target],
+    [{ ok: true, data: { ...head, template: undefined } }, target],
+    [{ ok: true, data: head }, { ...target, visibility: 'private' }],
+    [{ ok: true, data: head }, { ...target, publishedRev: 2 }],
+    [{ ok: true, data: head }, null],
+  ]) assert.equal(keepScenePrefetch(early, res, w), false, JSON.stringify([res, w]));
+  assert.equal(keepScenePrefetch(null, { ok: true, data: head }, target), false);
+});
+
+test('first entry · a prefetched index that turned stale still follows the 410 retry, once', async () => {
+  const reads = [];
+  const files = {
+    '/art-desk/bases/lot.json': () => Response.json({ nodes: [{ id: 'n_ground', kind: 'ground' }] }),
+    [`${root}render-2.json`]: () => Response.json({ error: { details: { publishedRev: 3 } } }, { status: 410 }),
+    [`${root}render-3.json`]: () => Response.json({ format: 1, slug: world, publishedRev: 3, chunks: [] }),
+  };
+  const request = async (path, options) => {
+    assert.equal(options.credentials, 'omit');
+    reads.push(path);
+    return files[path]();
+  };
+  const early = prefetchPublicScene({ slug: world, mode: 'open', publishedRev: 2 }, request);
+  const scene = await loadWorldScene({ slug: world, visibility: 'open', publishedRev: 2 }, false, request, early);
+  assert.equal(scene.publishedRev, 3);
+  assert.deepEqual(reads, ['/art-desk/bases/lot.json', `${root}render-2.json`, `${root}render-3.json`]);
 });

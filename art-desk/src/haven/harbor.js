@@ -379,7 +379,11 @@ function cutGlass(T,geometry,params){
         If(dot(exit,exit).greaterThan(.5),()=>{
           ray.assign(exit);
           escaped.assign(1);
-        }).Else(()=>ray.assign(reflect(ray,normal)));
+        }).Else(()=>{
+          // Like the escape branch this writes state and returns no value.
+          // Returning the assignment promotes the entire If to a vec3.
+          ray.assign(reflect(ray,normal));
+        });
       });
     });
     // The world beyond the glass is sampled from the current eye. Keep

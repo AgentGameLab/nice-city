@@ -116,27 +116,6 @@ function plankHull(m) {
   }
 }
 
-// The cloth weave is fixed. Each sail owns its material, tint and
-// movement, but shares the immutable texels until the last owner leaves.
-const weaves=new WeakMap();
-function bindWeave(T,cloth) {
-  let pool=weaves.get(T);
-  if(!pool){
-    pool={map:canvasWeave(T),users:0};
-    weaves.set(T,pool);
-  }
-  pool.users++;
-  cloth.map=pool.map;
-  function release(){
-    cloth.removeEventListener('dispose',release);
-    if(--pool.users)return;
-    weaves.delete(T);
-    pool.map.dispose();
-  }
-  cloth.addEventListener('dispose',release);
-  return pool.map;
-}
-
 function deckGear(m) {
   const {box,beam,turn,rand}=m;
   for(const z of [-3.146,-1.521,1.511,2.881]) {
@@ -261,6 +240,27 @@ function canvasWeave(T) {
   tex.anisotropy=8;
   tex.needsUpdate=true;
   return tex;
+}
+
+// The cloth weave is fixed. Each sail owns its material, tint and
+// movement, but shares the immutable texels until the last owner leaves.
+const weaves=new WeakMap();
+function bindWeave(T,cloth) {
+  let pool=weaves.get(T);
+  if(!pool){
+    pool={map:canvasWeave(T),users:0};
+    weaves.set(T,pool);
+  }
+  pool.users++;
+  cloth.map=pool.map;
+  function release(){
+    cloth.removeEventListener('dispose',release);
+    if(--pool.users)return;
+    weaves.delete(T);
+    pool.map.dispose();
+  }
+  cloth.addEventListener('dispose',release);
+  return pool.map;
 }
 
 // Shared surface vertices let the cloth billow without face cracks. Hem and

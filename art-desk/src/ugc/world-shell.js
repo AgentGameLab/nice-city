@@ -8,6 +8,7 @@ import { msg } from './fluent.js';
 import { mountLiveMap, mapLabels } from './live-map.js';
 import { getLang, setLang, onLangChange, t, resolveText } from './i18n.js';
 import { safeFetchJson, whileSubmitting } from './request.js';
+import { conflictsWithPublicAccess } from './world-scene.js';
 import { openSocialPanel, takeSocialReturn, visitLink, milestoneList } from './social-panel.js';
 import { socialText, soloCredit } from './social-text.js';
 
@@ -264,8 +265,21 @@ function nextLang(lang) {
   return order[(idx + 1) % order.length];
 }
 
+/** Reuse a first-entry scene prefetch only when this head read succeeded and
+ * still names the same open world, template and revision the catalogue did. */
+export function keepScenePrefetch(early, headRes, world) {
+  const head = headRes?.ok && !headRes.notModified && headRes.data;
+  const live = head && typeof head === 'object' ? head.world || head : null;
+  const tpl = w => w?.template?.id ?? null;
+  return !!(early && live && world) && live.slug === early.slug && world.slug === early.slug
+    && live.publishedRev === early.publishedRev && world.publishedRev === early.publishedRev
+    && ![head, live, world].some(conflictsWithPublicAccess)
+    && tpl(live) === early.templateId && tpl(world) === early.templateId && world.visibility === 'open';
+}
+
 export function mountWorldShell({
   bootFeatures = null,
+  prefetchScene = null,
   mountEl = null,
   apiBase = '/api/v4',
   currentWorldSlug = 'polite-coast',
@@ -1541,6 +1555,7 @@ export function mountWorldShell({
 
   let epoch = 0;
   let refreshedAt = 0;
+  let early = null;
   async function refresh() {
     const current = ++epoch;
     const [, initial] = await Promise.all([refreshAuthAndFeatures(current), safeFetchJson(`${base}/worlds`)]);
@@ -1553,6 +1568,12 @@ export function mountWorldShell({
     if (current !== epoch) return;
     if (worldsRes.ok && Array.isArray(worldsRes.data?.worlds)) {
       worlds = worldsRes.data.worlds.map(normalizeWorld).filter(Boolean);
+      // First entry: overlap the loader's public reads with head.json, only
+      // after auth and features arrived and from the catalogue's own fields.
+      if (current === 1 && prefetchScene && authState.loaded && featureState.loaded && featureState.publicMode) {
+        early = prefetchScene(worldsRes.data.worlds.find((w) => w?.slug === activeSlug));
+        if (early) early.epoch = current;
+      }
     } else if (!authState.authenticated) {
       worlds = baseline.worlds;
     }
@@ -1608,8 +1629,10 @@ export function mountWorldShell({
     if (welcomeOpen) renderWelcomeModal();
     const activeInDrawer = typeof document !== 'undefined' && $drawer.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
     if (drawerOpen && dataChanged && !activeInDrawer && !$drawerBody.querySelector('[aria-busy="true"]')) renderDrawerBody();
-    return { ...world, ...headRes.data?.world,
+    const result = { ...world, ...headRes.data?.world,
       publishedRev: headRes.data?.publishedRev ?? headRes.data?.world?.publishedRev ?? headData?.publishedRev ?? world.publishedRev };
+    if (early && !keepScenePrefetch(early, headRes, result)) early = null;
+    return result;
   }
 
   async function recordConsent({ worldSlug, mode }) {
@@ -2568,6 +2591,12 @@ export function mountWorldShell({
     updateOnlineAgents,
     getAuthState: () => ({ ...authState }),
     getFeatureState: () => ({ ...featureState }),
+    // One use. A later refresh (new epoch) or a mismatched head drops it.
+    takeScenePrefetch() {
+      const taken = early;
+      early = null;
+      return taken?.epoch === epoch ? taken : null;
+    },
     getClaimedParcels: () => (Array.isArray(headData?.claimedParcels) ? headData.claimedParcels : []),
     setLang,
     getLang,

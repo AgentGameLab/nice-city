@@ -10,6 +10,10 @@ import {
   vec3, float, color, dot, pow, smoothstep, saturate, max,
 } from 'three/tsl';
 
+// Only the lighting expression is shared. A fresh expression has a new
+// TSL cache key even when it generates byte-identical shader code.
+const lightExpressions = [];
+
 export function createStylizedCharMaterial({
   roughness = 0.48,
   metalness = 0.02,
@@ -53,13 +57,25 @@ export function createStylizedCharMaterial({
     }
     const mat = new MatClass(opts);
 
+    const rimPower = roughness > 0.6 ? 3.8 : 3.0;
+    const key = [rimPower, rimStrength, rimColor, sssWarmth, sssColor, bounceWarmth, bounceColor,
+      sunDir[0], sunDir[1], sunDir[2]];
+    // Mutable inputs can change between calls even with identical identity.
+    const reusable = key.every(v => typeof v === 'string' || Number.isFinite(v));
+    if (reusable) {
+      const previous = lightExpressions.find(entry => key.every((v, i) => v === entry.key[i]));
+      if (previous) {
+        mat.emissiveNode = previous.node;
+        return mat;
+      }
+    }
+
     const nWorld = normalWorld.normalize();
     const viewDir = cameraPosition.sub(positionWorld).normalize();
     const lDir = vec3(sunDir[0], sunDir[1], sunDir[2]).normalize();
 
     // 2. Soft Fresnel Rim (grazing highlight scaled by smoothness so matte cotton never glows chalky)
     const ndotv = saturate(dot(nWorld, viewDir));
-    const rimPower = roughness > 0.6 ? 3.8 : 3.0;
     const rim = pow(float(1.0).sub(ndotv), float(rimPower)).mul(float(rimStrength));
     const rimContrib = color(rimColor).mul(rim);
 
@@ -77,6 +93,10 @@ export function createStylizedCharMaterial({
     const bounceContrib = color(bounceColor).mul(downFacing.mul(shadowSide).mul(float(bounceWarmth)));
 
     mat.emissiveNode = rimContrib.add(sssContrib).add(bounceContrib);
+    if (reusable) {
+      if (lightExpressions.length === 8) lightExpressions.shift();
+      lightExpressions.push({ key, node: mat.emissiveNode });
+    }
     return mat;
   } catch {
     const fallback = {
