@@ -1,5 +1,6 @@
 // One sampler set per scanned surface. All construction UVs are in metres.
 // No user-supplied URLs, material programs or repeat factors.
+import { surfaceMips } from './surface-mips.js';
 const registry = new Map();
 const tiles = Object.freeze({
   wood:[2.9,1.45,.32], plank:[2.5,1.7,.44], stone:[3.3,2.7,.88],
@@ -7,12 +8,50 @@ const tiles = Object.freeze({
   cobble:[2.85,2.85,.76], rock:[5,5,1.15], ground:[3,3,.72],
 });
 
+// A coarse mip of the same tile is available synchronously, even on a
+// throttled connection. Diffuse uses the tile's mean chroma and 4-bit luma.
+// Use a flat tangent normal until the full map arrives, never the black
+// default texel (which would tilt the normal away from the sun).
+function firstMip(name,slot){
+  const [mipEdge,r,g,b,rough,low,step,data]=surfaceMips[name];
+  const canvas=document.createElement('canvas');
+  const size=slot==='diff'?mipEdge:1;
+  canvas.width=canvas.height=size;
+  const ctx=canvas.getContext?.('2d');
+  if(!ctx)return null;
+  const image=ctx.createImageData(size,size);
+  if(slot==='diff'){
+    const packed=atob(data), mean=(r+2*g+b)/4;
+    for(let i=0;i<size*size;i++){
+      const q=(packed.charCodeAt(i>>1)>>((i&1)*4))&15;
+      const gain=(low+step*q)/mean;
+      image.data[4*i]=r*gain;
+      image.data[4*i+1]=g*gain;
+      image.data[4*i+2]=b*gain;
+      image.data[4*i+3]=255;
+    }
+  }else{
+    image.data.set(slot==='nor_gl'?[128,128,255,255]:[rough,rough,rough,255]);
+  }
+  ctx.putImageData(image,0,0);
+  return canvas;
+}
+
 export function scanned(THREE, name) {
   if (registry.has(name)) return registry.get(name);
   if (!Object.hasOwn(tiles,name)) return {};
   const [w,h,strength]=tiles[name];
   const mapOf=(slot)=>{
-    const texture=new THREE.TextureLoader().load('/art-desk/assets/showcase/haven/'+name+'-'+slot+'.jpg');
+    const texture=new THREE.TextureLoader().load('/art-desk/assets/showcase/haven/'+name+'-'+slot+'.jpg',full=>{
+      // The loader has set the image and bumped its version. Release the
+      // small GPU allocation so r186 binds the new dimensions on next use.
+      // Keep the same texture object for material and TSL consumers.
+      full.dispose();
+    });
+    if(!texture.image && typeof document!=='undefined'){
+      const mip=firstMip(name,slot);
+      if(mip){texture.image=mip;texture.needsUpdate=true;}
+    }
     if (slot==='diff') texture.colorSpace=THREE.SRGBColorSpace;
     texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
     texture.repeat.set(1/w,1/h);
