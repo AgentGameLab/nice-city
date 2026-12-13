@@ -2,6 +2,7 @@ import { workshopMesh, BOTH, TAU } from './architecture-mesh.js';
 
 const bronze='#9f7444', hemp='#ab8b59';
 const stations=46, draft=.47, mast=.56;
+const jibSheetBend=[.354,1.914,1.239];
 const breadth=t=>.063+1.477*Math.pow(Math.max(0,1-Math.abs(t)**1.86),.81)*(1-.074*t);
 // Rising sheer, raked stem and stern. The bottom remains immersed along its
 // length. Every strake, the deck and the inside of the rail share stations.
@@ -189,12 +190,26 @@ function rig(m) {
   }
   beam('wood',.983,[0,2.321,mast],[-.699,2.389,-3.546],.095,.105,.016);
   beam('wood',1.092,[0,5.673,mast],[-.209,6.472,-1.763],.09,.105,.014);
-  beam('pottery',hemp,[0,6.547,mast],[0,2.189,4.523],.029);
+  const stem=hullPoint(.992,1,11,true);
+  beam('pottery',hemp,[0,6.547,mast],stem,.029);
   beam('pottery',hemp,[0,6.532,mast],canvasPoint(false,1,0),.021);
   beam('pottery',hemp,[.02,6.381,mast],canvasPoint(true,0,0),.026);
-  beam('pottery',hemp,canvasPoint(true,1,1),[0,2.146,4.51],.029);
-  beam('pottery',hemp,canvasPoint(true,0,1),[.757,1.56,1.518],.024);
-  beam('pottery',hemp,[-.697,2.392,-3.515],[0,2.008,-4.42],.024);
+  beam('pottery',hemp,canvasPoint(true,1,1),stem,.029);
+  // The jib sheet belays to the forward thwart. Its load bends the
+  // free span but never lifts the cleat or the two turns at the foot.
+  const pin=[.757,1.331,1.518];
+  box('wood',.61,.757,1.286,1.518,.067,.104,.076,.012);
+  box('brass',bronze,...pin,.169,.037,.046);
+  beam('pottery',hemp,canvasPoint(true,0,1),jibSheetBend,.027);
+  beam('pottery',hemp,jibSheetBend,pin,.027);
+  beam('pottery',hemp,[.7,1.308,1.518],[.812,1.354,1.518],.023);
+  beam('pottery',hemp,[-.697,2.392,-3.515],hullPoint(-.977,-1,11,true),.024);
+  // Lash the two outer corners to the gaff and boom, with a short
+  // outhaul down to the end of the boom. All topsides swing together.
+  const clew=canvasPoint(false,1,1);
+  beam('pottery',hemp,clew,[-.63,2.378,-3.242],.038);
+  beam('pottery',hemp,clew,[-.697,2.39,-3.511],.031);
+  beam('pottery',hemp,canvasPoint(false,1,0),[-.199,6.412,-1.618],.035);
   for(let i=0;i<=6;i++) {
     const p=canvasPoint(false,0,i/6);
     beam('pottery',hemp,p,[0,p[1],mast],.026);
@@ -241,7 +256,9 @@ function runningRigging(T,hull) {
     for(let i=0;i<p.count;i++) {
       const z=p.getZ(i)-mast;
       const w=T.MathUtils.smoothstep(p.getY(i),2.077,2.271)*(1-T.MathUtils.smoothstep(z,.77,3.24));
-      if(w>0)points.push({i,x:p.getX(i),z,w,nx:n.getX(i),nz:n.getZ(i)});
+      const sheet=mesh.name==='boat-pottery'&&Math.abs(p.getY(i)-jibSheetBend[1])<.02&&
+        Math.abs(p.getX(i)-jibSheetBend[0])<.02&&Math.abs(p.getZ(i)-jibSheetBend[2])<.02;
+      if(w>0||sheet)points.push({i,x:p.getX(i),z,w:sheet?.48:w,nx:n.getX(i),nz:n.getZ(i)});
     }
     if(points.length)batches.push({p,n,points});
   }
@@ -262,20 +279,29 @@ function sails(T,h,surface,hull) {
   const xyz=[],uv=[],colors=[],index=[],weight=[],phase=[],seams=[];
   const edge=new T.Color(h.tint).toArray();
   const steps=34,rows=43;
+  // Share one vertex across neighbouring panels. The dyed border has a
+  // second colour at the same knot, but moves with the rest of the cloth.
+  const panel=[],border=[],jointOf=[];
   const leech=[],belly=[],gores=[];
   for(const fore of [false,true]) {
     for(let i=0;i<steps;i++) for(let j=0;j<rows;j++) {
-      const start=xyz.length/3;
+      const corners=[];
       const trim=fore?j===rows-2:i===steps-2||j===rows-2;
       const stripe=trim?edge:fore?[.918,.832,.658]:[1,.892,.721];
       for(const [a,b] of [[0,0],[1,0],[1,1],[0,1]]) {
+        const joint=((fore?rows+1:0)+j+b)*(steps+1)+i+a;
+        const group=trim?border:panel;
+        const k=group[joint]??weight.length;
+        corners.push(k);
+        if(group[joint]!==undefined)continue;
+        group[joint]=k;
+        jointOf.push(joint);
+        (seams[joint]??=[]).push(k);
         const u=(i+a)/steps,v=(j+b)/rows,p=canvasPoint(fore,u,v);
         const flutter=Math.sin(Math.PI*u)*(.37+.63*Math.sin(Math.PI*v));
         const shade=(.78+.204*flutter+.057*Math.sin(8*u-3*v))*(1-.061*Math.pow(Math.cos(23*u+1.5*v),8));
         xyz.push(...p);
         uv.push(u*3,v*3.5);
-        const joint=((fore?rows+1:0)+j+b)*(steps+1)+i+a;
-        (seams[joint]??=[]).push(weight.length);
         colors.push(...stripe.map(x=>x*shade));
         weight.push(flutter*(fore?.214:.271));
         // Knots move with their own spar and have no free flutter.
@@ -287,7 +313,8 @@ function sails(T,h,surface,hull) {
         gores.push((fore?.82:1)*Math.sin(Math.PI*v)**.84*(.39+.61*Math.sin(Math.PI*u)));
         phase.push(3*u+4*v+.34*Math.sin(7*v-u)+(fore?1.75:0));
       }
-      index.push(start,start+1,start+2,start,start+2,start+3);
+      const [a,b,c,d]=corners;
+      index.push(a,b,c,a,c,d);
     }
   }
   const g=new T.BufferGeometry();
@@ -295,15 +322,43 @@ function sails(T,h,surface,hull) {
   g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   g.setIndex(index);
+  // Preserve the fabric shading across the contrasting trim. Each panel
+  // contributes one unit normal at each of its four corners. Both triangles
+  // contribute on the diagonal. Round face sums at buffer precision.
+  const normals=new T.Float32BufferAttribute(new Float32Array(xyz.length),3);
+  g.setAttribute('normal',normals);
+  const sums=new Float64Array(seams.length*3);
+  const ab=new T.Vector3(),cb=new T.Vector3(),diagonal=new T.Vector3();
+  const fr=Math.fround;
+  function triangle(a,b,c){
+    const p=g.attributes.position.array;
+    a*=3;b*=3;c*=3;
+    ab.set(p[a]-p[b],p[a+1]-p[b+1],p[a+2]-p[b+2]);
+    return cb.set(p[c]-p[b],p[c+1]-p[b+1],p[c+2]-p[b+2]).cross(ab);
+  }
+  function add(k,n){
+    const i=jointOf[k]*3;
+    const x=fr(n.x),y=fr(n.y),z=fr(n.z);
+    const scale=1/(Math.sqrt(x*x+y*y+z*z)||1);
+    sums[i]+=fr(x*scale);sums[i+1]+=fr(y*scale);sums[i+2]+=fr(z*scale);
+  }
   const smooth=()=>{
-    g.computeVertexNormals();
-    const n=g.attributes.normal;
-    for(const same of seams) {
-      let x=0,y=0,z=0;
-      for(const k of same) {x+=n.getX(k);y+=n.getY(k);z+=n.getZ(k);}
-      const r=1/Math.hypot(x,y,z);
-      for(const k of same) n.setXYZ(k,x*r,y*r,z*r);
+    sums.fill(0);
+    for(let i=0;i<index.length;i+=6){
+      const a=index[i],b=index[i+1],c=index[i+2],d=index[i+5];
+      const first=triangle(a,b,c);
+      diagonal.set(fr(first.x),fr(first.y),fr(first.z));
+      add(b,first);
+      const second=triangle(a,c,d);
+      diagonal.add(second);
+      add(a,diagonal);add(c,diagonal);add(d,second);
     }
+    for(let j=0;j<seams.length;j++){
+      const i=j*3,x=sums[i],y=sums[i+1],z=sums[i+2];
+      const r=1/Math.hypot(x,y,z);
+      for(const k of seams[j])normals.setXYZ(k,x*r,y*r,z*r);
+    }
+    normals.needsUpdate=true;
   };
   smooth();
   const cloth=surface('wall',{color:'#fff4e1',vertexColors:true,roughness:1}).clone();
@@ -333,7 +388,7 @@ function sails(T,h,surface,hull) {
       const i=same[0];
       // A light headsail fills first. The heavier main filters the high
       // frequencies of the same gust and loses tension in the wake.
-      const jib=i>=p.count/2;
+      const jib=jointOf[i]>=(rows+1)*(steps+1);
       const clock=jib?t:t-.36,fold=phase[i],u=uv[i*2]/3,v=uv[i*2+1]/3.5;
       const curl=jib?7.53*t+v*12.31-u*4.53:4.37*t-v*7.71-u*9.35;
       const gust=.74*Math.sin(1.37*clock+fold*.54)+.26*Math.sin((jib?3.92:2.37)*t+fold*1.83);
@@ -380,18 +435,19 @@ function wash(T) {
   const xyz=[],rgba=[],uv=[],index=[],nodes=[];
   const samples=96;
   for(const s of BOTH) for(let row=0;row<4;row++) {
-    const first=nodes.length;
+    const first=xyz.length/3;
     for(let j=0;j<=samples;j++) {
       const t=2*j/samples-1;
       const taper=Math.max(.024,1-Math.abs(t)**4);
+      const width=breadth(t),spread=Math.sqrt(taper);
+      nodes.push({s,row,q:1.7*row+8*t+2.37*s,t,width,spread,
+        lift:.115*Math.abs(t)**3.45,fade:Math.pow(taper,.25)});
       for(let k=0;k<3;k++) {
         const radius=row===0?[-.16,.039,.27][k]:[-.052,.036,.083][k]+(row-1)*.096;
-        const x=s*(breadth(t)*.807+radius*Math.sqrt(taper)),z=t*3.762;
-        const q=1.7*row+8*t+2.37*s;
+        const x=s*(width*.807+radius*spread),z=t*3.762;
         xyz.push(x,.011,z);
         uv.push(x,z);
         rgba.push(...(row===0?[.002,.009,.008]:row===2?[.051,.173,.147]:[.434,.56,.528]),0);
-        nodes.push({x,s,row,q,k,taper,t});
         if(j&&k) {
           const d=first+j*3+k;
           if(s>0) index.push(d-4,d-1,d,d-4,d,d-3);
@@ -408,24 +464,30 @@ function wash(T) {
   g.computeVertexNormals();
   const mesh=new T.Mesh(g,new T.MeshBasicMaterial({transparent:true,depthWrite:false,vertexColors:true}));
   mesh.name='boat-wash';
-  function lap(t,level,heave,heel,pitch) {
+  function lap(t,heave,heel,pitch) {
     const {position,color}=g.attributes;
-    mesh.position.y=level;
-    for(let i=0;i<nodes.length;i++) {
-      const {x,s,row,q,k,taper,t:u}=nodes[i];
+    // Three vertices cross the same ripple. Only the crest has opacity.
+    for(let j=0;j<nodes.length;j++) {
+      const i=j*3;
+      const {s,row,q,t:u,spread,width,lift,fade}=nodes[j];
       const swell=Math.sin(1.62*t+q*2.27)+.51*Math.sin(2.82*t+5.41*q);
       const foam=Math.sin(q*13.07-t*2.04)+.55*Math.cos(q*22.34+t*1.41);
-      const immersion=-heave-heel*x+pitch*u*3.762-.115*Math.abs(u)**3.45;
-      const line=breadth(u)*(immersion<0?.47:.406)*immersion;
-      const offset=(.013+row*.018)*swell+(.009+row*.016)*foam+line;
-      position.setX(i,x+s*offset*Math.sqrt(taper));
-      position.setY(i,.013+(k===1?.012:0)+.009*swell+.006*foam);
+      let depth;
+      for(let k=0;k<3;k++){
+        const x=xyz[(i+k)*3];
+        const immersion=-heave-heel*x+pitch*u*3.762-lift;
+        if(k===1)depth=immersion;
+        const line=width*(immersion<0?.47:.406)*immersion;
+        const offset=(.013+row*.018)*swell+(.009+row*.016)*foam+line;
+        position.setX(i+k,x+s*offset*spread);
+        position.setY(i+k,.013+(k===1?.012:0)+.009*swell+.006*foam);
+      }
       const crest=Math.max(0,.28+.21*swell+.363*foam);
-      const breaking=Math.max(0,immersion*4.1+.18*swell);
+      const breaking=Math.max(0,depth*4.1+.18*swell);
       const froth=crest*(.31-.064*row+breaking*.51);
       const gap=Math.max(0,.47+.86*Math.sin(q*3.51+t*2.45)+.42*Math.cos(2.29*q-t*.791));
       const bright=row===0?.31-.091*foam:froth*gap*(.52+.28*swell);
-      color.setW(i,k===1?Math.min(.818,bright)*Math.pow(taper,.25):0);
+      color.setW(i+1,Math.min(.818,bright)*fade);
     }
     position.needsUpdate=true;
     color.needsUpdate=true;
@@ -528,15 +590,19 @@ export function buildBoat(T,h,surface) {
   root.userData.lights=m.lights;
   const phase=m.rand(0,TAU);
   let level=draft,heave=0,heel=0,seconds=0;
-  function place() {
+  function place(motion=true) {
     hull.position.y=level-draft+heave;
     line.follow(hull);
     wet?.(level);
-    water.lap(seconds,level,heave,heel,hull.rotation.x);
+    // Tide changes translate the wash, while only the hull motion
+    // changes its profile. The rope and the wet line use both.
+    water.mesh.position.y=level;
+    if(motion)water.lap(seconds,heave,heel,hull.rotation.x);
   }
   root.userData.waterline=y=>{
-    if(Number.isFinite(y)) level=y;
-    place();
+    if(!Number.isFinite(y)||level===y)return;
+    level=y;
+    place(false);
   };
   root.userData.havenTick=t=>{
     seconds=t+phase;

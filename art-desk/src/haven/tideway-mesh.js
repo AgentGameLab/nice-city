@@ -152,12 +152,12 @@ function lantern(m,x,y,z,style='quay') {
     hood?[[.347,.169],[.375,.223],[.421,.124],[.469,.083],[.511,.019]]:
     oil?[[.317,.087],[.34,.184],[.374,.129],[.415,.068],[.507,.027]]:
     [[.341,.106],[.359,.148],[.381,.148],[.458,.061],[.507,.034]];
-  turn('brass',metal,x,y,z,cover,cabin?39:oil?32:26,.171*x,true,true);
+  turn('brass',metal,x,y,z,cover,cabin||hood?39:oil?32:30,.171*x,true,true);
   const heat=.84+.18*Math.sin(x*4.37+y*9.37+z*7.21);
   const wick=hood?.239:oil?.224:.178;
   turn('lit',tone.map(v=>v*heat),x,y,z,[[.088,r*.768,.11],[.133,r,.35],
     [wick,r*(oil?.92:1),1.16],[.291,r*(hood?1.133:.77),hood?.87:.46],
-    [.357,r*.61,.12]],oil?24:cabin?24:16,0,false,true);
+    [.357,r*.61,.12]],oil||cabin?24:hood?21:16,0,false,true);
   if(cabin||hood) turn('brass',dark,x,y,z,[[.263,r*1.168],[.277,r*1.174]],12,0,false);
   for(let j=0;j<4;j++){
     const a=j*TAU/4+(cabin?.41:0),dx=r*Math.cos(a),dz=r*Math.sin(a);

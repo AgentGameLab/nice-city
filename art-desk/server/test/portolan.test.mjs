@@ -47,7 +47,16 @@ test('the firebox encloses its socket and exposes only one emitting boundary to 
   const probe=new T.Raycaster(new T.Vector3(2,.73,1.081),new T.Vector3(1,0,0),0,2);
   const hits=probe.intersectObject(ember);
   assert.equal(hits.length,2);
-  assert.ok(Math.abs(hits[1].distance-hits[0].distance-.49)<.0001);
+  // The integration bounds in the shader must match the gas volume.
+  // The brass finials (including their backs) must be in front of it.
+  assert.ok(Math.abs(hits[0].point.x-(3.09-.047))<.0001);
+  assert.ok(Math.abs(hits[1].point.x-(3.09+.245))<.0001);
+  const brass=root.getObjectByName('lodge-brass');
+  for(const sign of [-1,1]){
+    const ray=new T.Raycaster(new T.Vector3(2,.486,1.135+sign*.336),new T.Vector3(1,0,0),0,2);
+    const knob=ray.intersectObject(brass)[0];
+    assert.ok(knob && knob.point.x+.084<hits[0].point.x);
+  }
   const lightAt=t=>{
     root.userData.react(null,null,t);
     return socket.intensity;

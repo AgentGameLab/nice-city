@@ -449,7 +449,7 @@ export function buildRelic(T,h,surface) {
     return m.finish();
   }
   turn('grit',.85,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],74,0,'foot',true);
-  turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],81,0,true,true);
+  turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],81,0,'lip',true);
   turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],52,0,'lip',true);
   // Both axles bottom out in the central flanged bearing, clear of the
   // swept rim. The onyx point seats below the moving leaf pivots.
@@ -505,7 +505,7 @@ export function buildRelic(T,h,surface) {
   const gears=root.children.find(c=>c.name==='relic-brass');
   burnish(T,gears);
   for(let j=0;j<3;j++) {
-    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,6,65),
+    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,5,79),
       new T.MeshStandardMaterial({color:j===1?bronze:gilt,roughness:.285,metalness:.79}));
     ring.position.y=1.395;
     ring.rotation.y=j*TAU/6;

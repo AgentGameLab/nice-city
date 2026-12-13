@@ -104,7 +104,7 @@ export function lightFirebox(T,root) {
       if(blue<.5 || entry.x<0.){return vec3f(1.);}
       let d=normalize(entry-eye);
       let origin=entry-vec3f(3.09,.702,1.135);
-      let exit=(select(-1.,1.,d.x>0.)*vec3f(.245,0.,0.)+
+      let exit=(vec3f(select(-.047,.245,d.x>0.),0.,0.)+
         vec3f(0.,select(-.495,.403,d.y>0.),0.)+
         select(-1.,1.,d.z>0.)*vec3f(0.,0.,.536)-origin)/(d+vec3f(.000001));
       let bounds=max(.0,min(exit.x,min(exit.y,exit.z)));
@@ -158,7 +158,7 @@ export function lightFirebox(T,root) {
         let intake=smoothstep(-.126,-.032,h+.03*roll+.038*plume);
         let cinders=smoothstep(-.45,.35,plume+curl*.63+sin(p.z*49.+p.x*31.)*.76);
         let gate=fuel*intake*mix(.079+.67*cinders,1.,smoothstep(-.068,.059,h))*(1.-smoothstep(.55,.68,h))*
-          smoothstep(-.082-.053*rise,-.019-.047*rise,p.x)*(1.-smoothstep(.178,.24,p.x));
+          smoothstep(-.041,.007-.038*rise,p.x)*(1.-smoothstep(.178,.24,p.x));
         let heat=smoothstep(.00,.58,front+.143-.28*h+.13*sheet);
         let fire=mix(vec3f(1.42,.122,.005),vec3f(9.14,3.78,.637),heat);
         let ash=vec3f(.41,.031,.002)*cinders*smoothstep(.04,.17,-h+plume*.103+.038)

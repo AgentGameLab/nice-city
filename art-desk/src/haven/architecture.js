@@ -36,11 +36,13 @@ function roof(m,w,d,eave,ridge,lodge) {
         return;
       }
       const r=Math.min(.72,(ridge-eave)*.17);
-      const circle=Array.from({length:24},(_,i)=>[r*Math.cos(i*TAU/24),cy+r*Math.sin(i*TAU/24),.31]);
-      for(let j=0;j<24;j++) face('window','#c17f48',[[0,cy,.31],circle[j],circle[(j+1)%24]],
-        [.96,.3+.137*Math.sin(j),.3+.137*Math.sin(j+1)]);
-      m.arch('wood',.77,0,cy,.271,r,r,.11,.25,24,0,TAU);
-      m.arch('brass','#c28d53',0,cy,.352,r*.82,r*.82,.035,.056,20,0,TAU);
+      const divisions=48;
+      const circle=Array.from({length:divisions},(_,i)=>[r*Math.cos(i*TAU/divisions),cy+r*Math.sin(i*TAU/divisions),.31]);
+      const shade=i=>.3+.137*Math.sin(i*TAU*4/divisions);
+      for(let j=0;j<divisions;j++) face('window','#c17f48',[[0,cy,.31],circle[j],circle[(j+1)%divisions]],
+        [.96,shade(j),shade(j+1)]);
+      m.arch('wood',.77,0,cy,.271,r,r,.11,.25,divisions,0,TAU);
+      m.arch('brass','#c28d53',0,cy,.352,r*.82,r*.82,.035,.056,divisions,0,TAU);
       for (let i=0;i<6;i++) {
         const dx=r*Math.cos(i*TAU/6),dy=r*Math.sin(i*TAU/6);
         beam('wood',.7,[0,cy,.34],[dx,cy+dy,.34],.055,.07);

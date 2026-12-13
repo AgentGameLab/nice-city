@@ -839,8 +839,8 @@ function hearth(m) {
     const section=(k,i)=>{
       const a=i*TAU/sides,u=(k+(k===knots||!k?0:.185*Math.sin(4.73*k+3*a+j)))/knots;
       const broken=Math.sin(3*a+.7*j)+.54*Math.cos(6*a+j*.671);
-      const x=u*(cross?.694:.918)-(cross?.33:.464)+.026*broken*(.19+.77*(2*u-1)**6)
-        +(.054*Math.sin(5*a+seam)-.024*Math.cos(2*a+seam))*(u**8-(1-u)**6);
+      const x=u*(cross?.694:.918)-(cross?.33:.464)+.008*broken*(.19+.77*(2*u-1)**6)
+        +(.009*Math.sin(5*a+seam)-.006*Math.cos(2*a+seam))*(u**8-(1-u)**6);
       const b=barkAngle(a,u);
       const knot=Math.exp(-((u-.213-.131*j)**2)*116)*Math.max(0,Math.cos(a-seam))**6;
       const split=Math.max(0,Math.sin(a*2.0+seam+.142*Math.cos(u*11+j)))**18;
@@ -879,7 +879,16 @@ function hearth(m) {
     }
     for(const k of [0,knots]) {
       const ring=Array.from({length:sides},(_,i)=>section(k,i));
-      face('pottery','#37271e',k?ring.reverse():ring);
+      // Burnt end grain. Keep the black core inside the uneven rim,
+      // without triangles spanning the entire width of a split.
+      if(k)ring.reverse();
+      const centre=ring.reduce((p,a)=>p.map((v,i)=>v+a[i]/sides),[0,0,0]);
+      centre[0]+=k?-.006:.006;
+      for(let i=0;i<sides;i++){
+        const p=ring[i],q=ring[(i+1)%sides];
+        const c=(i+5*j)%7===0?.16:.68+.3*Math.cos(2.17*i+seam);
+        face('pottery','#493329',[centre,p,q],[.34,c,1.24*c]);
+      }
     }
   }
   for(let j=0;j<57;j++) {
@@ -891,7 +900,9 @@ function hearth(m) {
   }
   // White vertices mark the integration domain. Sparks use a low blue channel
   // and move independently in the same dynamic draw.
-  box('ember',1,0,.656,.31,1.072,.898,.49);
+  // Contain the luminous volume behind the front iron and its knobs.
+  // The front plane sits in the gap between the first pair of logs.
+  box('ember',1,0,.656,.211,1.072,.898,.292);
   for(let j=1;j<=13;j++) {
     const x=.34*Math.cos(j*4.17),z=.364+.11*Math.sin(j*6.76);
     m.flicker(.476,j*.618,()=>{

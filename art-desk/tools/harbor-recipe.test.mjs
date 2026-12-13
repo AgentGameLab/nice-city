@@ -44,6 +44,43 @@ test('second-edition furniture is portable and does not rewrite legacy poses or 
   assert.deepEqual(dressFurniture(next),dressFurniture(harborLots()));
 });
 
+test('cutter shares its sail panels, keeps trim continuous and only rebuilds wash in motion',()=>{
+  const root=buildBoat(T,{kind:'boat',seed:8,tint:'#394841'},surface);
+  const {havenTick,waterline}=root.userData;
+  const wash=root.getObjectByName('boat-wash'),rope=root.getObjectByName('boat-painter');
+  const {position,color}=wash.geometry.attributes;
+  const sail=root.getObjectByName('boat-linen').geometry;
+  assert.ok(sail.attributes.position.count<sail.index.count/4);
+  const {position:p,normal:n}=sail.attributes;
+  for(const t of [.27,1.42,12.315]){
+    const before=position.version;
+    havenTick(t);
+    assert.equal(position.version,before+1);
+    const generation=color.version;
+    waterline(1.21);
+    const tied=rope.geometry.attributes.position.version;
+    waterline(1.21);
+    assert.equal(rope.geometry.attributes.position.version,tied);
+    waterline(-.4);
+    assert.equal(wash.position.y,-.4);
+    assert.equal(rope.geometry.attributes.position.version,tied+1);
+    assert.equal(position.version,before+1);
+    assert.equal(color.version,generation);
+    assert.ok(rope.geometry.boundingSphere.radius>0);
+    const seams=new Map();
+    for(let i=0;i<p.count;i++){
+      const uv=sail.attributes.uv;
+      const face=i<sail.index.getX(sail.index.count/2)?0:1;
+      const key=[face,uv.getX(i),uv.getY(i)].join('/');
+      const values=[p.getX(i),p.getY(i),p.getZ(i),n.getX(i),n.getY(i),n.getZ(i)];
+      if(seams.has(key))assert.deepEqual(values,seams.get(key));
+      else seams.set(key,values);
+      assert.ok(Math.abs(Math.hypot(...values.slice(3))-1)<1e-5);
+    }
+    assert.ok(seams.size<p.count);
+  }
+});
+
 test('public finishes are capabilities, never network or local file paths',()=>{
   const ops=dressFurniture(harborLots()).get('p_0_1').ops;
   for(const [id,finish] of [['bay_lantern','wick'],['bay_bench','wood']]){
