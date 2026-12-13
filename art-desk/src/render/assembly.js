@@ -38,6 +38,17 @@ function surface(T, part, level, finish, refinement) {
     // Reinvest those zero-area faces in the curved outline where the
     // replacement divides exactly. Every submitted LOD keeps its cost.
     const pairs=2*(points.length-1);
+    if(chosen?.open){
+      const g=new T.LatheGeometry(points,slices);
+      const ids=g.index.array, kept=[];
+      for(let i=0;i<ids.length;i+=3){
+        const sector=i/3%pairs;
+        if((!sector&&points[0].x===0)||(sector===pairs-1&&points.at(-1).x===0))continue;
+        kept.push(ids[i],ids[i+1],ids[i+2]);
+      }
+      g.setIndex(kept);
+      return g;
+    }
     const refined=slices*pairs/(pairs-2);
     if(points.length>2&&slices>=18&&points[0].x===0&&points.at(-1).x===0
       && Number.isInteger(refined)&&refined<=96) {
@@ -88,30 +99,51 @@ function surface(T, part, level, finish, refinement) {
   return g;
 }
 
-// Reallocate only within an assembly's prepaid near mesh. One less side
-// on a fine wire pays for a smoother chimney. Copies count at both ends.
-// Distant silhouettes, contact points, LOD billing and proxies stay intact.
+// The carrying wire has a very small projected radius. Keep all its
+// control points, and redistribute sides only inside the same near mesh.
+// The first extra ring goes to the diffuser. Use any triangles left
+// over for round metal collars and for the edges of the shade.
 function refineWicks(pack){
   const chosen=new Map();
   let credit=0;
   for(const p of pack.parts){
     if(p.form!=='rail'||p.radius>.009||p.segments<6)continue;
-    chosen.set(p,{sides:p.segments-1});
-    credit+=2*(p.points.length-1)*p.copies.length;
+    chosen.set(p,{sides:p.segments-2});
+    credit+=4*(p.points.length-1)*p.copies.length;
   }
-  let spent=0;
+  let lit=false;
   for(const p of pack.parts){
     if(p.form!=='lathe'||pack.materials[p.slot].finish!=='wick'||p.points.length<4||
        p.points.some(([r,h],i)=>r<=0||i>0&&h<=p.points[i-1][1]))continue;
     const fee=2*p.segments*p.copies.length;
+    if(credit<fee)continue;
     const intervals=p.points.slice(1).map(([x,y],i)=>[i,Math.hypot(x-p.points[i][0],y-p.points[i][1])]);
-    const n=Math.min(intervals.length,Math.floor((credit-spent)/fee));
-    if(n<1)continue;
-    const insert=new Set(intervals.sort((a,b)=>b[1]-a[1]).slice(0,n).map(v=>v[0]));
+    const insert=new Set([intervals.sort((a,b)=>b[1]-a[1])[0][0]]);
     chosen.set(p,{insert,sides:p.segments});
-    spent+=fee*n;
+    credit-=fee;
+    lit=true;
   }
-  return spent?chosen:null;
+  if(!lit)return null;
+  const collars=pack.parts.filter(p=>p.form==='lathe'&&pack.materials[p.slot].metalness>=.55&&p.segments<28);
+  for(const p of collars){
+    const open=Number(p.points[0][0]===0)+Number(p.points.at(-1)[0]===0);
+    const price=(2*(p.points.length-1)-open)*p.copies.length;
+    if(!price)continue;
+    credit+=open*p.segments*p.copies.length;
+    chosen.set(p,{sides:p.segments,open,price});
+  }
+  for(let i=0;i<28;i++){
+    let spent=0;
+    for(const p of collars){
+      const item=chosen.get(p);
+      if(!item||item.sides>=28||item.price>credit)continue;
+      item.sides++;
+      spent+=item.price;
+      credit-=item.price;
+    }
+    if(!spent)break;
+  }
+  return chosen;
 }
 
 // Static instances share one draw per material even across different surface types.
@@ -156,7 +188,8 @@ function finishMap(T,finish) {
       const core=Math.exp(-((v-.386)**2)*59-1.3*(1+Math.cos(theta+v*4)));
       const patina=.59+.12*Math.cos(theta*3+v)+.14*Math.cos(theta*2-v)+.043*Math.sin(theta*47+v*6);
       const soot=Math.sin(12*theta+v*1.3+Math.sin(theta*6-v*3))*Math.cos(theta*29+7*v);
-      const g=Math.min(1,Math.max(0,.042+heat*.37*patina+grain+core*.28+.059*soot));
+      const dust=.37*(1-heat)**2+.16*Math.exp(-((v-.86)**2)*141)*(.5+.5*soot);
+      const g=Math.min(1,Math.max(0,.437+heat*.21*patina+grain+core*.074+.035*soot-dust));
       rgba.set([255*g,255*g**1.28,255*g**1.88,255],(j*128+i)*4);
     }
     diffuser=new T.DataTexture(rgba,128,128);
@@ -187,19 +220,24 @@ function lightMantle(T,material,geometry) {
   const curl=uniform(0);
   const kernel=(radius,height,shift,lean)=>{
     const scale=vec3(radius,height,radius);
-    const o=p.sub(vec3(curl.mul(lean).add(.136),shift,-.151)).div(scale),d=ray.div(scale).normalize();
+    const o=p.sub(vec3(curl.mul(lean).add(.041),shift,-.074)).div(scale),d=ray.div(scale).normalize();
     const miss=o.sub(d.mul(dot(o,d).min(0)));
     return dot(miss,miss).negate().exp();
   };
-  const warm=kernel(.26,.294,-.024,.012).mul(.26)
-    .add(kernel(.043,.089,-.056,.027).mul(5.2))
-    .add(kernel(.027,.076,.046,.068).mul(2.4));
+  const warm=kernel(.147,.234,-.053,.016).mul(.64)
+    .add(kernel(.036,.084,-.071,.014).mul(15.2))
+    .add(kernel(.023,.099,.024,.045).mul(6.7));
   material.userData.mantle=curl;
   material.emissiveNode=materialEmissive.add(vec3(1,.626,.236).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
-  material.clearcoat=.73;
+  material.transmission=.78;
+  material.thickness=.008;
+  material.ior=1.509;
+  material.attenuationColor=new T.Color('#eacb91');
+  material.attenuationDistance=.032;
+  material.clearcoat=.48;
   material.clearcoatRoughness=.079;
-  material.roughness=.236;
+  material.roughness=.127;
   material.envMapIntensity=1.53;
 }
 

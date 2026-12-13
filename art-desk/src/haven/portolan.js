@@ -85,11 +85,16 @@ function engrave() {
   // Nested soundings follow eroded fingers of land. Inland hatching and
   // notes use a second scale rather than repeating the line of the coast.
   function shore(x,y,r,stretch) {
+    const tilt=.7*Math.cos(x*.7)+.54*Math.sin(y*.5),cos=Math.cos(tilt),sin=Math.sin(tilt);
+    const lobes=2+(x+3*y)%5, delta=stretch*(.783+.188*Math.sin(x+3*y));
     const point=(i,offset)=>{
       const a=i*TAU/400;
-      const d=r*(1+.154*Math.cos(5*a+x)+.22*Math.sin(3*a+y)+.088*Math.sin(11*a+x)
+      const d=r*(1+.12*Math.cos((lobes+3)*a+x)+.19*Math.sin(lobes*a+y)+.101*Math.sin((13-lobes)*a+x)
         +.070*Math.cos(22*a+y)+.041*Math.sin(63*a+x)) +offset;
-      return [x+stretch*d*Math.cos(a),y+d*Math.sin(a)];
+      const fjord=.32*(.5+.5*Math.cos(a*lobes+x+1))**23;
+      const dx=delta*d*(Math.cos(a)*(1-fjord)+.24*Math.sin(a*2+y));
+      const dy=d*Math.sin(a)*(1-fjord);
+      return [x+dx*cos-dy*sin,y+dy*cos+dx*sin];
     };
     for(let i=0;i<400;i++) {
       if(i%4===0)line(x,y,...point(i,0),4,[131,123,87],.061);

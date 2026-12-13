@@ -31,10 +31,10 @@ function pipe(m,x,z,base,height,r,front) {
     [height-.16,r,rand(.74,.98)],[height-.06,r*1.12],[height-.041,r*1.24],
     [height-.012,r*1.24],[height,r*1.16],[height-.003,r*1.04,.57],
     [height-.094,r*.94,.15],[height-.21,r*.92,.04],
-  ],front?30:14,0,false);
+  ],front?35:16,0,false);
   turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],9);
   for(const y of [.282,height-.175]){
-    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],12,0,false);
+    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],front?21:14,0,false);
   }
   if(front){
     // A lap joint, dark solder line and hammered rivets run between the two
@@ -75,13 +75,13 @@ function lampRail(T,h,surface,m,sources){
     previous=joint;
     m.beam('brass',bronze,[x,y-.146,.369],joint,.058,.053);
     const angle=.34*i, salt=.91+.12*Math.cos(i*3.1+.2);
-    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],20,angle);
-    m.turn('brass',i%3===0?'#5d796c':patina,x,y,z,[[.091,.104,.56],[.103,.139,salt],[.135,.11],[.162,.032]],28,angle,true,true);
+    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],24,angle,false,true);
+    m.turn('brass',i%3===0?'#5d796c':patina,x,y,z,[[.091,.104,.56],[.103,.139,salt],[.135,.11],[.162,.032]],32,angle,false,true);
     m.turn('brass',gilding,x,y,z,[[.149,.027],[.176,.034],[.196,.009]],8);
-    for(const side of BOTH)m.box('brass',gilding,x+.11*side,y,z,.016,.192,.021,.005);
+    for(const side of BOTH)m.box('brass',gilding,x+.11*side,y,z,.016,.192,.021);
     const port=luminous(T,h,surface,'organ-port-'+i,({turn})=>{
       turn('lit',1,x,y,z,[[-.089,.081,.35],[-.047,.102,.74],[-.014,.096],[0,.112],
-        [.015,.096,1.27],[.062,.102,.59],[.099,.078,.24]],24,0,true,true);
+        [.015,.096,1.27],[.062,.102,.59],[.099,.078,.24]],26,0,false,true);
     });
     // The opal glass stays reflective when the reed goes dark. Its
     // projected filament is shortest through the rim, fuller at the centre.
@@ -197,10 +197,10 @@ function organ(T,h,surface) {
       box('lit',1,x,1.672+length/2,-.061+r+.025,.026,length,.014,.006);
       for(let j=0;j<=i;j++){
         const y=1.739+j*.096;
-        turn('lit',1,x,y,-.061,[[0,r*1.013],[.025,r*1.024]],20);
+        turn('lit',1,x,y,-.061,[[0,r*1.013],[.025,r*1.024]],24,0,false,true);
       }
       // The three collars sit at different elevations in the skyline.
-      turn('lit',1,x,1.059+height-.121,-.061,[[0,1.065*r],[.034,1.113*r]],20);
+      turn('lit',1,x,1.059+height-.121,-.061,[[0,1.065*r],[.034,1.113*r]],28,0,false,true);
     });
     reeds.push(reed);
   }
@@ -252,6 +252,14 @@ function signalGlass(T,h,surface,i) {
       }
     }
   });
+  // A spread in the mist loses intensity with distance from the lens.
+  // Fade along the actual section, preserving all three readable signs.
+  if(i!==2){
+    const p=part.geometry.attributes.position,rgba=new Float32Array(p.count*4);
+    for(let n=0;n<p.count;n++)rgba.set([1,1,1,(1-Math.min(1,Math.abs(p.getX(n))/1.716))**1.6],4*n);
+    part.geometry.setAttribute('color',new T.BufferAttribute(rgba,4));
+  }
+  part.material.blending=T.AdditiveBlending;
   part.material.transparent=true;
   part.material.depthWrite=false;
   return part;
@@ -264,7 +272,7 @@ function beacon(T,h,surface) {
   const z=-.247;
   m.block(-1,1,-1.15,.68);
   m.block(-1.77,1.77,.628,1.258);
-  turn('stone',1,0,0,z,[[0,.99],[.15,.99],[.23,.855],[.29,.855],[.34,.72]],12);
+  turn('stone',1,0,0,z,[[0,.99],[.15,.99],[.23,.855],[.29,.855],[.34,.72]],36);
   turn('wall','#ffedcf',0,0,z,[[.321,.705,.62],[.526,.668],[2.25,.489],[2.39,.489,.6]],16);
   for(let j=0;j<8;j++){
     const a=j*TAU/8;
@@ -276,11 +284,11 @@ function beacon(T,h,surface) {
       box('brass',gilding,0,3.73,.674,.072,.151,.076,.009);
     });
   }
-  turn('brass',bronze,0,0,z,[[2.309,.578],[2.443,.885],[2.495,.881],[2.53,.808]],16);
-  turn('brass',gilding,0,0,z,[[2.535,.819],[2.587,.819],[2.66,.682]],16);
+  turn('brass',bronze,0,0,z,[[2.309,.578],[2.443,.885],[2.495,.881],[2.53,.808]],36);
+  turn('brass',gilding,0,0,z,[[2.535,.819],[2.587,.819],[2.66,.682]],36);
   turn('brass',m.tint,0,0,z,[[3.772,.681],[3.83,.938],[3.904,.93],[3.939,.808],
-    [4.069,.632],[4.285,.364],[4.48,.232],[4.568,.083]],16);
-  turn('brass',brass,0,0,z,[[3.846,.944],[3.884,.947]],16);
+    [4.069,.632],[4.285,.364],[4.48,.232],[4.568,.083]],36);
+  turn('brass',brass,0,0,z,[[3.846,.944],[3.884,.947]],36);
   turn('brass',gilding,0,0,z,[[4.526,.091],[4.63,.068],[4.707,.149],[4.789,.147],
     [4.857,.059],[4.974,.009]],12);
   arch('brass',brass,0,3.215,z+.703,.643,.643,.048,.072,36,0,TAU);
@@ -296,11 +304,11 @@ function beacon(T,h,surface) {
     const j=(i-3)/3, x=j*1.536,y=1.225-j*j*.307,d=1.03-.194*j*j;
     if(previous)beam('brass',brass,previous,[x,y,d],.115,.115,.012);
     previous=[x,y,d];
-    turn('brass',bronze,x,y,d,[[0,.199],[.049,.193],[.109,.129],[.156,.129]],10);
-    turn('brass',patina,x,y,d,[[.517,.166],[.563,.225],[.635,.118],[.739,.022]],10);
+    turn('brass',bronze,x,y,d,[[0,.199],[.049,.193],[.109,.129],[.156,.129]],24);
+    turn('brass',patina,x,y,d,[[.517,.166],[.563,.225],[.635,.118],[.739,.022]],24);
     for(const side of BOTH)box('brass',brass,x+side*.153,y+.335,d,.026,.382,.04,.006);
     const lamp=luminous(T,h,surface,'beacon-port-'+i,({turn})=>{
-      turn('lit',1,x,y,d,[[.126,.116,.4],[.219,.152],[.452,.152],[.531,.116,.47]],10);
+      turn('lit',1,x,y,d,[[.126,.116,.4],[.219,.152],[.452,.152],[.531,.116,.47]],24);
     });
     lamps.push(lamp);
   }
@@ -331,7 +339,7 @@ function beacon(T,h,surface) {
     shutters.visible=note!==-1;
     for(let i=0;i<3;i++){
       const ray=rays[i];
-      const goal=note===i ? .43 : 0;
+      const goal=note===i ? .38 : 0;
       ray.material.opacity=dt>0 ? T.MathUtils.damp(ray.material.opacity,goal,12,dt) : goal;
       ray.material.color.setRGB(...light[i]).multiplyScalar(1.13+attack);
       ray.visible=ray.material.opacity>.005;

@@ -79,3 +79,39 @@ export function pavingRelief(T,mesh,moss){
   mesh.material.dispose();
   mesh.material=mat;
 }
+
+// The wetting front travels with the tide. Salt and the green high-water
+// line persist on the substrate as the water falls. All ramps are in local
+// metres, including on a rotated or scaled quay.
+export function tidalStone(T,quay) {
+  if(!T.TSL?.materialColor||!T.MeshStandardNodeMaterial)return;
+  const {positionLocal,materialColor,materialRoughness,uniform,smoothstep,mix,vec3,sin,cos}=T.TSL;
+  const datum=uniform(1.4);
+  for(const mesh of quay.children){
+    if(!/^quay-(ashlar|stone|grit|wood)$/.test(mesh.name))continue;
+    const old=mesh.material;
+    if(!old.map)continue;
+    const m=new T.MeshStandardNodeMaterial({map:old.map,roughness:old.roughness,normalMap:old.normalMap,
+      roughnessMap:old.roughnessMap,vertexColors:true});
+    m.normalScale.copy(old.normalScale);
+    const p=positionLocal, grain=materialColor.g;
+    const w=p.x.add(p.z.mul(.963));
+    const flood=sin(w.mul(3.74).add(sin(w.mul(1.35)))).mul(.031)
+      .add(sin(w.mul(22.7)).mul(.009)).add(grain.mul(.128));
+    const tide=p.y.sub(datum).sub(flood);
+    const wet=smoothstep(.021,.24,tide).oneMinus();
+    const edge=sin(w.mul(2.13).add(p.y.mul(.59))).mul(.091)
+      .add(cos(w.mul(7.01)).mul(.038)).add(flood);
+    const strip=p.y.sub(3.29).sub(edge);
+    const salt=smoothstep(.008,.084,strip.abs()).oneMinus().mul(.59);
+    const life=smoothstep(-.22,.29,strip).oneMinus().mul(sin(w.mul(4.73)).mul(.14).add(.71));
+    const stain=mix(vec3(1),vec3(.31,.471,.203),life);
+    const shade=materialColor.rgb.mul(stain).mul(wet.mul(-.52).add(1));
+    m.colorNode=shade.add(vec3(.121,.106,.062).mul(salt).mul(wet.oneMinus()));
+    m.roughnessNode=mix(materialRoughness,materialRoughness.mul(.25).add(.082),wet.mul(.97));
+    m.userData.managed=true;
+    mesh.material=m;
+    old.dispose();
+  }
+  quay.userData.waterline=y=>{if(Number.isFinite(y))datum.value=y;};
+}

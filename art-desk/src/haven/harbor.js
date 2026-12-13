@@ -1,6 +1,6 @@
 import { workshopMesh, BOTH, TAU } from './architecture-mesh.js';
 import { dressQuay } from './foreshore.js';
-import { pavingRelief } from './surfaces.js';
+import { pavingRelief, tidalStone } from './surfaces.js';
 
 const iron = '#58483b', gilt = '#cb9858', bronze = '#806242';
 const glass = [2.65,1.06,.33];
@@ -79,15 +79,15 @@ function lamp(m,x,y,z,k=1) {
 // shoulder affect the silhouette and shading but leave the bed seated.
 function finial(m,x,y,z) {
   const {rand,turn,face,curvedFace}=m;
-  const phase=rand(0,TAU), stone=rand(.81,1.07), high=rand(.915,1.053);
-  turn('grit',stone,x,y,z,[[0,.201,.42],[.031,.201],[.047,.171],[.074,.156],[.083,.168]],21,phase,false);
+  const phase=rand(0,TAU), stone=rand(.74,1.11), high=rand(.912,1.084);
+  turn('grit',stone,x,y,z,[[0,.201,.42],[.031,.201],[.047,.171],[.074,.156],[.083,.168]],26,phase,false);
   const section=[[.079,.138],[.108,.12],[.133,.121],[.166,.141],[.207,.153],
     [.248,.153],[.291,.142],[.324,.118],[.35,.086],[.367,.046],[.372,.013]];
-  const count=34;
+  const count=32;
   const sample=(i,j)=>{
     const a=phase+TAU*(j%count)/count, c=Math.cos(a), s=Math.sin(a);
     const [h,r]=section[i], [p,u]=section[Math.max(0,i-1)], [q,v]=section[Math.min(i+1,section.length-1)];
-    const stain=Math.max(0,.61*Math.cos(3*a+.279*i)+.39*Math.sin(7*a+1.51*i));
+    const stain=Math.max(0,.61*Math.cos(3*a+.279*i+z)+.39*Math.sin(7*a+1.51*i+x*.93));
     const gouge=i>0&&i<9 ? .007*Math.max(0,stain-.53)+.0008*(1+Math.cos(5*a+i*.61)) : 0;
     const radius=r-gouge, chip=Math.max(.42,1-39*gouge);
     const dx=(q-p)*high,dy=u-v,n=Math.hypot(dx,dy);
@@ -102,7 +102,7 @@ function finial(m,x,y,z) {
     for(let i=0;i<section.length-1;i++){
       const q=[sample(i,j),sample(i+1,j),sample(i+1,j+1),sample(i,j+1)];
       curvedFace('grit',stone,q.map(k=>k.p),q.map(k=>k.n),q.map(k=>k.tint),
-        (_,k)=>[phase+(j+(k>1?1:0))*.036,phase+(i+(k===1||k===2?1:0))*.044]);
+        (_,k)=>[phase*.71+x*.48+z*.362+(j+(k>1?1:0))*.031,phase*.571+.81*z+(i+(k===1||k===2?1:0))*.032]);
     }
     face('grit',stone,[sample(10,j).p,[x,y+.373*high,z],sample(10,j+1).p]);
   }
@@ -125,7 +125,9 @@ function setts(m) {
       const l=edge(i),r=edge(i+1),k=(l+r)*.5;
       const age=.5+.5*Math.sin(11*k+4.9*lo+.89*Math.cos(j*3.319));
       const worn=1-.205*Math.cos(k*3.1);
-      const lum=m.rand(.56,.99)*(.96-.176*Math.max(0,Math.abs(k)-1.22));
+      const foot=Math.exp(-((k-.23*Math.sin(lo*.93))**2)*1.18);
+      const seam=Math.min(1,Math.abs(k)/2.18);
+      const lum=m.rand(.61,.96)*(.91+.164*foot-.34*seam**3);
       const tone=[lum*(.588+.235*age),lum*(.72+.163*age),lum*(.83+.16*age)];
       const h=.011+m.rand(-.004,.014)-.006*Math.exp(-k*k*1.54),bed=[],cap=[];
       for(const [x,z,dx,dz] of [[l,lo,1,1],[l,hi,1,-1],[r,hi,-1,-1],[r,lo,-1,1]]){
@@ -299,6 +301,7 @@ export function buildQuay(T,h,surface) {
   const growth=dressQuay(T,m,h,surface);
   const result=m.finish();
   pavingRelief(T,result.getObjectByName('quay-cobble'),h.seed%3!==0);
+  tidalStone(T,result);
   if(growth){result.add(growth);result.userData.havenTick=growth.userData.havenTick;}
   return result;
 }
@@ -342,7 +345,11 @@ export function buildRelic(T,h,surface) {
       [Math.cos(a)*.473,1.395+Math.sin(a)*.473,0],.011,.027,.003);
   }
   const apex=[0,1.684,0],nadir=[0,1.045,0];
-  const v=(i,y,r)=>[r*Math.cos(TAU*i/9),y,r*Math.sin(TAU*i/9)];
+  const v=(i,y,r)=>{
+    const a=TAU*(i%9)/9;
+    const cut=r*(1+.047*Math.cos(4*a+.69)+.031*Math.sin(3*a));
+    return [cut*Math.cos(a),y+.014*Math.sin(2*a+1.9),cut*Math.sin(a)];
+  };
   for(let i=0;i<9;i++){
     const a=v(i,1.408,.154),b=v(i+1,1.408,.154),c=v(i+.5,1.292,.137);
     const light=[1,1,1],fall=m.rand(.27,1.05);
@@ -357,12 +364,12 @@ export function buildRelic(T,h,surface) {
   // A cut, transmitting shell with a small inner source. Keep the local
   // light separate from the gem so reflections on the rings stay legible.
   gem.material=new T.MeshPhysicalMaterial({
-    vertexColors:true,roughness:.064,metalness:0,transmission:.934,
-    thickness:.386,ior:1.58,attenuationDistance:.83,clearcoat:.16,
+    vertexColors:true,roughness:.103,metalness:0,transmission:.894,
+    thickness:.171,ior:1.62,attenuationDistance:.314,clearcoat:.16,
     emissiveIntensity:.031,side:T.FrontSide,
   });
   const heart=new T.Mesh(new T.IcosahedronGeometry(.021,1),new T.MeshStandardMaterial({metalness:.76,roughness:.246,emissiveIntensity:.25}));
-  heart.scale.set(.91,2.87,1.22);
+  heart.scale.set(1.16,2.23,1.324);
   root.add(heart);
   const gears=root.children.find(c=>c.name==='relic-brass');
   burnish(T,gears);

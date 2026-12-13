@@ -1,6 +1,68 @@
 import { BOTH, TAU } from './architecture-mesh.js';
 import { awning, herbBox, shutters, rainwater } from './architecture-street.js';
 
+// Build an upper floor around the actual openings. The window fittings
+// stay in the elevations' local frame. Each recess closes on all five
+// sides, so it reads correctly from the street, another house or above.
+export function upperWall(m,half,belt,eave,shade,openings) {
+  const [_,width,sill,height]=openings[0];
+  const a=belt+sill,b=a+height;
+  const panel=(l,r,lo,hi)=>{
+    if(r-l<.0001||hi-lo<.0001)return;
+    m.face('wall',shade,[[l,lo,0],[r,lo,0],[r,hi,0],[l,hi,0]],
+      [.69,.79,.97,.9].map(k=>k*(hi===eave?.73:1)));
+  };
+  panel(-half,half,belt,a);
+  panel(-half,half,b,eave);
+  let left=-half;
+  for(const [x] of openings){
+    panel(left,x-width/2,a,b);
+    left=x+width/2;
+  }
+  panel(left,half,a,b);
+}
+
+function chamber(m,x,y,z,w,h,heat,pick,source,level,cold,depth) {
+  const near=z+.043,far=z-depth;
+  const l=x-w/2,r=x+w/2,b=y+h;
+  const spot=x+(source-.5)*w, high=y+(.31+pick(9)*.27)*h;
+  const pos=far+.21+depth*.26;
+  // Irradiance on the sides, rear and horizontal boards from an interior
+  // source. Adjacent panes see the same room from different directions.
+  const patch=(q,k)=>{
+    const exposure=([a,b,c])=>{
+      const range=(a-spot)**2+(b-high)**2+(c-pos)**2;
+      return k*level*(.092+.14/(.07+range))*(.71+.29*(b-y)/h);
+    };
+    m.face('window',heat,q,q.map(exposure));
+  };
+  const nx=3,ny=3;
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    const p=(a,b)=>[l+w*(i+a)/nx,y+h*(j+b)/ny,far];
+    patch([p(0,0),p(1,0),p(1,1),p(0,1)],1.56);
+  }
+  patch([[l,y,near],[l,y,far],[l,b,far],[l,b,near]],.73);
+  patch([[r,y,far],[r,y,near],[r,b,near],[r,b,far]],.64);
+  patch([[l,y,near],[r,y,near],[r,y,far],[l,y,far]],.43);
+  patch([[l,b,far],[r,b,far],[r,b,near],[l,b,near]],.81);
+  const shelf=y+h*(.081+.103*pick(5));
+  m.box('wood',.61,x,shelf-.028,pos,w,.056,.31);
+  if(!cold){
+    const base=shelf+.013,stem=high-base;
+    m.turn('brass','#776140',spot,base,pos,
+      [[-.013,.073],[.029,.061],[.091,.027],[stem-.047,.031]],9);
+    m.turn('window',heat.map(c=>c*level*3.32),spot,high,pos,
+      [[-.055,.041,.41],[-.008,.068,1.57],[.094,.054],[.156,.042,.49]],12);
+    m.turn('brass','#695542',spot,high,pos,[[.151,.081],[.212,.036]],10);
+  }
+  const sign=source>.5?-1:1;
+  for(let j=0;j<3;j++){
+    const tall=h*(.147+.17*pick(33+j)),thick=.026+.052*pick(53+j);
+    const a=x+sign*(w*.381-j*.091);
+    m.box('pottery',['#5d3927','#413535','#40453a'][j],a,shelf+tall*.5,pos+.056*pick(29+j),thick,tall,.183);
+  }
+}
+
 // The reveal, side curtains, panes and furnishings occupy separate planes.
 // A single light source behind each window falls off across the whole opening,
 // instead of restarting a gradient on each pane or every new wall.
@@ -14,13 +76,15 @@ export function roomWindows(sash) {
     const heat=cold?[.054,.072,.091]:[.87,.367+.088*pick(8),.105+.046*pick(2)];
     const source=.23+.56*pick(19);
     const level=(cold?.43:1)*(.57+.49*pick(7));
+    const depth=m.chamberDepth;
+    if(depth)chamber(m,x,y,z,w,h,heat,pick,source,level,cold,depth);
     const fall=([a,b])=>{
       const dx=(a-x)/w+.5-source,dy=(b-y)/h-.38;
       return level*(.068+1/(1+18*dx*dx+11*dy*dy));
     };
     const face=(slot,shade,points,weights,offset,uvAt)=>{
       if(slot!=='lit') return m.face(slot,shade,points,weights,offset,uvAt);
-      m.face('window',heat,points,points.map(fall));
+      if(!depth)m.face('window',heat,points,points.map(fall));
       const tilt=.0017*Math.sin(points[0][0]+points[0][1]*3.71);
       m.face('glass','#8fa9b3',points.map(([a,b],i)=>[a,b,z+.118+tilt*(i%2)]),
         points.map(([,b])=>.32+.48*(b-y)/h));
@@ -34,7 +98,7 @@ export function roomWindows(sash) {
     }
     for(const side of BOTH) {
       const edge=x+side*w*.498;
-      const span=w*(.126+.374*pick(side*3));
+      const span=w*(depth?.058+.261*pick(side*3):.126+.374*pick(side*3));
       const hem=[.96,.694,.574,.839,1];
       const drape=(j,i)=>{
         const ripple=.5+.5*Math.cos(i*2.677+j*.136);
@@ -51,7 +115,7 @@ export function roomWindows(sash) {
       // The far jamb is dark even when the glass catches the sky.
       m.box('wood',.54,outside,y+h/2,z+.084,.054,h,.166,.007,.53);
     }
-    if(pick(10)>.44) {
+    if(!depth&&pick(10)>.44) {
       const hand=pick(11)>.5?1:-1;
       m.box('wood',.74,x,y+.009,z+.077,w,.034,.089);
       for(let i=0;i<(pick(16)<.5?1:3);i++) {
@@ -165,7 +229,7 @@ function bayTrade(m,w,d,belt,sash,portal) {
   }
   awning(m,x,belt-.303,3.724,Math.min(1.01,3.86-d));
   for(const side of BOTH) {
-    sash(m,side*w*.51,belt+.381,.034,1.613,1.242,true);
+    sash({...m,chamberDepth:.923},side*w*.51,belt+.381,.034,1.613,1.242,true);
     herbBox(m,side*w*.51,belt+.331,.32,1.576,false);
   }
 }
@@ -248,7 +312,7 @@ function tavern(m,belt,sash,gallery) {
     beam('wood',.83,[side*2.472,belt-.894,.81],[side*1.656,belt,.81],.163,.15);
   }
   gallery(m,5.145,belt,.82,false);
-  for(const x of [-1.8,0,1.8]) at(x,0,0,0,()=>sash(m,0,belt+.234,.018,1.331,1.928,false));
+  for(const x of [-1.8,0,1.8]) at(x,0,0,0,()=>sash({...m,chamberDepth:.69},0,belt+.234,.018,1.331,1.928,false));
 }
 
 export function waterfrontHouse(m,type,{sash:timberSash,portal,gallery}) {
@@ -262,10 +326,14 @@ export function waterfrontHouse(m,type,{sash:timberSash,portal,gallery}) {
   block(-w,w,-d,d);
   box('stone',.91,0,.362,0,2*w,.724,2*d);
   box(inn?'wood':'wall',inn?.88:market?'#dfb383':'#d49775',0,(belt+.719)/2,0,2*w,belt-.719,2*d);
-  box('wall',market?'#e4c6a1':inn?'#e3cdab':'#deb189',0,(belt+eave)/2,0,2*w,eave-belt,2*d);
+  const upper={...m,chamberDepth:.73};
   for(let i=0;i<4;i++) {
     const half=i%2?d:w,extent=i%2?w:d;
     at(0,0,0,i*Math.PI/2,()=>at(0,0,extent,0,()=>{
+      const openings=!i&&market?BOTH.map(s=>[s*w*.51,1.613,.381,1.242]):
+        !i&&inn?[-1.8,0,1.8].map(x=>[x,1.331,.234,1.928]):
+        BOTH.map(s=>[s*half*.492,1.161,.429,eave-belt-.966]);
+      upperWall(m,half,belt,eave,market?'#e4c6a1':inn?'#e3cdab':'#deb189',openings);
       for(const y of [belt,eave-.212]) box('wood',.83,0,y,.033,2*half+.2,.191,.212,.013);
       for(const s of BOTH) {
         if(market || inn) {
@@ -281,7 +349,7 @@ export function waterfrontHouse(m,type,{sash:timberSash,portal,gallery}) {
       if(!i) loggia(m,w,belt);
       else for(const s of BOTH) sash(m,s*half*.491,1.016,.041,1.238,1.552,false);
       for(const s of BOTH) at(s*half*.492,0,0,0,()=>{
-        sash(m,0,belt+.429,.046,1.161,eave-belt-.966,!i);
+        sash(upper,0,belt+.429,.046,1.161,eave-belt-.966,!i);
         if(!market || !i) shutters(m,.595,belt+.429,eave-belt-.966);
         if(!i) herbBox(m,0,belt+.373,.375,1.232,false);
       });

@@ -151,7 +151,7 @@ function lantern(m,x,y,z,style='quay') {
     hood?[[.347,.169],[.375,.223],[.421,.124],[.469,.083],[.511,.019]]:
     oil?[[.317,.087],[.34,.184],[.374,.129],[.415,.068],[.507,.027]]:
     [[.341,.106],[.359,.148],[.381,.148],[.458,.061],[.507,.034]];
-  turn('brass',metal,x,y,z,cover,cabin?18:oil?22:18,.171*x,true,true);
+  turn('brass',metal,x,y,z,cover,cabin?24:oil?24:22,.171*x,true,true);
   turn('lit',tone,x,y,z,[[.088,r*.768,.11],[.14,r,.35],[.211,r*(oil?.92:1),1.16],
     [.278,r*(hood?1.133:.77),.71],[.357,r*.61,.12]],oil?18:14,0,false,true);
   if(cabin||hood) turn('brass',dark,x,y,z,[[.263,r*1.168],[.277,r*1.174]],12,0,false);
@@ -232,7 +232,7 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   const rings=profile.map(([v,u],j)=>{
     const [a,b]=profile[Math.max(0,j-1)],[c,d]=profile[Math.min(j+1,profile.length-1)];
     const ny=(b-d)*r,nx=(c-a)*h,len=Math.hypot(nx,ny);
-    const n=profile[j][2];
+    const n=profile[j][2]+(j===3||j===5||j===7?2:0);
     return Array.from({length:n},(_,i)=>{
       const t=i*TAU/n,w=u*r*(1+.018*Math.cos(5*t+angle)+.021*Math.sin(t*2+v*3.7));
       const p=rotate(w*Math.cos(t),h*v,w*Math.sin(t));
@@ -679,15 +679,15 @@ export function buildTideway(T,h,surface){
     const motion=reduced?0:Math.min(1,Math.max(.22,(level-SILL)/.68));
     // Sample the same long and short waves at bow and stern. The change of
     // immersion creates pitch, while the mean determines displacement.
-    const height=k=>.029*Math.sin(1.71*t+.83*k)+.014*Math.sin(2.71*t-1.35*k+.62);
+    const height=k=>.052*Math.sin(1.71*t+.83*k)+.021*Math.sin(2.71*t-1.35*k+.62);
     const bow=height(z+1.05), stern=height(z-1.05);
     const trim=-.042*surge*Math.abs(surge);
     const pitch=motion*((stern-bow)/2.1+trim+.015*surge*Math.sin(3.81*t+.47*z));
-    const roll=motion*(.027*Math.sin(1.53*t+.41*z)+.011*Math.sin(2.46*t-z)+.018*surge*Math.cos(3.3*t));
+    const roll=motion*(.053*Math.sin(1.53*t+.41*z)+.018*Math.sin(2.46*t-z)+.018*surge*Math.cos(3.3*t));
     const heave=motion*((bow+stern)*.5-.015*surge*surge);
     boat.userData.surge=speed;
     boat.position.set(0,level+lift+heave,z);
-    boat.rotation.set(pitch,motion*.018*Math.sin(t*.86+.73*z),roll);
+    boat.rotation.set(pitch,motion*.031*Math.sin(t*.86+.73*z),roll);
   }
   setLevel(SILL);
   move(berth(SILL),0,true);

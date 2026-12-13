@@ -2,13 +2,13 @@ import { BOTH, TAU, workshopMesh } from './architecture-mesh.js';
 import * as interior from './architecture-interior.js';
 import { buildBelfry } from './architecture-spire.js';
 import { streetDetails, shutters, rainwater } from './architecture-street.js';
-import { waterfrontHouse, roomWindows } from './architecture-quayside.js';
+import { waterfrontHouse, roomWindows, upperWall } from './architecture-quayside.js';
 
 function roof(m,w,d,eave,ridge,lodge) {
   const {box,beam,face,slab,rand,at} = m;
   const run = w+(lodge?.72:.48), span=d+(lodge?.89:.55), slope=(ridge-eave)/w;
   const rise=run*slope, rows=Math.ceil(Math.hypot(run,rise)/(lodge?.31:.4));
-  const count=Math.ceil(2*span/(lodge?.34:.42)), step=2*span/count;
+  const count=Math.ceil(2*span/(lodge?.395:.42)), step=2*span/count;
   for (const sign of BOTH) {
     at(0,0,sign*(d-.16),sign===1?0:Math.PI,()=>{
       slab('wall',.82,[[-w,eave-.02],[w,eave-.02],[0,ridge]],0,.32);
@@ -91,7 +91,9 @@ function sash(m,x,y,z,width,height,detail,open=false) {
   const w=width/2;
   const depth=z+(open?.103:.029);
   const glow=rand()>.24?rand(.72,1.42):rand(.09,.34);
-  if (!open) box('wood',.35,x,y+height/2,z-.045,width+.2,height+.15,.12);
+  if (!open) {
+    if(!m.chamberDepth) box('wood',.35,x,y+height/2,z-.045,width+.2,height+.15,.12);
+  }
   else {
     for(const side of BOTH) box('wood',.86,x+side*(w-.008),y+height/2,z-.14,.123,height+.2,.51,.014);
     box('wood',.91,x,y+height,z-.14,width+.32,.13,.51,.015);
@@ -301,7 +303,9 @@ function dwelling(m,lodge) {
     const faceWidth=half-(side?.36:0);
     at(0,0,0,i*Math.PI/2,()=>at(0,0,extent,0,()=>{
       lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through:lodge&&(front||i===3)});
-      box('wall',.97,0,(belt+eave)/2,-.18,faceWidth*2,eave-belt,.36);
+      const upper={...m,chamberDepth:side?.96:1.35};
+      const opening=side?[0,1.54,.46,eave-belt-1.06]:[0,half*.61,.31,eave-belt-.87];
+      upperWall(m,half,belt,eave,.97,[opening]);
       for(const y of [belt,eave-.14]) {
         box('wood',.8,0,y,.055,half*2+.16,.237,.22,.024);
         box('wood',.93,0,y-.145,.065,half*2+.18,.072,.25,.011);
@@ -317,11 +321,11 @@ function dwelling(m,lodge) {
         }
       }
       if(front || back) {
-        varied(m,0,belt+.31,0,half*.61,eave-belt-.87,front);
+        varied(upper,0,belt+.31,0,half*.61,eave-belt-.87,front);
         if(lodge || !withGallery) shutters(m,half*.305,belt+.31,eave-belt-.87);
         if(front && withGallery) gallery(m,half*1.13,belt+.06,lodge?.915:.77,lodge);
       } else {
-        varied(m,0,belt+.46,0,1.54,eave-belt-1.06,false);
+        varied(upper,0,belt+.46,0,1.54,eave-belt-1.06,false);
         shutters(m,.77,belt+.46,eave-belt-1.06);
       }
       if(front) streetDetails(m,lodge,w,belt,withGallery);

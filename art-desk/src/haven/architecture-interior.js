@@ -243,7 +243,9 @@ function wovenRunner(m) {
   const age=([x,y,z])=>{
     const dust=Math.exp(-((z-.32)**2*3+(x-.17)**2*15));
     const mark=.34*Math.exp(-((z-1.66)**2*42+(x+.41)**2*73));
-    const q=1-.16*dust-mark+.074*Math.sin(x*27-z*4.7)*Math.cos(z*16);
+    const track=Math.exp(-((x-.22*Math.sin(z*1.197))**2)*6.5);
+    const heel=Math.sin(z*6.67+Math.sin(x*10)*2.16);
+    const q=.852+track*(.26+.093*heel)-.16*dust-mark+.074*Math.sin(x*27-z*4.7)*Math.cos(z*16);
     return [q,q-.141*mark,q-.26*mark-.077*dust];
   };
   const selvage=(a,b)=>{
@@ -277,7 +279,7 @@ function wovenRunner(m) {
 function rolledEdge(m,side,r) {
   // The actual sheet winds into a hollow roll. A narrow rim joins both skins,
   // leaving the centre open to the room and the light at the far end.
-  const count=side>0?67:51, half=.00058;
+  const count=side>0?67:51, half=.00032;
   const angle=t=>t*TAU*(side<0?1.64:2.24);
   function p(t,end,skin) {
     const a=angle(t),bend=Math.sin(a*.83+end)*t;
@@ -375,8 +377,8 @@ function chart(m) {
     // balanced needle, rather than a bar standing proud of the dial.
     turn('brass',gold,.115,.007,.16,[[0,.102,.46],[.004,.107,.92],[.009,.111],[.029,.111,.72],
       [.033,.113,1.11],[.038,.111],[.04,.105,.63],[.048,.105],[.05,.101,1.3],
-      [.05,.093,.87],[.035,.093,.5]],84,0,false,true);
-    turn('pottery','#34302c',.115,.038,.16,[[0,.094],[.007,.094]],56);
+      [.05,.093,.87],[.035,.093,.5]],95,0,false,true);
+    turn('pottery','#34302c',.115,.038,.16,[[0,.094],[.007,.094]],80);
     for(let j=0;j<96;j++) {
       const a=j*TAU/96,w=j%4?.007:.019;
       const p=(d,t)=>[.115+Math.sin(t)*d,.0455,.16+Math.cos(t)*d];
@@ -394,7 +396,7 @@ function chart(m) {
     const mark=(a,r,z)=>[.115+Math.cos(a)*r,.142+Math.sin(a)*r,z];
     const rim=[[.078,.056,.5],[.082,.059,1.21],[.085,.059,.88],[.086,.057,.47],
       [.09,.057,1.06],[.093,.055,.68],[.093,.047,.61],[.09,.042,.86],[.076,.04,.79]];
-    const rimSteps=100;
+    const rimSteps=106;
     for(let k=1;k<rim.length;k++) {
       const [r,z,f]=rim[k-1],[q,w,g]=rim[k];
       for(let j=0;j<rimSteps;j++) {
@@ -558,7 +560,7 @@ function ledgers(m) {
       // floating over the page block when viewed at a grazing angle.
       const signatures=Math.max(5,Math.floor(pages*338));
       const hash=i=>Math.sin(i*74.931+index*137.457+Math.sin(i*97.341));
-      const trim=(s,v,u)=>s*(edge+.00092*Math.sin(v*821+index)+.00031*Math.cos(v*2057+u)+.0023*Math.cos(v*53));
+      const trim=(s,v,u)=>s*(edge+.00159*Math.sin(v*821+index)+.00075*Math.cos(v*2057+u)+.0023*Math.cos(v*53));
       const seam=k=>pages*(2*(k+(k>0&&k<signatures?.377*hash(k):0))/signatures-1);
       for(const s of BOTH) {
         const cut=(u,k)=>{
@@ -567,7 +569,7 @@ function ledgers(m) {
           return [trim(s,v,u),v+wrinkle,u*s*spine];
         };
         for(let k=0;k<signatures;k++) {
-          const tone=(.92+.084*hash(k+12))*(1-.39*(seam(k)/pages)**4);
+          const tone=(.9+.194*hash(k+12))*(1-.58*(seam(k)/pages)**4);
           // Shade the deckled cut with the broad fore-edge normal rather than
           // catching a separate highlight on every paper-thin ridge.
           const tilt=.013*hash(k)+.094*seam(k)/pages;
@@ -955,7 +957,13 @@ export function furnishWorkshop(m) {
       .52+Math.max(0,Math.abs(x+2.21)-.21,Math.abs(z)-1.45)*1.04);
     for(let j=0;j<10;j++) {
       const a=(j-5)*.765,b=a+.765;
-      const finish=(x,z)=>ao(x,z)*(.93+.04*Math.sin(i*2.78+z*.4)+.08*Math.cos(z*1.37+i*.8));
+      const finish=(x,z)=>{
+        const track=x-.237*Math.sin(z*1.197);
+        const lane=Math.exp(-track*track*1.86);
+        const stain=Math.exp(-((z-3.75)**2)*.97-track*track*2.94);
+        const scuff=Math.cos(17*x+1.32*z)*.031;
+        return ao(x,z)*(.81+.286*lane+scuff-.33*stain+.04*Math.sin(i*2.78+z*.4)+.08*Math.cos(z*1.37+i*.8));
+      };
       const uv=([x,,z])=>[z+.17*Math.sin(4.76*i),x+.21*Math.cos(6.71*i)];
       const point=(x,z)=>{
         const high=.05+.0022*Math.sin(i*7.56+z*1.21)*Math.min(1,Math.abs(x)*2);

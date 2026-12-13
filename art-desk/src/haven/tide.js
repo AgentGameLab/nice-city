@@ -251,13 +251,17 @@ export function makeTide(quality, sun, tint) {
     const a=wake.axis,b=wake.position;
     const axis=a.xy,along=vec2(axis.y.negate(),axis.x),offset=p.sub(b.xy);
     const u=dot(offset,axis).div(a.z),v=dot(offset,along).div(a.w);
-    const gap=length(vec2(u,v)).sub(1).mul(a.z);
+    // Follow the steep closing shapes at bow and stern. At the
+    // tips blend back to radial distance to keep the wave continuous.
+    const end=abs(v);
+    const beam=pow(float(1).sub(pow(end,1.86)).max(0),.81).mul(v.mul(-.074).add(1)).mul(.953).add(.047);
+    const gap=mix(abs(u).sub(beam),length(vec2(u,v)).sub(1),smoothstep(.88,1.13,end)).mul(a.z);
     const radial=axis.mul(u).add(along.mul(v.mul(a.z).div(a.w)));
     const grad=radial.div(length(radial).max(.001));
-    const envelope=b.w.mul(smoothstep(-.42,-.04,gap)).mul(exp(gap.max(0).mul(-1.67)));
+    const envelope=b.w.mul(smoothstep(-.42,-.04,gap)).mul(exp(gap.max(0).mul(-1.43)));
     const phase=gap.mul(25).sub(t.mul(4.9)).add(v.mul(2.3)).add(r2.z.mul(1.94));
     const pulse=sin(phase).add(sin(phase.mul(.62).add(t.mul(1.05))).mul(.55));
-    contact=contact.add(grad.mul(envelope).mul(pulse).mul(abs(b.z).mul(.14).add(.27)));
+    contact=contact.add(grad.mul(envelope).mul(pulse).mul(abs(b.z).mul(.191).add(.454)));
     // Stern waves travel along a widening wedge behind the moving hull.
     const speed=abs(b.z),dx=dot(offset,axis);
     const run=dot(offset,along).negate().mul(b.z.div(speed.max(.03))).add(a.w.mul(.64));

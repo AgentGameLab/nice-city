@@ -9,7 +9,7 @@ const fixed=[cask,casework,pot,ewer];
 function orders(kind,seed) {
   const side=seed&1?1:-1;
   if(kind==='lodge')return [[casework,side*2.29,0,4.375,1.747,.823]];
-  if(kind==='tideway')return [[pot,4.29,2.482,-1.796,.57,.82]];
+  if(kind==='tideway')return [[pot,4.285,2.482,-1.288,.57,.82]];
   if(kind!=='house')return [];
   const type=(seed^(seed>>>3))&3;
   if(type===0)return [[casework,-side*1.891,0,3.53,1.431,.82],[ewer,side*1.718,0,3.414,.84,1.04]];
