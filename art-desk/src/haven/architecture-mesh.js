@@ -233,9 +233,10 @@ export function workshopMesh(T, h, surface) {
   }
 
   // Smooth a swept profile without rounding adjoining cut edges or end caps.
-  function curvedFace(slot,shade,points,normals,weights,uvAt) {
+  function curvedFace(slot,shade,points,normals,weights,uvAt,scorch) {
     face(slot,shade,points,weights,0,uvAt);
     const batch=batches.get(slot), first=batch.positions.length/3-points.length;
+    if(scorch) (batch.scorched??=[]).push([first,scorch]);
     normals.forEach(([x,y,z],i)=>{
       (batch.curved??=[]).push([first+i,x*c+z*s,y,z*c-x*s]);
     });
@@ -440,12 +441,17 @@ export function workshopMesh(T, h, surface) {
   }
   function finish() {
     const updates=[];
-    for (const [slot,{positions,colors,uv,indices,turned=[],curved=[]}] of batches) {
+    for (const [slot,{positions,colors,uv,indices,turned=[],curved=[],scorched}] of batches) {
       const g = new T.BufferGeometry();
       g.setAttribute('position', new T.Float32BufferAttribute(positions,3));
       g.setAttribute('color', new T.Float32BufferAttribute(colors,3));
       g.setAttribute('uv', new T.Float32BufferAttribute(uv,2));
       g.setIndex(indices);
+      if(scorched){
+        const data=new Float32Array(positions.length/3);
+        for(const [first,values] of scorched)data.set(values,first);
+        g.setAttribute('scorch',new T.BufferAttribute(data,1));
+      }
       g.computeVertexNormals();
       for (const [index,x,y,z] of curved) g.attributes.normal.setXYZ(index,x,y,z);
       // Smooth the circumference while keeping the lip and foot of turned
@@ -499,7 +505,8 @@ export function workshopMesh(T, h, surface) {
       }
       let material;
       if (slot==='lit' || slot==='window') {
-        material=new T.MeshBasicMaterial({vertexColors:true});
+        const Glow=h.kind==='lodge'&&slot==='lit'&&T.MeshBasicNodeMaterial||T.MeshBasicMaterial;
+        material=new Glow({vertexColors:true});
         if(slot==='window') material.userData.dayGain=.148;
         else if(['bridge','tideway','ferry','house','spire'].includes(h.kind)) material.userData.dayGain=.082;
         else if(h.kind==='lodge') material.userData.dayGain=.341;

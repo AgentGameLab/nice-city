@@ -613,6 +613,21 @@ export async function exposeRock(root,seed,tier,signal){
       const shape=bedrock(root,asset.scene.children[0].geometry,i+1,seed);
       const rock=new T.MeshStandardNodeMaterial({map:maps[0],normalMap:maps[1],
         roughnessMap:maps[2],vertexColors:true,normalScale:new T.Vector2(.71,.71)});
+      // The mountain scan is stretched to fit a different escarpment.
+      // Keep its mineral colour at low frequency and resolve the fractures
+      // in metres, using the same tile as the terrain beneath it.
+      if(name==='mountainside'){
+        const {normalLocal,positionLocal,texture,materialNormal,
+          normalViewGeometry,mix}=T.TSL;
+        const tile=scanned(T,'rock').map, q=positionLocal.mul(.074);
+        const axis=normalLocal.pow2().pow2();
+        const w=axis.div(axis.x.add(axis.y).add(axis.z).max(.001));
+        const tone=texture(tile,q.zy).g.mul(w.x).add(texture(tile,q.xz).g.mul(w.y))
+          .add(texture(tile,q.xy).g.mul(w.z));
+        const diffuse=texture(maps[0],T.TSL.uv()).bias(2.1).rgb;
+        rock.colorNode=diffuse.mul(tone.mul(3.1).add(.655).clamp(.69,1.55));
+        rock.normalNode=mix(materialNormal,normalViewGeometry,.64).normalize();
+      }
       mountainAir()(rock);
       rock.addEventListener('dispose',()=>maps.forEach(t=>t.dispose()));
       mesh=new T.Mesh(shape,rock);

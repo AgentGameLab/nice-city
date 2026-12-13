@@ -205,8 +205,20 @@ export function buildBotany(THREE, h, surface) {
     }
     const i = leaves.point(p.clone().sub(span), left, base, u, v, anchor);
     leaves.point(p.clone().add(span), right, base, u + .25, v, anchor);
-    leaves.point(q.clone().addScaledVector(span,.693), right, color, u + .25, v + .25, bend);
-    leaves.point(q.clone().addScaledVector(span,-.852), left, color, u, v + .25, bend);
+    // The thinner conifer tips curl around the stem. Leave the basal
+    // pair seated on its branch and preserve the authored wind weights.
+    let a=q.clone().addScaledVector(span,.693), b=q.clone().addScaledVector(span,-.852);
+    if(h.kind==='grove' && tile<4){
+      const tip=q.clone().addScaledVector(span,-.0795);
+      const axis=tip.clone().sub(p).normalize();
+      const twist=sin(q.y*11.73+p.x*7.48-q.z*15.6);
+      const wing=span.clone().multiplyScalar(.7725).applyAxisAngle(axis,
+        (twist<0?-1:1)*(.21+.083*Math.abs(twist)));
+      a=tip.clone().add(wing);
+      b=tip.sub(wing);
+    }
+    leaves.point(a, right, color, u + .25, v + .25, bend);
+    leaves.point(b, left, color, u, v + .25, bend);
     leaves.quad(i, i + 1, i + 2, i + 3);
   }
 

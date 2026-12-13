@@ -16,6 +16,45 @@ export function wrapLength(slot,perimeter) {
   return width*Math.max(1,Math.round(perimeter/width));
 }
 
+// The alloy is manufactured once per Three instance. Share both maps
+// between the quayside fixtures and lacquered workshop metal.
+const finishes=new WeakMap();
+export function burnishedMetal(T) {
+  const TAU=2*Math.PI;
+  if(!finishes.has(T)){
+    const size=256, rgb=new Uint8ClampedArray(size*size*4), grain=new Uint8ClampedArray(rgb.length);
+    let seed=541;
+    const noise=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+    for(let j=0;j<size;j++){
+      const y=j*TAU/size, line=noise()-.5;
+      for(let i=0;i<size;i++){
+        const x=i*TAU/size, k=4*(j*size+i);
+        const drift=Math.sin(x*3+Math.cos(4*y))+Math.cos(y*5+Math.sin(x*7)*1.8)
+          +.41*Math.sin(x*15+y*23)+.32*Math.sin(x*31-y*19);
+        const graininess=noise(), pit=graininess<.012?.42:0;
+        const oxide=Math.max(0,drift-1.12)*.26+pit;
+        const value=236+15*line+22*(graininess-.5)-148*oxide;
+        rgb[k]=value-71*oxide;rgb[k+1]=value;rgb[k+2]=value+20*oxide;rgb[k+3]=255;
+        grain[k]=121+14*line+33*graininess-135*pit;
+        grain[k+1]=124+21*line+33*graininess+142*oxide;
+        grain[k+2]=233-121*oxide;grain[k+3]=255;
+      }
+    }
+    const texture=data=>{
+      const t=new T.DataTexture(new Uint8Array(data.buffer),size,size);
+      t.wrapS=t.wrapT=T.RepeatWrapping;
+      t.generateMipmaps=true;
+      t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;
+      t.needsUpdate=true;
+      return t;
+    };
+    const map=texture(rgb), surface=texture(grain);
+    map.colorSpace=T.SRGBColorSpace;
+    finishes.set(T,{map,roughnessMap:surface,metalnessMap:surface,bumpMap:surface});
+  }
+  return finishes.get(T);
+}
+
 // A coarse mip of the same tile is available synchronously, even on a
 // throttled connection. Diffuse uses the tile's mean chroma and 4-bit luma.
 // Use a flat tangent normal until the full map arrives, never the black

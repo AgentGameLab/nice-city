@@ -68,14 +68,32 @@ export function lightFirebox(T,root) {
       return mix(u.x,u.y,w.y)-.5;
     }
   `);
+  // Resolve dark flakes between the live coals inside each triangle.
+  // Leave the other lights and their day/night multiplier alone.
+  const clinker=wgslFn(`
+    fn clinker(at:vec3<f32>,red:f32) -> f32 {
+      if(at.y>=.34 || at.x<=2.6 || at.z<=.53){return 1.;}
+      let a=hearthNoise(at*vec3f(72.,34.,64.));
+      let b=hearthNoise(at*vec3f(201.,155.,178.));
+      let c=hearthNoise(at*vec3f(472.,254.,419.));
+      let edge=abs(a+.27*b+.113*c);
+      let gap=1.-smoothstep(.017,.085,edge);
+      let crust=smoothstep(.073,.31,edge+.25*c);
+      let glow=.47+.89*gap+.83*crust+.46*b+.21*c;
+      return mix(1.,glow,smoothstep(.012,.22,red));
+    }
+  `,[noise]);
+  const bed=root.getObjectByName('lodge-lit').material;
+  bed.colorNode=T.TSL.materialColor.rgb.mul(clinker(positionLocal,vertexColor().r));
   // Fissures glow on the same opaque wood seen by a visitor, the brass
   // reflections and the depth pass. Measure the bands along the two grain
   // directions, with a slower bed response than the rising gas.
   const embers=wgslFn(`
-    fn scorchedWood(at:vec3<f32>,normal:vec3<f32>,phase:f32,power:f32) -> vec3<f32> {
+    fn scorchedWood(at:vec3<f32>,normal:vec3<f32>,scorch:f32,phase:f32,power:f32) -> vec3<f32> {
       let p=at-vec3f(3.09,.702,1.135);
-      if(abs(p.x)>.316||abs(p.z)>.535||p.y>-.074||p.y<-.395){return vec3f(0.);}
-      let across=p.y>-.219;
+      if(abs(scorch)<.5){return vec3f(0.);}
+      let across=scorch<0.;
+      let groove=smoothstep(.099,.84,abs(scorch)-1.);
       let x=select(p.x+.023*p.z,p.x+.487*p.z,across);
       let v=vec3f(x,p.y,p.z);
       let a=hearthNoise(v*vec3f(66.,59.,14.));
@@ -86,19 +104,19 @@ export function lightFirebox(T,root) {
       let line=1.-smoothstep(.009,.058,ridge);
       let cross=1.-smoothstep(.004,.037,abs(hearthNoise(v*vec3f(28.,34.,30.))+.16*b));
       let breakage=smoothstep(-.22,.27,b+.55*c-.22*a);
-      let split=max(line,.66*cross)*breakage;
+      let split=max(line,.66*cross)*breakage*(.37+1.18*groove);
       let under=1.-smoothstep(-.71,.74,normal.y);
       let heat=smoothstep(-.13,.41,d+.113*under+.081*sin(phase*1.91+p.z*9.)+.061*a);
       let age=mix(.53,1.,1.-smoothstep(-.34,-.13,p.y));
       let charred=.41+.74*b+.27*c;
-      let ash=vec3f(.109,.068,.044)*max(0.,charred)*smoothstep(.038,.26,ridge)*(.71+.51*d);
-      let hot=(.017+heat*(.097+.26*max(-.24,a))+split*heat*(.25+1.42*heat))*
+      let ash=vec3f(.109,.068,.044)*max(0.,charred)*smoothstep(.038,.26,ridge)*(.71+.51*d)*(1.-groove);
+      let hot=(.007+heat*(.044+.15*max(-.24,a)+.157*groove)+split*heat*(.26+1.53*heat))*
           (.21+.49*age+.53*under)*(.83+.17*power);
       return ash+vec3f(1.,.107+.073*heat,.007)*hot;
     }
   `,[noise]);
   const bark=root.getObjectByName('lodge-wood');
-  bark.material.userData.coals=embers(positionLocal,T.TSL.normalLocal,clock,power);
+  bark.material.userData.coals=embers(positionLocal,T.TSL.normalLocal,T.TSL.attribute('scorch','float'),clock,power);
   const integral=wgslFn(`
     fn hearthLight(entry:vec3<f32>,eye:vec3<f32>,phase:f32,blue:f32,power:f32,solid:f32) -> vec4<f32> {
       if(blue<.5 || entry.x<0.){return vec4f(1.,1.,1.,0.);}

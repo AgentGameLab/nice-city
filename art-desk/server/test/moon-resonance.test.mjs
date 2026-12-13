@@ -46,6 +46,20 @@ test('organ and beacon stay inside their cells with indexed unit-normal geometry
   }
 });
 
+test('the tread of each dressed footstone preserves distances across the fan',()=>{
+  const {attributes:{position,uv,normal},index}=build('organ',{seed:613}).getObjectByName('organ-grit').geometry;
+  let treads=0;
+  for(let i=0;i<index.count;i+=3){
+    const a=index.getX(i),b=index.getX(i+1);
+    if(normal.getY(a)<.99999||position.getY(a)<.16)continue;
+    const p=j=>new T.Vector3().fromBufferAttribute(position,j);
+    const t=j=>new T.Vector2().fromBufferAttribute(uv,j);
+    assert.ok(Math.abs(t(a).distanceTo(t(b))-p(a).distanceTo(p(b)))<.00001);
+    treads++;
+  }
+  assert.ok(treads>=144);
+});
+
 test('pooled light follows the lit end of the rail and settles as the lenses cool',()=>{
   const g=build('organ');
   const rail=g.userData.lights[1];

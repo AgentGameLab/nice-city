@@ -107,21 +107,27 @@ export function plantBox(m,width,full) {
       face(color,vertex(k,j),vertex(k,j+1),vertex(k+.5,j+1),vertex(k+.5,j));
   }
 
-  function bloom([x,y,z],radius) {
-    const az = rand(.09,3.05), tilt = mature?rand(.73,1.97):rand(.17,1.34);
+  function bloom([x,y,z],radius,azimuth,bud) {
+    const az = rand(.09,3.05)+.31*sin(azimuth);
+    let tilt = mature?rand(.73,1.97):rand(.17,1.34);
+    if(bud){radius*=.61;tilt*=.81;}
     const dx = cos(az), dz = sin(az), c=cos(tilt), s=sin(tilt);
     const phase = rand(0,TAU);
     const pale = rng()<.13 ? !cream : cream;
     const color = cream===pale ? tint : '#ffdba6';
     const centre = {p:[x,y,z],n:unit(dx*s,c,dz*s),light:.78,uv:[pale?.75:.25,.75]};
     function ring(i,d) {
-      const a = phase + (i%8)*TAU/8, u = cos(a), v = sin(a);
-      const h = d*(.72 - .41*d + .051*cos(5*a));
-      const slope = .72-.82*d;
+      // Rotate the corolla, not its paint. Young buds cup inward and
+      // the open petals settle unevenly around the seed head.
+      const theta=(i%8)*TAU/8, a=phase+theta, u=cos(a), v=sin(a);
+      const cup=(bud?1.12:.61)+.19*cos(phase-azimuth)+.106*cos(5*a+phase);
+      const arc=bud?.084:.39;
+      const h=d*(cup-arc*d);
+      const slope=cup-2*arc*d;
       const p = [x+radius*(dx*(d*u*c+h*s)-d*v*dz),y+radius*(h*c-d*u*s),
         z+radius*(dz*(d*u*c+h*s)+d*v*dx)];
       const n = unit(dx*(s-slope*u*c)+dz*slope*v,c+slope*u*s,dz*(s-slope*u*c)-dx*slope*v);
-      return {p,n,light:.82+.36*d,uv:[(pale?.75:.25)+.25*u*d,.75+.25*v*d]};
+      return {p,n,light:.82+(bud?.13:.36)*d,uv:[(pale?.75:.25)+.25*cos(theta)*d,.75+.25*sin(theta)*d]};
     }
     for (let i=0;i<8;i++) {
       face(color,centre,ring(i+1,.46),ring(i,.46));
@@ -152,7 +158,7 @@ export function plantBox(m,width,full) {
       const a=offset+k*TAU/size+j*1.34;
       const tip=[spray[0]+.046*cos(a),spray[1]+rand(-.009,.055),spray[2]+.048*sin(a)];
       stalk(spray,tip);
-      bloom(tip,mature?rand(.039,.061):rand(.026,.047));
+      bloom(tip,mature?rand(.039,.061):rand(.026,.047),a,k===size-1);
     }
   }
   const runners=mature?(full?5:3):1;

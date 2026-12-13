@@ -1,4 +1,4 @@
-import { scanned } from '../haven/surfaces.js';
+import { burnishedMetal, scanned } from '../haven/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
@@ -9,7 +9,7 @@ function rollMetal(T,points,sides,returned) {
   const last=points.length-1, radius=Math.max(...points.map(p=>p.x));
   if(!radius||points.length<3||points.slice(1,-1).some(p=>!p.x))return;
   const seated=i=>returned&&(i===0||i===last);
-  const n=points.map((p,i)=>p.x?Math.min(seated(i)?6:8,sides):0);
+  const n=points.map((p,i)=>p.x?Math.min(seated(i)?8:6,sides):0);
   const cost=i=>!i||i===last?1:2;
   let left=n.reduce((total,k,i)=>total+cost(i)*(k?sides-k:0),0);
   while(left){
@@ -20,7 +20,8 @@ function rollMetal(T,points,sides,returned) {
       // On an inturned lip the two ends are seated under other parts.
       // Spend the available perimeter samples on the outer shoulder.
       const radial=points[i].x/radius;
-      const error=radial*radial*radial*delta*(seated(i)?.068:1);
+      const under=i===1&&!points[0].x&&points[0].y===points[i].y;
+      const error=radial**4*delta*(seated(i)?.068:under?.24:1);
       if(error>score){score=error;winner=i}
     }
     if(!score)break;
@@ -145,8 +146,7 @@ function surface(T, part, level, finish, refinement) {
     }
     return new T.LatheGeometry(points,slices);
   }
-  // A ring at every authored control point, no spline overshoot outside the paid proxy.
-  const path = part.points.map(v => new T.Vector3(...v));
+  const path = (chosen?.path??part.points).map(v => new T.Vector3(...v));
   const vertices = [], normals = [], uv = [], indices = [];
   const n = new T.Vector3(), b = new T.Vector3(), dir = new T.Vector3();
   const side = new T.Vector3();
@@ -186,18 +186,38 @@ function openDiffuser(part){
     part.points.every(([r,h],i)=>r>0 && (!i||h>part.points[i-1][1]));
 }
 
-// The carrying wire has a very small projected radius. Keep all its
-// control points, and redistribute sides only inside the same near mesh.
-// The first extra ring goes to the diffuser. Use any triangles left
-// over for round metal collars and for the edges of the shade.
+// A fine carrying bow can trade redundant samples for the hardware it
+// supports. Remove only isolated samples on a monotone segment, never a
+// grip extremum or a bend farther than a fifth of the wire radius.
+function wirePath({points,radius}) {
+  if(points.length<9)return points;
+  const path=[points[0]];
+  for(let i=1;i<points.length-1;i++){
+    const a=points[i-1],p=points[i],b=points[i+1];
+    if(path.at(-1)===a&&p.every((x,j)=>(x-a[j])*(b[j]-x)>=0)){
+      const d=b.map((x,j)=>x-a[j]);
+      const span=d.reduce((s,x)=>s+x*x,0);
+      if(span){
+        const t=d.reduce((s,x,j)=>s+x*(p[j]-a[j]),0)/span;
+        if(d.reduce((s,x,j)=>s+(a[j]+t*x-p[j])**2,0)<(.19*radius)**2)continue;
+      }
+    }
+    path.push(p);
+  }
+  return [...path,points.at(-1)];
+}
+
 function refineWicks(pack){
   const chosen=new Map();
-  let credit=0;
+  if(!pack.parts.some(p=>pack.materials[p.slot].finish==='wick'&&openDiffuser(p)))return null;
+  let credit=0,spare=0;
   for(const p of pack.parts){
     if(p.form!=='rail'||p.radius>.009||p.segments<6)continue;
     // Keep at least four sides at the ends of the fine cage rods.
     const reduction=2;
-    chosen.set(p,{sides:p.segments-reduction});
+    const path=wirePath(p),sides=p.segments-reduction;
+    chosen.set(p,{sides,path});
+    spare+=2*sides*(p.points.length-path.length)*p.copies.length;
     credit+=2*reduction*(p.points.length-1)*p.copies.length;
   }
   let lit=false;
@@ -212,6 +232,7 @@ function refineWicks(pack){
     lit=true;
   }
   if(!lit)return null;
+  credit+=spare;
   const collars=pack.parts.filter(p=>p.form==='lathe'&&pack.materials[p.slot].metalness>=.55&&p.segments<28);
   for(const p of collars){
     const open=Number(p.points[0][0]===0)+Number(p.points.at(-1)[0]===0);
@@ -230,6 +251,8 @@ function refineWicks(pack){
          pack.parts.some(p=>p!==part&&p.slot===part.slot))continue;
       item.burner=casing.slot;
       credit-=60;
+      // Seven turned sections at eight sectors cost at most 96 faces.
+      if(spare&&credit>=36){item.rolled=true;credit-=36}
       break;
     }
   }
@@ -258,6 +281,20 @@ function refineWicks(pack){
     item.returnRadius=base*.89;
     credit-=fee*item.sides;
     item.price+=fee;
+  }
+  if(spare) {
+    for(const [p,item] of chosen){
+      if(item.sides!==4||!item.path||item.path.length>5)continue;
+      const cost=4*(item.path.length-1)*p.copies.length;
+      if(cost>credit)continue;
+      item.sides=6;
+      credit-=cost;
+    }
+    for(const p of collars){
+      const item=chosen.get(p);
+      if(!item?.returnRadius)continue;
+      while(item.sides<16&&credit>=item.price){credit-=item.price;item.sides++}
+    }
   }
   for(let i=0;i<28;i++){
     let spent=0;
@@ -346,9 +383,11 @@ export function bakeLevel(T, pack, level) {
     const room=bore*Math.cos(Math.PI/detail.sides)-Math.hypot(offsetX,offsetZ);
     if(room<.095*span.x)continue;
     const radius=Math.min(room,.288*span.x),width=.08*span.x;
+    const lip=detail.rolled?[[width*1.61,-.255],[width*1.68,-.222]]:[[width*1.826,-.231]];
     const shape=[[radius,-.5],[radius*.924,-.413],[width,-.352],
-      [width*1.826,-.231],[width*.636,-.193],[width*.43,-.093]];
-    const burner=new T.LatheGeometry(shape.map(([r,h])=>new T.Vector2(r,h*span.y)),6);
+      ...lip,[width*.636,-.193],[width*.43,-.093]];
+    const points=shape.map(([r,h])=>new T.Vector2(r,h*span.y));
+    const burner=detail.rolled?rollMetal(T,points,8,false):new T.LatheGeometry(points,6);
     burner.translate(center.x+offsetX,center.y,center.z+offsetZ);
     groups.get(detail.burner).push(burner);
   }
@@ -527,6 +566,14 @@ export function buildAssembly(params, T) {
       color: m.color, roughness: m.roughness ?? 0.65, metalness: m.metalness ?? 0,
       emissive: m.color, emissiveIntensity: m.emit ?? 0, clearcoat: m.clearcoat ?? 0,
     });
+    // Clear lacquer follows the fine tooling under it. Use only the
+    // relief of the shared alloy. Base pigment, polish and metal fraction
+    // stay authored, independent of any light in this assembly.
+    if(!m.finish && m.clearcoat>0 && m.metalness>=.55){
+      const {bumpMap}=burnishedMetal(T);
+      Object.assign(material,{bumpMap,bumpScale:.63,
+        clearcoatRoughnessMap:bumpMap,clearcoatRoughness:.38});
+    }
     if(m.finish==='wick' && m.emit>0){
       material.userData.wickIntensity=m.emit;
       const parts=pack.parts.filter(p=>p.slot===slot);

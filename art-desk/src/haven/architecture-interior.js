@@ -877,7 +877,7 @@ function hearth(m) {
     const heat=(.439+.28*n+.15*fold+.118*Math.sin(age*11.12+i))*edge;
     const ash=(1-heat)*age*.091;
     const p=[(i-21)*.02629+.009*n,.238+(.037+.021*fold+.016*n+.009*age)*edge,
-      .071+.03923*j+.012*fold+.006*age];
+      .071+.03923*j*(1.46-.46*j/13)+.008*fold+.005*age];
     return {p,c:[.015+heat**6*1.74+ash,.005+.173*heat**7+ash*.74,.003+ash*.51]};
   };
   for(let i=0;i<42;i++) for(let j=0;j<13;j++) {
@@ -892,7 +892,7 @@ function hearth(m) {
   // The bark twists and flakes; on the inside of the split only the portions
   // close to the rising hot gas receive the fluctuating red light.
   for(let j=0;j<4;j++) {
-    const cross=j===3,knots=[14,16,18,17][j],sides=15;
+    const cross=j===3,knots=[10,12,18,17][j],sides=[13,13,19,16][j];
     // Bark cracks along the stem. Use a different knot and split for
     // each billet, and keep the inner splinter on the edge of the split.
     const seam=2.37*j+.51;
@@ -910,19 +910,23 @@ function hearth(m) {
       // Span the back and front billets. The high end used to clear
       // the front log. Seat both ends at the wood-to-wood contact.
       const lift=cross?.549-.018*u:.419+.012*u+.021*Math.sin(4.4*u+2*j);
-      return [x,lift+r*Math.sin(b),(cross?.106+.338*u:.084+j*.157+.021*u)+r*Math.cos(b)];
+      return {p:[x,lift+r*Math.sin(b),(cross?.106+.338*u:.084+j*.157+.021*u)+r*Math.cos(b)],
+        scorch:(cross?-1:1)*(1+split)};
     };
-    const bark=(k,i)=>{
-      const a=i*TAU/sides, u=k/knots;
-      const b=barkAngle(a,u);
-      const slope=cross?.41:.05;
-      const x=-slope*Math.cos(b)-.11*Math.sin(b);
-      const len=Math.hypot(1,x);
-      return [x/len,Math.sin(b)/len,Math.cos(b)/len];
-    };
+    const rings=Array.from({length:knots+1},(_,k)=>Array.from({length:sides},(_,i)=>section(k,i)));
+    // Central differences follow the actual undercuts at knots and splits.
+    // The first and last ring use one-sided tangents, independent of the cap.
+    for(let k=0;k<=knots;k++)for(let i=0;i<sides;i++){
+      const delta=(a,b)=>a.p.map((v,j)=>v-b.p[j]);
+      const [x,y,z]=delta(rings[Math.min(k+1,knots)][i],rings[Math.max(k-1,0)][i]);
+      const [u,v,w]=delta(rings[k][(i+1)%sides],rings[k][(i+sides-1)%sides]);
+      const n=[y*w-z*v,z*u-x*w,x*v-y*u],len=Math.hypot(...n);
+      rings[k][i].n=n.map(q=>q/len);
+    }
     for(let i=0;i<sides;i++) {
+      const next=(i+1)%sides;
       for(let k=0;k<knots;k++) {
-        const a=section(k,i),b=section(k+1,i),c=section(k+1,i+1),d=section(k,i+1);
+        const corners=[rings[k][i],rings[k+1][i],rings[k+1][next],rings[k][next]];
         const dye=['#64534b','#938b79','#483734','#7a6a61'][j];
         // Char runs along the grain. Share corner values between
         // neighbouring sections so each quad cannot read as a scale.
@@ -930,23 +934,32 @@ function hearth(m) {
           const t=TAU*i/sides,crack=Math.cos(4*t+j*3.49+.34*Math.sin(k*.39+t)+.28*Math.cos(k*.8-seam));
           const soot=.21+.26*Math.sin(3*t+Math.cos(k*.7+j))+.071*Math.cos(3.41*k+t);
           const fleck=(.622+.184*Math.cos(k*.41+j*4.72+2*t)-.27*soot)*(1-.51*crack**16);
-          const glow=Math.max(0,Math.sin(k*1.51+t*5.7+j)*.76+.63*crack-.96);
-          return [fleck+.76*glow,fleck+.072*glow,fleck*(1-.11*glow)];
+          const coal=fleck*(1.39-.39*Math.abs(rings[k][i].scorch));
+          return [coal,coal*.96,coal*.87];
         };
-        m.curvedFace('wood',dye,[a,b,c,d],[bark(k,i),bark(k+1,i),bark(k+1,i+1),bark(k,i+1)],
-          [burn(k,i),burn(k+1,i),burn(k+1,i+1),burn(k,i+1)],([x,y,z])=>[x*(1.19+j*.21)+j*1.347+.28*y,
-            (y-z*.44)*2.69+x*(.19+.084*j)+j*.734]);
+        m.curvedFace('wood',dye,corners.map(v=>v.p),corners.map(v=>v.n),
+          [burn(k,i),burn(k+1,i),burn(k+1,next),burn(k,next)],([x,y,z])=>[x*(1.19+j*.21)+j*1.347+.28*y,
+            (y-z*.44)*2.69+x*(.19+.084*j)+j*.734],corners.map(v=>v.scorch));
       }
     }
     for(const k of [0,knots]) {
-      const ring=Array.from({length:sides},(_,i)=>section(k,i));
+      const ring=rings[k].map(v=>v.p);
       // Burnt end grain. Keep the black core inside the uneven rim,
       // without triangles spanning the entire width of a split.
       if(k)ring.reverse();
       const centre=ring.reduce((p,a)=>p.map((v,i)=>v+a[i]/sides),[0,0,0]);
-      centre[0]+=k?-.006:.006;
+      const sign=k?-1:1;
+      centre[0]+=sign*(j<2?.006:.018);
+      const core=j<2?ring:ring.map((p,i)=>{
+        const fraction=.69+.085*Math.cos(3.4*i+seam);
+        const point=p.map((v,a)=>centre[a]+fraction*(v-centre[a]));
+        point[0]+=sign*(.004+.008*Math.sin(3*i+j));
+        return point;
+      });
       for(let i=0;i<sides;i++){
-        const p=ring[i],q=ring[(i+1)%sides];
+        const next=(i+1)%sides,p=core[i],q=core[next];
+        if(j>=2)face('pottery','#6e564a',[p,ring[i],ring[next],q],
+          [.41,.76+.34*Math.cos(i*4.13),.83,.5]);
         const c=(i+5*j)%7===0?.16:.68+.3*Math.cos(2.17*i+seam);
         face('pottery','#493329',[centre,p,q],[.34,c,1.24*c]);
       }

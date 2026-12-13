@@ -1,6 +1,6 @@
 import { workshopMesh, BOTH, TAU } from './architecture-mesh.js';
 import { dressQuay } from './foreshore.js';
-import { pavingRelief, tidalStone, wrapLength } from './surfaces.js';
+import { burnishedMetal, pavingRelief, tidalStone, wrapLength } from './surfaces.js';
 
 const iron = '#58483b', gilt = '#cb9858', bronze = '#806242';
 const glass = [2.65,1.06,.33];
@@ -8,39 +8,7 @@ export function bridgeHeight(z) {return 4 + .82*(1-z*z/64);}
 
 // The same brushed alloy on the lamps, instrument and resonator. Use
 // object-space metres for the wear so seams don't repeat at each lathe facet.
-const finishes=new WeakMap();
 export function burnish(T,mesh,turnedUV=false) {
-  if(!finishes.has(T)){
-    const size=256, rgb=new Uint8ClampedArray(size*size*4), grain=new Uint8ClampedArray(rgb.length);
-    let seed=541;
-    const noise=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
-    for(let j=0;j<size;j++){
-      const y=j*TAU/size, line=noise()-.5;
-      for(let i=0;i<size;i++){
-        const x=i*TAU/size, k=4*(j*size+i);
-        const drift=Math.sin(x*3+Math.cos(4*y))+Math.cos(y*5+Math.sin(x*7)*1.8)
-          +.41*Math.sin(x*15+y*23)+.32*Math.sin(x*31-y*19);
-        const graininess=noise(), pit=graininess<.012?.42:0;
-        const oxide=Math.max(0,drift-1.12)*.26+pit;
-        const value=236+15*line+22*(graininess-.5)-148*oxide;
-        rgb[k]=value-71*oxide;rgb[k+1]=value;rgb[k+2]=value+20*oxide;rgb[k+3]=255;
-        grain[k]=121+14*line+33*graininess-135*pit;
-        grain[k+1]=124+21*line+33*graininess+142*oxide;
-        grain[k+2]=233-121*oxide;grain[k+3]=255;
-      }
-    }
-    const texture=data=>{
-      const t=new T.DataTexture(new Uint8Array(data.buffer),size,size);
-      t.wrapS=t.wrapT=T.RepeatWrapping;
-      t.generateMipmaps=true;
-      t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;
-      t.needsUpdate=true;
-      return t;
-    };
-    const map=texture(rgb), surface=texture(grain);
-    map.colorSpace=T.SRGBColorSpace;
-    finishes.set(T,{map,roughnessMap:surface,metalnessMap:surface,bumpMap:surface});
-  }
   const {position,uv}=mesh.geometry.attributes;
   if(!turnedUV)for(let i=0;i<position.count;i++){
     const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
@@ -50,7 +18,7 @@ export function burnish(T,mesh,turnedUV=false) {
     const twist=.16*Math.cos(5.8*x+z+1.9*y)+.21*Math.sin(x*2.23-3.64*z);
     uv.setXY(i,1.84*x+1.13*z+.29*y+run,2.3*y-.84*z+.1*x+twist);
   }
-  Object.assign(mesh.material,finishes.get(T),{metalness:.86,roughness:.59,bumpScale:.00064,envMapIntensity:1.18});
+  Object.assign(mesh.material,burnishedMetal(T),{metalness:.86,roughness:.59,bumpScale:.00064,envMapIntensity:1.18});
 }
 
 function lamp(m,x,y,z,k=1) {

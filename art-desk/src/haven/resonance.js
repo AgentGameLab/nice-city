@@ -145,20 +145,36 @@ function footing({box,face,rand},width,depth,lo,hi,count){
         [-w+taper,-d],[-w,-d+taper],[-w,d-taper]];
       const chip=corners.map(()=>rand(.55,1.6));
       const seam=3.91*Math.sin(x*17.15+z*4.17+lo),turn=.18*Math.sin(5.39*x-z);
-      const grain=([u,h,v])=>[seam+u*.71-v*.28,h-.34*seam+turn*u+.39*v];
+      const cs=Math.cos(turn),sn=Math.sin(turn);
+      const grain=([u,h,v])=>[seam+u*cs-v*sn,-.34*seam+u*sn+v*cs];
       const ring=(y,b,slope=0)=>corners.map(([a,c],k)=>[
         x+a*(1-b*chip[k]/w),y+(slope+(y===lo?0:.007))*(chip[k]-1),z+c*(1-(b+.012)*chip[k]/d)]);
       const top=hi+rand(-.003,.001);
-      const rows=[ring(lo,.013),ring(lo+.019,0,.009),ring(top-wear,.002,-wear),ring(top,wear)];
+      const rows=[ring(lo,.013),ring(lo+.019,0,.009),ring(top-wear,.002,-wear),ring(top,wear,-.007)];
       const shades=[.37,.72,.91,1.08];
-      for(let k=1;k<4;k++)for(let a=0;a<corners.length;a++){
-        const b=(a+1)%corners.length, base=rows[k-1],cap=rows[k];
-        face('grit',tone,[base[a],base[b],cap[b],cap[a]],
-          [shades[k-1],shades[k-1],shades[k],shades[k]],0,grain);
+      // Unroll the rough arris with the riser. A projection down the
+      // face would collapse at the returns and smear the chipped bevel.
+      const dist=([a,b,c],[u,v,w])=>Math.hypot(a-u,b-v,c-w);
+      const size=corners.length;
+      let u=seam;
+      for(let i=0;i<size;i++){
+        const a=(i+6)%size,b=(a+1)%size;
+        const end=u+dist(rows[1][a],rows[1][b]);
+        let va=-.34*seam,vb=va;
+        for(let k=1;k<rows.length;k++){
+          const base=rows[k-1],cap=rows[k];
+          const startA=va,startB=vb;
+          va+=dist(base[a],cap[a]);vb+=dist(base[b],cap[b]);
+          const heights=[startA,startB,vb,va];
+          face('grit',tone,[base[a],base[b],cap[b],cap[a]],
+            [shades[k-1],shades[k-1],shades[k],shades[k]],0,
+            (_,j)=>[j===1||j===2?end:u,heights[j]]);
+        }
+        u=end;
       }
       const lid=rows[3];
       for(let a=0;a<lid.length;a++)face('grit',tone,[[x,top,z],lid[a],lid[(a+1)%lid.length]],
-        [.71,1.08,1.08],0,grain);
+        [1.01,1.06,1.06],0,grain);
       left=right;
     }
   }

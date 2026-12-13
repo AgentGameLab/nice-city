@@ -186,12 +186,12 @@ function canvasPoint(fore,u,v) {
   const b=Math.sin(Math.PI*u),a=Math.sin(Math.PI*v);
   const twist=(fore?.233:-.482)*u*v;
   if(fore) return [
-    .055+twist-.418*b*(.41+.59*a)-.029*b*Math.cos(v*23+u*(2+v*6))-.058*a*(1-u),
+    .055+twist-.418*b*(.41+.59*a)-.029*b*Math.cos(v*16+u*(2+v*4))-.058*a*(1-u),
     6.119-v*3.589-.11*u*v-.104*a*b,
     .881+u*(.069+2.723*v)+.169*v,
   ];
   return [
-    -.091+twist-.638*b*(.25+.75*a)-.108*u-.089*u*a-.041*b*Math.cos(v*26-u*(5+v*6))-.052*a*u*u,
+    -.091+twist-.638*b*(.25+.75*a)-.108*u-.089*u*a-.041*b*Math.cos(v*20-u*(4+v*4))-.052*a*u*u,
     5.698-3.29*v+u*(.684-.637*v)-.145*b*a,
     .396-u*(1.926+1.707*v)-.041*v+.107*a*b+.096*a*u,
   ];
@@ -446,7 +446,7 @@ function sails(T,h,surface,hull) {
       // Small short waves depart from the luff, curving towards the foot
       // as the free edge snaps open and the load returns to the spar.
       const travel=(jib?1-u:u)*21.61+v*3.74+2.35*Math.sin(v*3+u)-(jib?10.03:7.21)*t;
-      const foldHeight=gores[i]*(slack*.86+.21*twist)*(.093*Math.sin(travel)+.031*Math.sin(travel*1.97+v*6));
+      const foldHeight=gores[i]*(slack*.86+.21*twist)*(.093*Math.sin(travel)+.017*Math.sin(travel*1.79+v*4));
       const pulse=.41+.59*Math.cos(t*(jib?1.82:1.11)+fold*.41)**4;
       const edge=leech[i]*(.08*gust+(.064+.154*slack+.061*twist)*pulse*Math.sin(curl+fold*.63));
       // The footprint of a filling sail shrinks in both the chord

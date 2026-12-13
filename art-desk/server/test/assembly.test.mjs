@@ -24,6 +24,9 @@ test('wick optics require a single hollow diffuser and never repaint another slo
     assert.equal(metal.roughness,.39);
     assert.equal(metal.metalness,.64);
     assert.ok(!metal.map && !metal.normalMap && !metal.colorNode);
+    assert.ok(metal.bumpMap?.isDataTexture && metal.clearcoatRoughnessMap===metal.bumpMap);
+    const wire=group.children.find(o=>o.material.color.getHexString()==='bb8846').material;
+    assert.equal(wire.bumpMap,null);
   };
   const bulb=group=>group.children.find(o=>o.material.userData.wickIntensity).material;
   const single=buildAssembly(params,GPU);

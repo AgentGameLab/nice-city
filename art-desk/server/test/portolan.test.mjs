@@ -34,6 +34,24 @@ test('chart and sounding slip rest on the desk and own their individual ink text
   assert.equal(releases,1);
 });
 
+test('each split carries its own grain direction into the glowing fissures',()=>{
+  const root=interior();
+  const wood=root.getObjectByName('lodge-wood');
+  const {position,scorch}=wood.geometry.attributes;
+  assert.equal(scorch.count,position.count);
+  const samples=new Set();
+  for(let i=0;i<scorch.count;i++){
+    const heat=scorch.getX(i);
+    if(!heat)continue;
+    assert.ok(Math.abs(heat)>=1 && Math.abs(heat)<=2);
+    assert.ok(position.getX(i)>2.8 && position.getY(i)<.65 && position.getZ(i)>.53);
+    if(Math.abs(heat)>1.6)samples.add(Math.sign(heat));
+  }
+  assert.equal(samples.size,2);
+  assert.ok(wood.material.userData.coals.isNode);
+  assert.ok(root.getObjectByName('lodge-lit').material.colorNode.isNode);
+});
+
 test('the firebox encloses its socket and exposes only one emitting boundary to a camera',()=>{
   const root=interior(),ember=root.getObjectByName('lodge-ember');
   assert.ok(ember.material.colorNode.isNode);
