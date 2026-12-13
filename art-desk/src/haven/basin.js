@@ -124,11 +124,11 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   env.passageStage=passageStage;
   root.position.set(origin.x,datum,origin.z);
   const sky=new T.Mesh(new T.SphereGeometry(1930,64,32),new T.MeshBasicMaterial({
-    side:T.BackSide,depthWrite:false,fog:false,
+    color:0x243447,side:T.BackSide,depthWrite:false,fog:false,
   }));
   sky.renderOrder=200;
   sky.rotation.y=yaw;
-  sky.visible=false;
+  sky.visible=true;
   scene.add(sky);
   const skyReady=fetch(skyURL,{signal}).then(r=>{
     if(!r.ok) throw Error('Sky map unavailable');
@@ -385,7 +385,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       if(night && !nightSky)nightSky=afterglow(T,daySky,moonDir,yaw);
       sky.material.map=night?nightSky:daySky;
     }
-    sky.material.color.copy(white).multiplyScalar(1-.44*cloud);
+    if(daySky)sky.material.color.copy(white).multiplyScalar(1-.44*cloud);
     env.hemi.color.set('#bdd4f1');
     env.hemi.groundColor.set('#cfac8b');
     if(reflection){
