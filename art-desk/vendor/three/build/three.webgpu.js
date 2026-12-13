@@ -30758,6 +30758,7 @@ class RenderObject {
 		 * @default null
 		 */
 		this._sourceMaterial = renderer._currentSourceMaterial;
+		this._opaqueDepthOnly = material._opaqueDepthOnly;
 
 		/**
 		 * An event listener which is defined by `RenderObjects`. It performs
@@ -31596,11 +31597,12 @@ class RenderObjects {
 
 		let renderObject = chainMap.get( _chainKeys$3 );
 
-		// A replacement can have the same version and layout. Rebind its
-		// texture references and dispose listeners before considering reuse.
-		if ( renderObject !== undefined && material._shadowAlphaTransitions > 0 &&
-			object.material === this.renderer._currentSourceMaterial &&
-			( renderObject._sourceMaterial !== object.material || renderObject.geometry !== object.geometry ) ) {
+		// Changing the shadow path (including transmitted light) may leave
+		// the shared override's version unchanged. Rebind this draw only.
+		if ( renderObject !== undefined && material.isShadowPassMaterial === true &&
+			( renderObject._opaqueDepthOnly !== material._opaqueDepthOnly ||
+				( material._shadowAlphaTransitions > 0 && object.material === this.renderer._currentSourceMaterial &&
+					( renderObject._sourceMaterial !== object.material || renderObject.geometry !== object.geometry ) ) ) ) {
 
 			renderObject.dispose();
 			renderObject = undefined;
@@ -61770,6 +61772,42 @@ const _vector4 = /*@__PURE__*/ new Vector4();
 
 const _shadowSide = { [ FrontSide ]: BackSide, [ BackSide ]: FrontSide, [ DoubleSide ]: DoubleSide };
 
+const _opaqueShadowNodes = Object.freeze( { colorNode: null, depthNode: null, positionNode: null } );
+
+const _isShadowNode = ( value ) => value !== null && value !== undefined && value.isNode === true;
+
+// An opaque depth-only caster ignores the shadow colour, so the pass keeps
+// its own black node instead of building one per material. Only a plain map
+// or a colour node its class declares side-effect free qualifies. Anything
+// that can discard, move, blend, transmit or run hooks keeps the full path.
+function _isOpaqueShadowCaster( object, material, group ) {
+
+	if ( object.isMesh !== true || object.material !== material || group !== null ||
+		object.isInstancedMesh || object.isBatchedMesh || object.isSkinnedMesh || object.count > 1 ||
+		object.onBeforeShadow !== Object3D.prototype.onBeforeShadow ||
+		object.onAfterShadow !== Object3D.prototype.onAfterShadow ||
+		object.onBeforeRender !== Object3D.prototype.onBeforeRender ||
+		object.onAfterRender !== Object3D.prototype.onAfterRender ) return false;
+
+	if ( material.alphaTest > 0 || material.alphaMap || material.alphaHash === true || material.alphaToCoverage === true ||
+		_isShadowNode( material.alphaTestNode ) || _isShadowNode( material.opacityNode ) || material.clippingPlanes?.length ||
+		material.transparent === true || material.transmission > 0 || _isShadowNode( material.transmissionNode ) || _isShadowNode( material.backdropNode ) ||
+		material.displacementMap || _isShadowNode( material.castShadowNode ) || _isShadowNode( material.maskShadowNode ) || _isShadowNode( material.maskNode ) ||
+		_isShadowNode( material.depthNode ) || _isShadowNode( material.positionNode ) || _isShadowNode( material.castShadowPositionNode ) ) return false;
+
+	if ( _isShadowNode( material.colorNode ) && material.colorNode !== material.constructor.opaqueShadowColorNode ) return false;
+
+	const map = material.map;
+
+	if ( map && ( map.isTexture !== true || map.isVideoTexture || map.isRenderTargetTexture ||
+		map.isFramebufferTexture || map.isDepthTexture ) ) return false;
+
+	const morph = object.geometry.morphAttributes;
+
+	return ! ( morph.position || morph.normal || morph.color );
+
+}
+
 /**
  * Base class for renderers.
  */
@@ -62612,9 +62650,12 @@ class Renderer {
 	 * @param {Camera} camera - The camera that is used to render the scene.
 	 * @param {?Scene} targetScene - If the first argument is a 3D object, this parameter must represent the scene the 3D object is going to be added.
 	 * @param {onProgressCallback} [onProgress] - Executed while the compilation is in progress.
+	 * @param {?{firstView: boolean, callDepth: number}} [options=null] - `firstView` compiles the visible
+	 * render list for a nested pass at `callDepth` with concurrent pipeline creation. Omitted keeps the
+	 * default sequential compile.
 	 * @return {Promise} A Promise that resolves when the compile has been finished.
 	 */
-	async compileAsync( scene, camera, targetScene = null, onProgress = null ) {
+	async compileAsync( scene, camera, targetScene = null, onProgress = null, options = null ) {
 
 		if ( this._isDeviceLost === true ) return;
 
@@ -62651,7 +62692,8 @@ class Renderer {
 		const outputRenderTarget = this._renderTarget || this._outputRenderTarget;
 		const useXRCamera = this.xr.isPresenting === true && this.isOutputTarget;
 		const renderTarget = useFrameBufferTarget ? this._getFrameBufferTarget() : outputRenderTarget;
-		const renderContext = this._renderContexts.get( renderTarget, this._mrt );
+		const firstView = options !== null && options.firstView === true && Number.isInteger( options.callDepth ) && options.callDepth >= 0;
+		const renderContext = firstView ? this._renderContexts.get( renderTarget, this._mrt, options.callDepth ) : this._renderContexts.get( renderTarget, this._mrt );
 		const activeMipmapLevel = this._activeMipmapLevel;
 
 		const compilationPromises = [];
@@ -62773,6 +62815,13 @@ class Renderer {
 		this._handleObjectFunction = previousHandleObjectFunction;
 		this._compilationPromises = previousCompilationPromises;
 
+		if ( firstView === true ) {
+
+			await this._compileFirstView( compilationPromises, onProgress );
+			return;
+
+		}
+
 		// Process compilation work items sequentially to avoid freezing
 		// Yields between objects to keep animation smooth
 
@@ -62818,6 +62867,87 @@ class Renderer {
 
 			// Yield between objects to allow animation frames
 			await yieldToMain();
+
+		}
+
+	}
+
+	/**
+	 * Prepares queued work items of a first-view `compileAsync()` synchronously and
+	 * creates their render pipelines concurrently. Node `updateBefore/After` are not
+	 * called: the real first frame runs them (reflections would draw an extra time).
+	 * Every pending pipeline promise is awaited, including after an exception.
+	 *
+	 * @private
+	 * @param {Array<Object>} items - The queued work items.
+	 * @param {?onProgressCallback} onProgress - Progress callback.
+	 * @return {Promise} Resolves when all pipelines are created.
+	 */
+	async _compileFirstView( items, onProgress ) {
+
+		const batchSize = 96;
+		const newBatch = () => {
+
+			const batch = [];
+			batch.retrySync = true;
+			return batch;
+
+		};
+
+		const total = items.length;
+		let loaded = 0;
+		let pending = newBatch();
+
+		try {
+
+			for ( const item of items ) {
+
+				if ( this._isDeviceLost === true ) break;
+
+				const renderObject = this._objects.get( item.object, item.material, item.scene, item.camera, item.lightsNode, item.renderContext, item.clippingContext, item.passId );
+				renderObject.drawRange = item.object.geometry.drawRange;
+				renderObject.group = item.group;
+
+				this._nodes.getForRender( renderObject );
+
+				const preCompiling = this._isPreCompiling;
+				this._isPreCompiling = true;
+
+				try {
+
+					this._geometries.updateForRender( renderObject );
+					this._nodes.updateForRender( renderObject );
+					this._bindings.updateForRender( renderObject );
+
+				} finally {
+
+					this._isPreCompiling = preCompiling;
+
+				}
+
+				this._pipelines.getForRender( renderObject, pending );
+
+				loaded ++;
+
+				if ( onProgress !== null ) {
+
+					onProgress( new ProgressEvent( 'progress', { lengthComputable: true, loaded, total } ) );
+
+				}
+
+				if ( pending.length >= batchSize ) {
+
+					const batch = pending;
+					pending = newBatch();
+					await Promise.all( batch );
+
+				}
+
+			}
+
+		} finally {
+
+			if ( pending.length > 0 ) await Promise.all( pending );
 
 		}
 
@@ -65483,7 +65613,13 @@ class Renderer {
 
 			if ( overrideMaterial.isShadowPassMaterial ) {
 
-				const { colorNode, depthNode, positionNode } = this._getShadowNodes( material );
+				const opaque = this.shadowMap.transmitted !== true && ! clippingContext?.intersectionPlanes?.length && ! clippingContext?.unionPlanes?.length &&
+					_isOpaqueShadowCaster( object, material, group );
+				// Node materials can leave null where a plain material has undefined.
+				// Only canonicalise the transparent flag on this proven opaque path.
+				if ( opaque ) overrideMaterial.transparent = false;
+				overrideMaterial._opaqueDepthOnly = opaque;
+				const { colorNode, depthNode, positionNode } = opaque ? _opaqueShadowNodes : this._getShadowNodes( material );
 
 				if ( this.shadowMap.type === VSMShadowMap ) {
 
@@ -85753,11 +85889,21 @@ class WebGPUPipelineUtils {
 
 		if ( promises === null ) {
 
-			pipelineData.pipeline = device.createRenderPipeline( _renderPipelineDescriptor );
+			try {
+
+				pipelineData.pipeline = device.createRenderPipeline( _renderPipelineDescriptor );
+
+			} catch ( err ) {
+
+				_renderPipelineDescriptor.reset();
+				device.popErrorScope().catch( error );
+				throw err;
+
+			}
 
 			_renderPipelineDescriptor.reset();
 
-			device.popErrorScope().then( ( err ) => {
+			return device.popErrorScope().then( ( err ) => {
 
 				if ( err !== null ) {
 
@@ -85792,6 +85938,15 @@ class WebGPUPipelineUtils {
 
 					_renderPipelineDescriptor.reset();
 
+					// Pop this pipeline's own scope before the first await. Concurrent
+					// creations would otherwise pop each other's scopes.
+					const scopePromise = device.popErrorScope().catch( ( err ) => {
+
+						if ( asyncError === null ) asyncError = err;
+						return null;
+
+					} );
+
 					if ( pipelinePromise !== null ) {
 
 						try {
@@ -85806,7 +85961,27 @@ class WebGPUPipelineUtils {
 
 					}
 
-					const errorScope = await device.popErrorScope();
+					const errorScope = await scopePromise;
+
+					// A first-view compile must not cache a non-validation failure as a
+					// permanently missing draw. Retry once with the synchronous path.
+					if ( errorScope === null && asyncError !== null && promises.retrySync === true &&
+						asyncError.reason !== 'validation' && renderObject.pipeline === pipeline ) {
+
+						warn( `WebGPURenderer: Async render pipeline creation failed (${ pipelineLabel }), retrying synchronously: ${ asyncError.message }` );
+
+						try {
+
+							await this.createRenderPipeline( renderObject, null );
+							asyncError = null;
+
+						} catch ( err ) {
+
+							asyncError = err;
+
+						}
+
+					}
 
 					if ( errorScope !== null || asyncError !== null ) {
 
