@@ -223,7 +223,11 @@ orbit.addEventListener('start', () => { cameraTouched = true; placeStep = 0; });
 new ResizeObserver(resize).observe(canvas);
 resize();
 
+const preloaderEl = $('nc-preloader');
+const preloaderCovers = () => !!preloaderEl && !preloaderEl.hidden && !preloaderEl.classList.contains('is-leaving');
+let firstViewWarming = false; // 首屏并发预编译在途：不出图，未就绪的管线不进 draw
 function renderFrame() {
+  if (firstViewWarming) return;
   views.render();
 }
 
@@ -253,7 +257,7 @@ function applyCityHour(sample, table) {
 }
 let budgetTick = 0, savedLens = null;
 renderer.setAnimationLoop(() => {
-  if (capturingSheet || savedLens) return;
+  if (capturingSheet || savedLens || firstViewWarming) return;
   const now = performance.now();
   const rawFrameMs = now - lastFrameStamp;
   lastFrameStamp = now;
@@ -919,6 +923,7 @@ function hasOpenModalOrDrawer() {
 }
 
 addEventListener('keydown', async (e) => {
+  if (preloaderCovers()) return;
   if (e.defaultPrevented || e.target?.closest?.('[role="dialog"], [role="tablist"]')) return;
   if (hasOpenModalOrDrawer()) return;
   if (e.key === 'Escape' && closeTopPanel()) { e.preventDefault(); return; }
@@ -2221,6 +2226,7 @@ async function startWorld(world) {
     window.__ncPreloader?.setStage?.(78, 'scene');
     const authenticated = worldShell.getAuthState().authenticated;
     const streaming = streamRequested && world.visibility === 'open';
+    let openWalk = false;
     // The open coast uses catalog assets. Share the loader's promise with its first mesh.
     if (world.visibility === 'open' && world.slug === 'polite-coast' && !streaming) void loadCatalogMap();
     const early = worldShell.takeScenePrefetch();
@@ -2243,6 +2249,7 @@ async function startWorld(world) {
         showToast(world.name, t('visit.updated'), 'info', 6000);
       }
     } else if (!proposalId && world.visibility === 'open' && !URL_PARAMS.has('device_code')) {
+      openWalk = !streaming;
       initialWalk = true;
       try { playMode.beginWalk(); } finally { initialWalk = false; }
       cameraTouched = true;
@@ -2250,6 +2257,18 @@ async function startWorld(world) {
     if (playMode.getMode() === 'walk') playMode.update(0, runtime.elapsed || 0);
     plotHud.refreshLandmark();
     plotHud.refreshOwnedParcels();
+    // 公共世界冷启步行：遮罩还盖着时把首屏可见区的世界管线并发编好，首帧照常出图。
+    if (openWalk && isWebGPU && playMode.getMode() === 'walk' && preloaderCovers()) {
+      firstViewWarming = true;
+      try {
+        await pipeline.warmFirstView();
+      } catch (error) {
+        console.warn('[art-desk] first-view precompile failed, rendering normally:', error);
+      } finally {
+        firstViewWarming = false;
+      }
+      if (epoch !== viewerEpoch) return location.reload();
+    }
     renderFrame();
     worldShell.markSceneReady();
     forecast?.dispose();

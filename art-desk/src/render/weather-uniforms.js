@@ -56,6 +56,26 @@ const PBR_COPY_KEYS = [
   'depthWrite', 'depthTest', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits',
 ];
 
+const textureSlots = PBR_COPY_KEYS.filter(k => k === 'map' || k.endsWith('Map'));
+
+class WeatherMaterial extends THREE.MeshStandardNodeMaterial {
+  // The renderer compares by identity. This graph only tints rgb without
+  // discard or alpha, so an opaque depth-only shadow can keep its black node.
+  static get opaqueShadowColorNode() { return weatherGraph.color; }
+
+  customProgramCacheKey() {
+    // r186's material key includes sampler state but omits UV channels and
+    // can alias a packed ORM binding with three individual texture inputs.
+    // Re-evaluate on overrides too. Share only identical texture bindings.
+    let key = super.customProgramCacheKey();
+    for (const slot of textureSlots) {
+      const map = this[slot];
+      if (map?.isTexture) key += '|' + slot + '=' + map.id + '/' + map.channel;
+    }
+    return key;
+  }
+}
+
 // Upgrade a MeshStandardMaterial into a weather-reactive MeshStandardNodeMaterial while
 // preserving all PBR textures/colors and 100% compatibility with applyOverrides().
 export function enhanceMaterialWithWeather(mat) {
@@ -64,7 +84,7 @@ export function enhanceMaterialWithWeather(mat) {
   if (!mat.isMeshStandardMaterial || mat.isNodeMaterial) return mat;
   if (mat.transparent && mat.opacity < 0.75) return mat; // keep glass/water untouched
 
-  const nm = new THREE.MeshStandardNodeMaterial();
+  const nm = new WeatherMaterial();
   for (const k of PBR_COPY_KEYS) {
     const v = mat[k];
     if (v === undefined) continue;
@@ -72,9 +92,19 @@ export function enhanceMaterialWithWeather(mat) {
     else nm[k] = v;
   }
   nm.userData = { ...(mat.userData || {}), weatherEnhanced: true };
+  nm.colorNode = weatherGraph.color;
+  nm.roughnessNode = weatherGraph.roughness;
+  return nm;
+}
 
+// Fn calls have identity in Three's node builder cache. Build the expressions
+// once. materialColor and materialRoughness still read the current draw's own
+// maps, pigment and roughness. No material, texture or override is shared here.
+const weatherGraph = createWeatherGraph();
+
+function createWeatherGraph() {
   // Albedo: rain darkening on upward surfaces + crisp snow accumulation on upward normals (normalWorld.y > 0.55)
-  nm.colorNode = Fn(() => {
+  const color = Fn(() => {
     const base = materialColor;
     const ny = normalWorld.y;
     const wp = positionWorld;
@@ -92,7 +122,7 @@ export function enhanceMaterialWithWeather(mat) {
   })();
 
   // Roughness: rain-wet specular sheen (with subtle animated ripple glint on high tier) & snow roughness
-  nm.roughnessNode = Fn(() => {
+  const roughness = Fn(() => {
     const baseR = materialRoughness;
     const ny = normalWorld.y;
     const wp = positionWorld;
@@ -111,5 +141,5 @@ export function enhanceMaterialWithWeather(mat) {
     return clamp(r, 0.06, 0.98);
   })();
 
-  return nm;
+  return { color, roughness };
 }

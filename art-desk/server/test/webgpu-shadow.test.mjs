@@ -171,3 +171,152 @@ test('alternating foliage and opaque shadows reuse only unchanged draw keys', as
   leaf.onBeforeShadow = () => {};
   for (let i=0;i<3;i++) refresh(() => {});
 });
+
+test('plain opaque casters keep the shadow black node and skip per-material shadow colour', async t => {
+  if (typeof nodeModule.registerHooks !== 'function') return t.skip('module hooks unavailable');
+  const html = await readFile(new URL('index.html', desk), 'utf8');
+  const { imports } = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+  const hooks = nodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      const target = imports[specifier];
+      return next(target ? new URL(target, desk).href : specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const T = await import('three/webgpu');
+  const { Fn, materialColor, positionLocal, float, vec3 } = await import('three/tsl');
+  const { enhanceMaterialWithWeather } = await import(new URL('src/render/weather-uniforms.js', desk).href);
+
+  const renderer = new T.WebGPURenderer({ canvas: { style: {}, width: 16, height: 16 } });
+  renderer.backend.init = async () => {};
+  const old = globalThis.self;
+  globalThis.self = { requestAnimationFrame: () => 1, cancelAnimationFrame() {} };
+  try { await renderer.init(); }
+  finally { if (old === undefined) delete globalThis.self; else globalThis.self = old; }
+  t.after(() => renderer._objects.dispose());
+
+  const light = new T.DirectionalLight(), scene = new T.Scene();
+  const pass = new T.ShadowNode(light).getShadowMaterial();
+  const black = pass.colorNode;
+  scene.overrideMaterial = pass;
+  const context = { id: 2 }, lights = {};
+  let seen, nodeCalls = 0;
+  const getShadowNodes = renderer._getShadowNodes;
+  renderer._getShadowNodes = function (m) { nodeCalls++; return getShadowNodes.call(this, m); };
+  renderer._handleObjectFunction = (object, material, sc, camera, lightsNode, group, clip, id) => {
+    const draw = renderer._objects.get(object, material, sc, camera, lightsNode, context, clip, id);
+    draw._bindings = []; // No GPU bindings to release in this device-free test.
+    seen = { color: material.colorNode, position: material.positionNode, side: material.side,
+      key: draw.getMaterialCacheKey(), draw };
+  };
+  const render = (o, material = o.material, group = null) => {
+    const before = nodeCalls;
+    renderer.renderObject(o, scene, light.shadow.camera, o.geometry, material, group, lights);
+    assert.equal(pass.colorNode, black, 'the shadow pass colour must be restored');
+    assert.equal(pass.positionNode, null);
+    return { ...seen, full: nodeCalls > before };
+  };
+  const mapped = () => { const m = new T.MeshStandardMaterial(); m.map = new T.Texture(); return m; };
+  const weather = () => enhanceMaterialWithWeather(mapped());
+  const mesh = (m, g = new T.BoxGeometry()) => new T.Mesh(g, m);
+
+  // Positive: a plain map and the identical weather graph share one shadow program.
+  const w1 = mesh(weather());
+  assert.equal(w1.material.colorNode, w1.material.constructor.opaqueShadowColorNode);
+  const keys = new Set();
+  for (const o of [mesh(mapped()), mesh(mapped()), w1, mesh(weather()), mesh(new T.MeshStandardMaterial())]) {
+    const r = render(o);
+    assert.equal(r.full, false, 'an eligible caster built shadow nodes');
+    assert.equal(r.color, black);
+    assert.equal(r.side, T.BackSide, 'a front-face caster still renders back faces');
+    keys.add(r.key);
+  }
+  assert.equal(keys.size, 1, 'eligible casters must share one shadow program key');
+  w1.material.shadowSide = T.DoubleSide;
+  assert.equal(render(w1).side, T.DoubleSide);
+  w1.material.shadowSide = null;
+
+  // Negative: every source of discard, alpha, motion, blending or hooks keeps the full path.
+  const custom = Fn(() => materialColor.rgb.mul(.5))();
+  const negatives = {
+    alphaTest: o => { o.material.alphaTest = .4; },
+    alphaTestNode: o => { o.material.alphaTestNode = float(.4); },
+    opacityNode: o => { o.material.opacityNode = float(.8); },
+    clipping: o => { o.material.clippingPlanes = [new T.Plane()]; },
+    afterRender: o => { o.onAfterRender = () => {}; },
+    alphaMap: o => { o.material.alphaMap = new T.Texture(); },
+    alphaHash: o => { o.material.alphaHash = true; },
+    transparent: o => { o.material.transparent = true; },
+    transmission: o => { o.material.transmission = .5; },
+    displacement: o => { o.material.displacementMap = new T.Texture(); },
+    customColor: o => { o.material.colorNode = custom; },
+    lookalikeWeather: o => {
+      const m = new T.MeshStandardNodeMaterial();
+      m.map = o.material.map;
+      m.colorNode = weather().colorNode; // Same expression, but the class does not vouch for it.
+      m.userData = { weatherEnhanced: true };
+      o.material = m;
+    },
+    mask: o => { o.material.maskNode = float(1).greaterThan(.5); },
+    maskShadow: o => { o.material.maskShadowNode = float(1).greaterThan(.5); },
+    depth: o => { o.material.depthNode = float(.5); },
+    position: o => { o.material.positionNode = positionLocal.add(vec3(0, .1, 0)); },
+    castPosition: o => { o.material.castShadowPositionNode = positionLocal; },
+    videoMap: o => { o.material.map = Object.assign(new T.Texture(), { isVideoTexture: true }); },
+    renderTargetMap: o => { o.material.map = new T.RenderTarget(4, 4).texture; },
+    morph: o => { o.geometry.morphAttributes.position = [o.geometry.attributes.position.clone()]; },
+    count: o => { o.count = 2; },
+    beforeShadow: o => { o.onBeforeShadow = () => {}; },
+    beforeRender: o => { o.onBeforeRender = () => {}; },
+  };
+  for (const [name, change] of Object.entries(negatives)) {
+    for (const make of [mapped, weather]) {
+      const o = mesh(make());
+      change(o);
+      assert.equal(render(o).full, true, `${name} must keep the full shadow path`);
+    }
+  }
+  const lookalike = mesh(weather());
+  negatives.lookalikeWeather(lookalike);
+  assert.notEqual(render(lookalike).color, black);
+  assert.equal(render(new T.InstancedMesh(new T.BoxGeometry(), weather(), 2)).full, true, 'instanced');
+  assert.equal(render(new T.SkinnedMesh(new T.BoxGeometry(), weather())).full, true, 'skinned');
+  const multi = mesh([weather(), mapped()]);
+  assert.equal(render(multi, multi.material[0], { start: 0, count: 6, materialIndex: 0 }).full, true, 'groups');
+  const caster = mesh(weather());
+  const before = render(caster);
+  assert.equal(render(caster).draw, before.draw);
+  renderer.shadowMap.transmitted = true;
+  const transmitted = render(caster);
+  assert.equal(transmitted.full, true, 'transmitted shadows keep the full path');
+  assert.notEqual(transmitted.draw, before.draw);
+  assert.equal(render(caster).draw, transmitted.draw);
+  renderer.shadowMap.transmitted = false;
+  const after = render(caster);
+  assert.notEqual(after.draw, transmitted.draw);
+  assert.equal(after.key, before.key);
+
+  // Runtime switches follow the current state on the very next shadow draw.
+  const live = mesh(weather());
+  const weatherColor = live.material.colorNode;
+  assert.equal(render(live).full, false);
+  live.material.alphaTest = .5;
+  const cut = render(live);
+  assert.equal(cut.full, true);
+  assert.notEqual(cut.color, black);
+  live.material.alphaTest = 0;
+  assert.equal(render(live).full, false);
+  live.material.colorNode = custom;
+  live.material.needsUpdate = true;
+  assert.equal(render(live).full, true);
+  live.material.colorNode = weatherColor;
+  live.material.needsUpdate = true;
+  assert.equal(render(live).color, black);
+  live.material.positionNode = positionLocal;
+  assert.equal(render(live).position, positionLocal);
+  live.material.positionNode = null;
+  live.material = mapped();
+  assert.equal(render(live).full, false);
+  live.material.transparent = true;
+  assert.equal(render(live).full, true);
+});

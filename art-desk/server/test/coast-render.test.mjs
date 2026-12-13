@@ -30,7 +30,78 @@ const modules = new Map(await Promise.all(kinds.map(async kind =>
   [kind, await import(`../../src/objects/${kind}.js`)])));
 await import('../../src/render/street-materials.js');
 await import('../../src/render/assembly.js');
+const { buildHumanAvatar } = await import('../../src/play/human-avatar.js');
+const { createStylizedCharMaterial } = await import('../../src/render/stylized-char-material.js');
 hooks.deregister();
+
+test('weather keeps a reusable graph and independent material inputs for every paint', () => {
+  const paint = (color, roughness) => enhanceMaterialWithWeather(
+    new THREE.MeshStandardMaterial({ color, roughness }));
+  const ivory = paint('#ffe6bd', .77), blue = paint('#245a70', .29);
+  assert.equal(ivory.customProgramCacheKey(), blue.customProgramCacheKey());
+  assert.equal(ivory.colorNode, blue.colorNode);
+  assert.equal(ivory.roughnessNode, blue.roughnessNode);
+  assert.notEqual(ivory.color, blue.color);
+  ivory.color.set('#ee6532');
+  ivory.roughness = .01;
+  assert.equal(blue.color.getHexString(), '245a70');
+  assert.equal(blue.roughness, .29);
+  const glass = new THREE.MeshStandardMaterial({transparent: true, opacity: .24});
+  assert.equal(enhanceMaterialWithWeather(glass), glass);
+});
+
+test('weather distinguishes UV channels and packed ORM from separate textures after overrides', () => {
+  const paint = () => enhanceMaterialWithWeather(new THREE.MeshStandardMaterial());
+  const a = paint(), b = paint();
+  const key = m => m.customProgramCacheKey();
+  assert.equal(key(a), key(b));
+  const uv = new THREE.Texture();
+  a.map = b.map = uv;
+  assert.equal(key(a), key(b));
+  const primary = key(a);
+  uv.channel = 1;
+  assert.notEqual(primary, key(a));
+  const packed = new THREE.Texture();
+  a.aoMap = a.roughnessMap = a.metalnessMap = packed;
+  b.roughnessMap = b.metalnessMap = packed;
+  b.aoMap = new THREE.Texture();
+  assert.notEqual(key(a), key(b));
+  b.aoMap = packed;
+  assert.equal(key(a), key(b));
+  assert.equal(key(a.clone()), key(a));
+});
+
+test('avatar lighting expressions survive palette and hologram changes without sharing paint', t => {
+  const first = buildHumanAvatar(), other = buildHumanAvatar();
+  t.after(() => { first.userData.dispose(); other.userData.dispose(); });
+  const paints = root => {
+    const list = new Set();
+    root.traverse(o => { if (o.material?.emissiveNode) list.add(o.material); });
+    return [...list];
+  };
+  const a = paints(first), b = paints(other);
+  const lights = a.map(m => m.emissiveNode);
+  assert.ok(a.length > 3);
+  assert.equal(new Set(lights).size, 3);
+  assert.ok(b.length && b.every(m => !a.includes(m) && lights.includes(m.emissiveNode)));
+  const palette = list => list.map(m => m.color.toArray());
+  const original = palette(b);
+  first.userData.avatarApi.cyclePalette();
+  assert.notDeepEqual(palette(a), original);
+  first.userData.avatarApi.setVisualMode('holo');
+  assert.ok(a.every(m => m.emissiveNode === null));
+  assert.ok(b.every(m => lights.includes(m.emissiveNode)));
+  assert.deepEqual(palette(b), original);
+  first.userData.avatarApi.setVisualMode('solid');
+  assert.ok(a.every((m, i) => m.emissiveNode === lights[i]));
+  const sunDir = [.6, .4, .5];
+  const key = createStylizedCharMaterial({ sunDir });
+  sunDir[0] = -.6;
+  const back = createStylizedCharMaterial({ sunDir });
+  assert.notEqual(key.emissiveNode, back.emissiveNode);
+  key.dispose();
+  back.dispose();
+});
 
 test('twilight lights the scene before sunrise and the shadow source crosses zero at handoff', () => {
   const sky = (time, weather) => computeAtmosphere({ time, weather });
@@ -316,6 +387,242 @@ test('switching quality detaches previous shadow graphs and keeps one directiona
     assert.equal(pipeline.configureShadows(sun, preset, world), sun);
   }
   pipeline.dispose();
+});
+
+test('first-view warm compiles the FXAA world pass at depth 2 and restores live state before yielding', async () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const oldTarget = {}, oldMrt = {};
+  let target = oldTarget, mrt = oldMrt, release = null;
+  const calls = [];
+  const renderer = {
+    backend: { isWebGPUBackend: true, device: { createRenderPipelineAsync() {} } },
+    _initialized: true,
+    getRenderTarget: () => target, setRenderTarget: value => { target = value; },
+    getMRT: () => mrt, setMRT: value => { mrt = value; },
+    compileAsync(root, view, targetScene, onProgress, options) {
+      calls.push({ root, view, targetScene, onProgress, options, target, mrt });
+      return new Promise(resolve => { release = resolve; });
+    },
+  };
+  const pipeline = createRenderPipeline(renderer, scene, camera, { postFx: true, tier: 'medium', fxaa: true });
+  assert.equal(pipeline.getInfo().fxaa, true);
+  let settled = false;
+  const warm = pipeline.warmFirstView().then(value => { settled = true; return value; });
+  assert.equal(target, oldTarget);
+  assert.equal(mrt, oldMrt);
+  assert.equal(calls.length, 1);
+  const [call] = calls;
+  assert.equal(call.root, scene);
+  assert.equal(call.view, camera);
+  assert.equal(call.targetScene, null);
+  assert.equal(call.onProgress, null);
+  assert.deepEqual(call.options, { firstView: true, callDepth: 2 });
+  assert.ok(call.target?.isRenderTarget);
+  assert.notEqual(call.target, oldTarget);
+  await Promise.resolve();
+  assert.equal(settled, false);
+  release();
+  assert.equal(await warm, true);
+  renderer.compileAsync = () => Promise.reject(Error('First view failure'));
+  await assert.rejects(pipeline.warmFirstView(), /First view failure/);
+  assert.equal(target, oldTarget);
+  assert.equal(mrt, oldMrt);
+  pipeline.dispose();
+});
+
+test('a direct low-quality world prepares only the default target at depth zero', async () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), calls = [];
+  let target = null, mrt = null;
+  const renderer = {
+    backend: { isWebGPUBackend: true, device: { createRenderPipelineAsync() {} } },
+    _initialized: true,
+    getRenderTarget: () => target, getMRT: () => mrt,
+    compileAsync: async (...args) => calls.push(args),
+  };
+  const pipeline = createRenderPipeline(renderer, scene, camera, { tier: 'low', postFx: false });
+  assert.equal(await pipeline.warmFirstView(), true);
+  target = {};
+  assert.equal(await pipeline.warmFirstView(), false);
+  target = null;
+  mrt = {};
+  assert.equal(await pipeline.warmFirstView(), false);
+  assert.deepEqual(calls, [[scene, camera, null, null, { firstView: true, callDepth: 0 }]]);
+  pipeline.dispose();
+});
+
+test('first-view warm is skipped for unknown passes, uninitialised devices and unsupported backends', async () => {
+  const fxaa = { postFx: true, tier: 'medium', fxaa: true };
+  const cases = [
+    [{ postFx: true, tier: 'medium' }, {}],
+    [{ postFx: false, fxaa: true }, {}],
+    [fxaa, { _initialized: false }],
+    [fxaa, { backend: { isWebGPUBackend: true, device: {} } }],
+    [fxaa, { backend: { isWebGPUBackend: false, device: { createRenderPipelineAsync() {} } } }],
+  ];
+  for (const [preset, patch] of cases) {
+    let compiled = 0;
+    const renderer = {
+      backend: { isWebGPUBackend: true, device: { createRenderPipelineAsync() {} } },
+      _initialized: true,
+      getRenderTarget: () => null, setRenderTarget() {}, getMRT: () => null, setMRT() {},
+      compileAsync: async () => { compiled++; },
+      ...patch,
+    };
+    const pipeline = createRenderPipeline(renderer, new THREE.Scene(), new THREE.PerspectiveCamera(), preset);
+    assert.equal(await pipeline.warmFirstView(), false);
+    assert.equal(compiled, 0);
+    pipeline.dispose();
+  }
+});
+
+function firstViewRenderer({ failAt = -1, throwIn = 'pipelines' } = {}) {
+  const pending = [], seen = [];
+  const fake = {
+    _isDeviceLost: false, _isPreCompiling: false,
+    _objects: { get: (object, material) => ({ object, material }) },
+    _nodes: {
+      getForRender() { assert.equal(fake._isPreCompiling, false); },
+      updateForRender() {
+        assert.equal(fake._isPreCompiling, true);
+        if (throwIn === 'nodes' && seen.length === failAt) throw Error('Node failure');
+      },
+      updateBefore() { throw Error('updateBefore must wait for the real frame'); },
+      updateAfter() { throw Error('updateAfter must wait for the real frame'); },
+    },
+    _geometries: { updateForRender() { assert.equal(fake._isPreCompiling, true); } },
+    _bindings: { updateForRender() { assert.equal(fake._isPreCompiling, true); } },
+    _pipelines: {
+      getForRender(ro, list) {
+        assert.equal(fake._isPreCompiling, false);
+        assert.equal(list.retrySync, true);
+        if (throwIn === 'pipelines' && seen.length === failAt) throw Error('Pipeline failure');
+        seen.push(ro);
+        let resolve;
+        list.push(new Promise(r => { resolve = r; }));
+        pending.push(resolve);
+      },
+    },
+  };
+  const items = n => Array.from({ length: n }, (_, i) => ({
+    object: { geometry: { drawRange: { start: 0, count: i } } }, material: {}, group: null,
+  }));
+  return { fake, pending, seen, items };
+}
+
+test('first-view compile prepares draws synchronously and creates pipelines in batches of 96', async () => {
+  const { fake, pending, seen, items } = firstViewRenderer();
+  let done = false;
+  const run = THREE.Renderer.prototype._compileFirstView.call(fake, items(100), null).then(() => { done = true; });
+  assert.equal(seen.length, 96);
+  assert.equal(seen[5].drawRange.count, 5);
+  await new Promise(setImmediate);
+  assert.equal(seen.length, 96);
+  for (const resolve of pending.splice(0, 96)) resolve();
+  await new Promise(setImmediate);
+  assert.equal(seen.length, 100);
+  assert.equal(done, false);
+  for (const resolve of pending.splice(0)) resolve();
+  await run;
+  assert.equal(fake._isPreCompiling, false);
+});
+
+test('a first-view compile failure restores pre-compiling state and waits for its tail batch', async () => {
+  for (const throwIn of ['pipelines', 'nodes']) {
+    const { fake, pending, items } = firstViewRenderer({ failAt: 2, throwIn });
+    let settled = false;
+    const run = THREE.Renderer.prototype._compileFirstView.call(fake, items(4), null)
+      .finally(() => { settled = true; });
+    assert.equal(pending.length, 2);
+    assert.equal(fake._isPreCompiling, false);
+    await new Promise(setImmediate);
+    assert.equal(settled, false);
+    for (const resolve of pending) resolve();
+    await assert.rejects(run, throwIn === 'nodes' ? /Node failure/ : /Pipeline failure/);
+  }
+});
+
+test('concurrent async pipelines pop their own error scopes and retry only non-validation first-view failures', async () => {
+  const backend = new THREE.WebGPUBackend({});
+  const utils = backend.pipelineUtils;
+  utils._reportShaderDiagnostics = async () => {};
+  const scopes = [], deferred = [];
+  let syncCreated = 0;
+  backend.device = {
+    pushErrorScope(kind) { scopes.push(kind); },
+    popErrorScope() {
+      if (!scopes.length) return Promise.reject(Error('Error scope stack underflow'));
+      scopes.pop();
+      return Promise.resolve(null);
+    },
+    createPipelineLayout: () => ({}),
+    createRenderPipeline: () => ({ sync: ++syncCreated }),
+    createRenderPipelineAsync() {
+      return new Promise((resolve, reject) => deferred.push({ resolve, reject }));
+    },
+  };
+  backend.utils = {
+    getCurrentColorFormat: () => 'bgra8unorm', getCurrentDepthStencilFormat: () => 'depth24plus',
+    getSampleCountRenderContext: () => 1, getPrimitiveTopology: () => 'triangle-list',
+  };
+  backend.attributeUtils = { createShaderVertexBuffers: () => [] };
+  const material = new THREE.MeshBasicMaterial();
+  const geometry = new THREE.BoxGeometry();
+  const object = new THREE.Mesh(geometry, material);
+  const draw = () => {
+    const vertexProgram = {}, fragmentProgram = {};
+    backend.set(vertexProgram, { module: { module: {}, entryPoint: 'main' } });
+    backend.set(fragmentProgram, { module: { module: {}, entryPoint: 'main' } });
+    return {
+      object, material, geometry, pipeline: { vertexProgram, fragmentProgram },
+      getBindings: () => [], context: { textures: null, depth: true, stencil: false },
+    };
+  };
+  const quietly = async (fn) => {
+    const { warn, error } = console;
+    console.warn = console.error = () => {};
+    try { return await fn(); } finally { console.warn = warn; console.error = error; }
+  };
+
+  const batch = Object.assign([], { retrySync: true });
+  const items = [draw(), draw(), draw()];
+  for (const ro of items) {
+    utils.createRenderPipeline(ro, batch);
+    assert.equal(scopes.length, 0);
+  }
+  assert.equal(deferred.length, 3);
+  deferred[0].reject(Object.assign(Error('Internal compiler failure'), { reason: 'internal' }));
+  deferred[1].reject(Object.assign(Error('Bad pipeline'), { reason: 'validation' }));
+  const ready = {};
+  deferred[2].resolve(ready);
+  await quietly(() => Promise.all(batch));
+  const [retried, invalid, ok] = items.map(ro => backend.get(ro.pipeline));
+  assert.deepEqual(retried.pipeline, { sync: 1 });
+  assert.notEqual(retried.error, true);
+  assert.equal(invalid.error, true);
+  assert.equal(invalid.pipeline, undefined);
+  assert.equal(ok.pipeline, ready);
+  assert.notEqual(ok.error, true);
+  assert.equal(scopes.length, 0);
+
+  // The default sequential compile keeps its old failure semantics.
+  const serial = [];
+  const plain = draw();
+  utils.createRenderPipeline(plain, serial);
+  deferred[3].reject(Object.assign(Error('Internal compiler failure'), { reason: 'internal' }));
+  await quietly(() => Promise.all(serial));
+  assert.equal(backend.get(plain.pipeline).error, true);
+  assert.equal(syncCreated, 1);
+
+  // The retry must balance its validation scope even if the driver throws.
+  backend.device.createRenderPipeline = () => { throw Error('Synchronous failure'); };
+  const broken = draw();
+  const last = Object.assign([], { retrySync: true });
+  utils.createRenderPipeline(broken, last);
+  deferred.at(-1).reject(Object.assign(Error('Internal failure'), { reason: 'internal' }));
+  await quietly(() => Promise.all(last));
+  assert.equal(backend.get(broken.pipeline).error, true);
+  assert.equal(scopes.length, 0);
 });
 
 test('warming an unseen object restores the live pass and visibility before async compilation yields', async () => {
