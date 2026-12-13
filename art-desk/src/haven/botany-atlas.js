@@ -147,25 +147,36 @@ export function flowerAtlas(T) {
   const data = new Uint8ClampedArray(4 * (CELL * 2) ** 2);
   const rng = mulberry32('haven.corolla');
   const palette = [[255, 249, 228], [255, 182, 57], [235, 91, 64], [180, 139, 231]];
-  for (let y = 0; y < 2 * CELL; y++) for (let x = 0; x < 2 * CELL; x++) {
-    const i = (y * 2 * CELL + x) * 4;
-    const tile = (y >> 8) * 2 + (x >> 8);
-    const dx = ((x % CELL) - 127.5) / 128, dy = ((y % CELL) - 127.5) / 128;
-    const r = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
-    const wave = a * [14, 10, 7, 9][tile] + Math.sin(5 * a) * .26 + r * .71;
-    const u = Math.abs(Math.atan2(Math.sin(wave), Math.cos(wave))) / Math.PI;
-    const grain = rng();
-    const disk = .225 + Math.sin(19 * a) * .01 + grain * .021;
-    const edge = .91 + Math.sin(a * 3) * .046 + Math.sin(a * 37) * .011 - .5 * u ** 4;
-    const shade = (.83 + Math.sin(u * 18 + r) * .052 + grain * .096) *
-      (.53 + Math.min(.64, r * .8)) * (1 - .21 * u ** 3);
-    const pollen = (.35 + .48 * grain + .29 * Math.sin(r * 89) ** 2) * (1.18 - r * 1.2);
-    const [red, green, blue] = palette[tile];
-    data[i] = r < disk ? 245 * pollen : red * shade;
-    data[i + 1] = r < disk ? 159 * pollen : green * shade;
-    data[i + 2] = r < disk ? 42 * pollen : blue * shade;
-    data[i + 3] = r < edge ? 255 : 0;
-    if (x < 14 && y < 14) data.fill(255, i, i + 4); // neutral swatch for stems
+  // Seed the four quadrants in the original scan order. Each random
+  // value is a uint32 fraction. Replace it in place with the final RGBA.
+  const grainMap = new Uint32Array(data.buffer), unit = 4294967296;
+  for(let i=0;i<grainMap.length;i++) grainMap[i]=rng()*unit;
+  const lobes=[14,10,7,9];
+  for(let y=0;y<CELL;y++) for(let x=0;x<CELL;x++) {
+    const dx=(x-127.5)/128,dy=(y-127.5)/128;
+    const r=Math.hypot(dx,dy), a=Math.atan2(dy,dx);
+    const twist=Math.sin(5*a)*.26, core=.225+Math.sin(19*a)*.01;
+    const outline=.91+Math.sin(3*a)*.046+Math.sin(37*a)*.011;
+    const falloff=.53+Math.min(.64,r*.8);
+    for(let tile=0;tile<4;tile++){
+      const pos=(y+(tile>>1)*CELL)*2*CELL+x+(tile%2)*CELL;
+      const i=pos*4, grain=grainMap[pos]/unit;
+      if(!tile && x<14 && y<14) {
+        data.fill(255,i,i+4); // neutral swatch for stems
+      } else if(r<core+grain*.021) {
+        // The disc is always inside even the deepest notch.
+        const pollen=(.35+.48*grain+.29*Math.sin(r*89)**2)*(1.18-r*1.2);
+        data[i]=245*pollen;data[i+1]=159*pollen;data[i+2]=42*pollen;data[i+3]=255;
+      } else {
+        const wave=a*lobes[tile]+twist+r*.71;
+        // Distance to the nearest full turn, in half turns.
+        const u=Math.abs(wave-Math.round(wave/(2*Math.PI))*(2*Math.PI))/Math.PI;
+        const shade=(.83+Math.sin(u*18+r)*.052+grain*.096)*falloff*(1-.21*u**3);
+        const [red,green,blue]=palette[tile];
+        data[i]=red*shade;data[i+1]=green*shade;data[i+2]=blue*shade;
+        data[i+3]=r<outline-.5*u**4?255:0;
+      }
+    }
   }
   const map = new T.DataTexture(new Uint8Array(data.buffer), 2 * CELL, 2 * CELL);
   map.name = 'haven-flowers';
