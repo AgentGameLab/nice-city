@@ -8,6 +8,13 @@ const tiles = Object.freeze({
   moss:[3.13,3.13,.92],patina:[1,1,.66],
 });
 
+// Complete the texture period at a lathe seam without stretching a
+// taper along its axis. Use the scanned surface dimensions above.
+export function wrapLength(slot,perimeter) {
+  const width=tiles[slot][0];
+  return width*Math.max(1,Math.round(perimeter/width));
+}
+
 export function scanned(THREE, name) {
   if (registry.has(name)) return registry.get(name);
   if (!Object.hasOwn(tiles,name)) return {};

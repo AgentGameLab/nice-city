@@ -323,10 +323,10 @@ function sails(T,h,surface,hull) {
   mesh.castShadow=mesh.receiveShadow=true;
   function wind(t) {
     const p=g.attributes.position,albedo=g.attributes.color;
-    const drive=t=>.44+.45*Math.sin(1.43*t-.57*Math.cos(2.31*t))+.19*Math.sin(3.46*t+.35);
+    const drive=sailLoad;
     const pressure=drive(t);
     const lag=t-.28;
-    const yaw=.083*Math.sin(1.43*lag-.57*Math.cos(2.31*lag))+.018*Math.sin(3.46*lag+.35)+.017*Math.cos(.61*t);
+    const yaw=.192*(drive(lag)-.44)+.019*Math.cos(.61*t);
     const c=Math.cos(yaw),s=Math.sin(yaw);
     swing(c,s);
     for(const same of seams) {
@@ -349,7 +349,10 @@ function sails(T,h,surface,hull) {
       // The footprint of a filling sail shrinks in both the chord
       // and vertical directions. A slack leech curls alternately in
       // and out before the belly is loaded. Corners have zero weight.
-      const tension=belly[i]*(.91*slack-.103)+weight[i]*(.21*gust-.061*pressure);
+      const foot=Math.sin(Math.PI*u)*v**5*(jib?.158:.067);
+      const sheetLift=foot*(.31+.56*slack+.19*Math.sin(curl+1.2));
+      const tension=belly[i]*(.64*slack-.043)+weight[i]*(.18*gust-.056*pressure)
+        +foot*(slack-.5)+foldHeight*.27;
       const pull=leech[i]*Math.sin(curl*.47+v*2.8)*(.059+.097*slack*pulse);
       const x=xyz[3*i]+tension+weight[i]*ripple+edge+foldHeight;
       const z=xyz[3*i+2]+pull+.381*edge+(jib?.164:-.228)*tension-mast;
@@ -358,7 +361,7 @@ function sails(T,h,surface,hull) {
         -.16*Math.max(0,-foldHeight*9);
       for(const k of same){
         p.setX(k,x*a+z*b);
-        p.setY(k,xyz[3*i+1]+weight[i]*ripple*.64-.24*edge+.127*tension-.17*pull);
+        p.setY(k,xyz[3*i+1]+sheetLift+weight[i]*ripple*.64-.24*edge+.127*tension-.17*pull);
         p.setZ(k,mast+z*a-x*b);
         albedo.setXYZ(k,colors[3*k]*gather,colors[3*k+1]*gather,colors[3*k+2]*gather);
       }
@@ -429,6 +432,56 @@ function wash(T) {
   return {mesh,lap};
 }
 
+// A wet line runs through the bow fairlead to a submerged mooring.
+// The last point stays at the same bed coordinate. The eye travels
+// with hull rotation and heave, taking up slack before the hull heels.
+function ridingLine(T,surface) {
+  const g=new T.BufferGeometry(),loops=19,sides=7,uv=[],index=[],color=[];
+  for(let j=0;j<=loops;j++)for(let i=0;i<=sides;i++){
+    const k=color.length/3;
+    uv.push(.143*j,.32*i/sides);
+    const thread=.95+.21*Math.sin(3.87*i+2.14*j);
+    color.push(.54*thread,.38*thread,.23*thread);
+    if(i&&j)index.push(k-sides-2,k-1,k,k-sides-2,k,k-sides-1);
+  }
+  const p=new T.BufferAttribute(new Float32Array(color.length),3);
+  p.setUsage(T.DynamicDrawUsage);
+  g.setAttribute('position',p);
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  g.setAttribute('color',new T.Float32BufferAttribute(color,3));
+  g.setIndex(index);
+  const rope=new T.Mesh(g,surface('wood',{vertexColors:true,side:T.DoubleSide}));
+  rope.name='boat-painter';
+  rope.castShadow=rope.receiveShadow=true;
+  const eye=new T.Vector3(),line=new T.Vector3(),u=new T.Vector3(),v=new T.Vector3();
+  function follow(hull){
+    hull.updateMatrix();
+    eye.set(.092,2.22,4.592).applyMatrix4(hull.matrix);
+    const depth=.024;
+    line.set(1.708,depth,4.873).sub(eye);
+    const sag=T.MathUtils.clamp(.085*(3.77-line.length()),.032,.241);
+    u.set(line.z,0,-line.x).normalize();
+    let k=0;
+    for(let j=0;j<=loops;j++){
+      const r=j/loops;
+      v.copy(line);v.y-=4*sag*(1-2*r);
+      v.cross(u).normalize();
+      for(let i=0;i<=sides;i++){
+        const theta=i*TAU/sides;
+        const a=.024*Math.cos(theta),b=.024*Math.sin(theta);
+        p.setXYZ(k++,eye.x+r*line.x+a*u.x+b*v.x,
+          eye.y+r*line.y-4*sag*r*(1-r)+b*v.y,eye.z+r*line.z+a*u.z+b*v.z);
+      }
+    }
+    p.needsUpdate=true;
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+  }
+  return {rope,follow};
+}
+
+const sailLoad=t=>.44+.45*Math.sin(1.43*t-.57*Math.cos(2.31*t))+.19*Math.sin(3.46*t+.35);
+
 export function buildBoat(T,h,surface) {
   const m=workshopMesh(T,h,surface);
   plankHull(m);
@@ -440,12 +493,14 @@ export function buildBoat(T,h,surface) {
   const wick=hull.getObjectByName('boat-lit');
   if(wick)wick.material.userData.dayGain=.13;
   hull.add(cloth.mesh);
-  root.add(hull,water.mesh);
+  const line=ridingLine(T,surface);
+  root.add(hull,water.mesh,line.rope);
   root.userData.lights=m.lights;
   const phase=m.rand(0,TAU);
   let level=draft,heave=0,heel=0,seconds=0;
   function place() {
     hull.position.y=level-draft+heave;
+    line.follow(hull);
     water.lap(seconds,level,heave,heel,hull.rotation.x);
   }
   root.userData.waterline=y=>{
@@ -454,16 +509,19 @@ export function buildBoat(T,h,surface) {
   };
   root.userData.havenTick=t=>{
     seconds=t+phase;
-    const load=Math.sin(.91*(seconds-.46))+.447*Math.sin(2.41*(seconds-.46)+.35);
-    heel=.066*Math.sin(seconds*1.71)+.044*load+.014*Math.cos(seconds*2.7);
+    // Pressure moves the sheet, then loads the mast and rolls the hull.
+    // A second, delayed term carries momentum through the lull.
+    const load=sailLoad(seconds-.54)-.32;
+    const returnLoad=sailLoad(seconds-1.16)-.44;
+    heel=.124*Math.tanh(.47*Math.sin(seconds*1.71)+1.1*load+.435*returnLoad+.141*Math.cos(seconds*2.7));
     heave=.106*Math.sin(seconds*1.57)+.045*Math.sin(seconds*2.04)+.026*Math.sin(seconds*3.58);
     hull.rotation.z=heel;
     hull.rotation.x=.031*Math.sin(seconds*1.24)+.009*Math.cos(seconds*1.97);
     // The boat yaws around the riding point, drifting across the wind
     // a little before the line takes up. Keep the wash on the same skin.
-    const yaw=.067*Math.sin(seconds*.81)+.032*Math.sin(seconds*1.38+.17);
-    hull.position.x=.088*Math.sin(.91*seconds)+1.41*Math.sin(yaw);
-    hull.position.z=.193*Math.sin(.78*seconds+.71)+.045*Math.sin(seconds*1.77);
+    const yaw=.053*Math.sin(seconds*.81)+.063*load;
+    hull.position.x=.127*Math.tanh(.34*Math.sin(.91*seconds)-13.3*Math.sin(yaw));
+    hull.position.z=.174*Math.sin(.78*seconds+.71)+.042*Math.sin(seconds*1.77);
     hull.rotation.y=yaw;
     water.mesh.position.x=hull.position.x;
     water.mesh.position.z=hull.position.z;

@@ -1,3 +1,4 @@
+import { wrapLength } from './surfaces.js';
 import { limewash } from './limewash.js';
 import { floralMaterial } from './botany-planter.js';
 
@@ -340,15 +341,23 @@ export function workshopMesh(T, h, surface) {
       const a=phase+TAU*i/sides;
       return [x+radius*Math.sin(a), y+height, z+radius*Math.cos(a)];
     }));
+    // Turned stone is unwrapped along its real meridian. In particular a
+    // near-horizontal shoulder may be several times wider than its rise.
+    let station=0;
+    const courses=slot==='ashlar'||slot==='grit'?wrapLength(slot,TAU*profile.reduce((n,row)=>n+row[1],0)/profile.length):0;
     for (let r=1;r<rings.length;r++) {
+      const around=Math.PI*(profile[r][1]+profile[r-1][1]);
+      const advance=courses ? courses/Math.max(around,.01)*
+        Math.hypot(profile[r][0]-profile[r-1][0],profile[r][1]-profile[r-1][1]) : 0;
       const low=rings[r-1], high=rings[r], a=profile[r-1][2]??1, b=profile[r][2]??1;
       for (let i=0;i<sides;i++) {
         const j=(i+1)%sides;
-        const lathe=slot==='ashlar' ? ([px,py,pz],k)=>[
-          (i+Number(k===1||k===2))*3/sides+season,py+.23*Math.hypot(px-x,pz-z)
+        const lathe=courses ? (_,k)=>[
+          (i+Number(k===1||k===2))*courses/sides+season,y+station+(k>1?advance:0)
         ]:undefined;
         face(slot,shade,[low[i],low[j],high[j],high[i]],[a,a,b,b],x+i*TAU*profile[r][1]/sides,lathe);
       }
+      station+=advance;
       if (smooth || slot==='pottery' || slot==='brass' || slot==='glaze') {
         const batch=batches.get(slot);
         const dh=profile[r][0]-profile[r-1][0],dr=profile[r][1]-profile[r-1][1];

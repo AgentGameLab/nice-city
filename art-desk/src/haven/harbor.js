@@ -1,6 +1,6 @@
 import { workshopMesh, BOTH, TAU } from './architecture-mesh.js';
 import { dressQuay } from './foreshore.js';
-import { pavingRelief, tidalStone } from './surfaces.js';
+import { pavingRelief, tidalStone, wrapLength } from './surfaces.js';
 
 const iron = '#58483b', gilt = '#cb9858', bronze = '#806242';
 const glass = [2.65,1.06,.33];
@@ -105,25 +105,29 @@ function finial(m,x,y,z) {
     }
     return;
   }
-  turn('grit',stone,x,y,z,[[0,.201,.42],[.031,.201],[.047,.171],[.074,.156],[.083,.168]],43,phase,false,true);
+  // Turn the plinth and ball from one continuous section. The old open
+  // neck separated from the upper ring when its height varied by seed.
   const controls=[[.079,.138],[.108,.12],[.133,.121],[.166,.141],[.207,.153],
     [.248,.153],[.291,.142],[.324,.118],[.35,.086],[.367,.046],[.372,.013]];
-  const section=[];
+  const section=[[0,.2],[.029,.2],[.048,.17],[.067,.157],[.076,.16]];
   for(let n=0;n<controls.length-1;n++){
     const a=controls[n],b=controls[n+1],p=controls[n-1]??a,q=controls[n+2]??b;
     section.push(a,a.map((v,j)=>(9*(v+b[j])-p[j]-q[j])/16));
   }
   section.push(controls.at(-1));
-  const count=57;
+  const around=wrapLength('grit',TAU*.153), count=65, end=section.length-1, distance=[0];
+  for(let j=1;j<section.length;j++){
+    distance.push(distance.at(-1)+Math.hypot((section[j][0]-section[j-1][0])*high,section[j][1]-section[j-1][1]));
+  }
   const sample=(i,j)=>{
     const a=phase+TAU*(j%count)/count, c=Math.cos(a), s=Math.sin(a);
     const [h,r]=section[i], [p,u]=section[Math.max(0,i-1)], [q,v]=section[Math.min(i+1,section.length-1)];
     const stain=Math.max(0,.61*Math.cos(3*a+.1395*i+z)+.39*Math.sin(7*a+.755*i+x*.93));
     const scour=Math.max(0,Math.sin(phase+a*2+z*.29)*Math.sin(phase*1.47+i*.209));
-    const gouge=i>0&&i<18 ? .007*Math.max(0,stain-.44)+.012*scour**4+.0012*(1+Math.cos(5*a+i*.61)) : 0;
-    const radius=r-gouge, chip=Math.max(.42,1-39*gouge);
+    const gouge=i>5&&i<end-1 ? .004*Math.max(0,stain-.36)+.0041*scour**4+.0013*(1+Math.cos(5*a+i*.61)) : 0;
+    const radius=r-gouge, chip=(i===0?.56:i===5?.47:1)*Math.max(.32,1-65*gouge);
     const dx=(q-p)*high,dy=u-v,n=Math.hypot(dx,dy);
-    const moss=Math.min(.84,Math.max(0,(12-i)/12)*stain+.34*scour**2);
+    const moss=Math.min(.84,Math.max(0,(17-i)/14)*stain+.42*scour**2);
     return {
       p:[x+c*radius,y+h*high,z+s*radius],
       n:[dx*c/n,dy/n,dx*s/n],
@@ -134,9 +138,9 @@ function finial(m,x,y,z) {
     for(let i=0;i<section.length-1;i++){
       const q=[sample(i,j),sample(i+1,j),sample(i+1,j+1),sample(i,j+1)];
       curvedFace('grit',stone,q.map(k=>k.p),q.map(k=>k.n),q.map(k=>k.tint),
-        (_,k)=>[phase*.71+x*.48+z*.362+(j+(k>1?1:0))*.018,phase*.571+.81*z+(i+(k===1||k===2?1:0))*.018]);
+        (_,k)=>[phase*.71+x*.48+z*.362+(j+(k>1?1:0))/count*around,phase*.571+.81*z+distance[i+(k===1||k===2?1:0)]*1.93]);
     }
-    face('grit',stone,[sample(20,j).p,[x,y+.373*high,z],sample(20,j+1).p]);
+    face('grit',stone,[sample(end,j).p,[x,y+.373*high,z],sample(end,j+1).p]);
   }
 }
 
@@ -251,8 +255,8 @@ export function buildBridge(T,h,surface) {
         const zc=(a+b)/2;
         at(x,top(zc)+.545,zc,-Math.PI/2,()=>{
           for(const s of BOTH){
-            turn('brass',bronze,0,-.035,s*.042,[[0,.044],[.064,.048]],10);
-            box('brass',iron,0,0,s*.049,.135,.135,.016,.006);
+            turn('brass',bronze,0,-.035,s*.042,[[0,.044],[.064,.048]],6);
+            box('brass',iron,0,0,s*.049,.135,.135,.016);
           }
         });
       }
@@ -425,7 +429,7 @@ export function buildRelic(T,h,surface) {
     turn('lit',[.21,1.52,1.5],0,0,0,[[.91,.26],[.925,.26]],24);
     return m.finish();
   }
-  turn('ashlar',1.35,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],48,0,true,true);
+  turn('grit',.85,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],48,0,true,true);
   turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],48);
   turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],40);
   // Both axles bottom out in the central flanged bearing, clear of the
@@ -543,8 +547,10 @@ export function buildRelic(T,h,surface) {
       // A helical cam picks up the leaves at different azimuths. A stop
       // catches the tip after a slight spring return at full travel.
       const bearing=.5+Math.atan2(x,z)/TAU;
-      const delay=.19*k+.494*bearing+.042*Math.sin(x*17.31+z*3.79);
-      const phase=T.MathUtils.clamp((stroke-delay)/(.36-.086*k),0,1);
+      const delay=.112*k+.59*bearing+.049*Math.sin(x*17.31+z*3.79);
+      // The cam has a short dwell before picking up the inner leaves.
+      const sweep=.189+.081*(1-k)+.053*Math.cos(19*x+7*z);
+      const phase=T.MathUtils.clamp((stroke-delay)/Math.min(1-delay,sweep),0,1);
       const eased=T.MathUtils.smootherstep(phase,0,1);
       const settle=.073*Math.sin(phase*3.7*Math.PI)*Math.sin(phase*Math.PI)**2;
       const tilt=(1-eased+settle)*(1.014-.642*k);
@@ -594,7 +600,9 @@ export function buildRelic(T,h,surface) {
   };
   root.userData.havenTick=t=>{
     const dt=Math.max(0,Math.min(.1,t-last));last=t;
-    growth=T.MathUtils.damp(growth,bloom?1:0,bloom?2.08:3,dt);
+    // Use constant travel through the middle of the cam. Exponential
+    // progress bunched the outer leaves together in the first tenth.
+    growth=T.MathUtils.clamp(growth+dt*(bloom?.982:-1.32),0,1);
     // The core warms before light works through the coloured shell.
     // Keep the housing neutral until there is energy in the glass.
     const age=t-start;
@@ -612,7 +620,7 @@ export function buildRelic(T,h,surface) {
     heart.material.color.copy(core);
     heart.material.emissive.copy(core).multiplyScalar(.73+.22*Math.sin(t*2.72));
     heart.rotation.y=-gem.rotation.y;
-    gears.rotation.y=t*.108+growth*.9;
+    gears.rotation.y=t*.091+ease(growth)*.34;
     unfurl(growth);
     flower.rotation.y=gears.rotation.y;
     flower.position.y=1.157;

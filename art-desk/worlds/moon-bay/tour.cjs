@@ -35,7 +35,7 @@ app.whenReady().then(async()=>{
    acts.push([second,nodeId,event,receipt.visual,receipt.chorus?.count]);
    return receipt;
  };
- const schedule=[[31.46,'orrery','send_sun'],[32.96,'orrery','grow_gold'],
+ const schedule=[[31.17,'orrery','send_sun'],[32.53,'orrery','grow_gold'],
    [49.42,'moon_organ','ebb'],[50.72,'moon_organ','swell'],[52.04,'moon_organ','moon'],[53.45,'moon_organ','kindle']];
  const player=await login(7);
  if(end>49)for(let i=0;i<6;i++)await play(await login(i),'moon_organ','kindle',-1);
@@ -46,11 +46,12 @@ app.whenReady().then(async()=>{
  }
  const win=new BrowserWindow({x:-4600,y:28,width:W,height:H,useContentSize:true,show:false,frame:false,webPreferences:{backgroundThrottling:false,contextIsolation:true,nodeIntegration:false,sandbox:true}});
  const wc=win.webContents;
+ let phase='navigation';
  const bounded=async request=>{
    let timer;
    try {
      return await Promise.race([request,new Promise((_,reject)=>{
-       timer=setTimeout(()=>reject(Error('Renderer response timeout')),90000);
+       timer=setTimeout(()=>reject(Error('Renderer response timeout during '+phase)),phase==='exposure'?90000:180000);
      })]);
    } finally {clearTimeout(timer)}
  };
@@ -73,8 +74,11 @@ app.whenReady().then(async()=>{
  win.setBounds({x:-4600,y:28,width:W,height:H});win.showInactive();
  try{
    await bounded(win.loadURL(city.url.replace('quality=high','quality='+quality)));
+   phase='scene load';
    await waitFor("window.artDesk?.basin && artDesk.env.cityTime && !document.getElementById('nc-preloader')?.offsetWidth",180000);
+   phase='basin assets';
    await js('artDesk.basin.ready.then(()=>true)');
+   phase='viewport';
    await js(`(()=>{const c=document.getElementById('view');c.style.setProperty('width','${W}px','important');c.style.setProperty('height','${H}px','important')})()`);
    await waitFor(`document.querySelector('#view').width===${W}&&document.querySelector('#view').height===${H}`);
    await sleep(1400);
@@ -89,6 +93,7 @@ app.whenReady().then(async()=>{
    // A postprocessing PassNode updates once per Three animation frame.
    // Multiple canvas reads inside that frame can reuse an old world pass
    // even though the camera has advanced and final sensor samples differ.
+   phase='exposure';
    const renderFrames=[],drawLog=[],rollLog=[];
    let previousFrame=-1;
    const record=async(t,grab,dt=1/24)=>{

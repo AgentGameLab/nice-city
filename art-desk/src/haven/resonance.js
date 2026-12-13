@@ -34,7 +34,7 @@ function pipe(m,x,z,base,height,r,front) {
   ],front?35:15,.49*Math.cos(17.32*x),false);
   turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],9);
   for(const y of [.282,height-.175]){
-    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],front?21:12,0,false);
+    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],front?28:12,0,false);
   }
   if(front){
     // A lap joint, dark solder line and hammered rivets run between the two
@@ -81,8 +81,8 @@ function lampRail(T,h,surface,m,sources){
     const crown=y+.101*k, twist=.21*Math.sin(i*13.93-.4);
     const paint=['#625b40',patina,'#845638','#a27a46','#426362','#567670','#714d33'][i];
     m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],18,angle,false,true);
-    m.turn('brass',paint,x,crown,z,[[-.012,.098,.42],[-.004,lip,salt],[.005,lip],[.028*k,lip*(i%2?.89:.71)],[.059*k,.032]],22,angle,false,true);
-    m.turn('brass',gilding,x,crown,z,[[.054*k,.029],[.076*k,.033],[.099*k,.011]],9);
+    m.turn('brass',paint,x,crown,z,[[-.012,.098,.42],[-.004,lip,salt],[.005,lip],[.028*k,lip*(i%2?.89:.71)],[.059*k,.032]],30,angle,false,true);
+    m.turn('brass',gilding,x,crown,z,[[.054*k,.029],[.076*k,.033],[.099*k,.011]],14);
     for(const side of BOTH){
       const dx=.108*side*Math.cos(twist),dz=.108*side*Math.sin(twist);
       m.beam('brass',bronze,[x+dx,y-.104,z+dz],[x+dx,crown,z+dz],.016,.017);
@@ -157,6 +157,50 @@ function footing({box,face,rand},width,depth,lo,hi,count){
   }
 }
 
+// Model the luminous inlay in the same frame as the receiver. Frosted
+// glass scatters across its width; the gilded case returns a short coloured
+// highlight over the lip and keyway before the broad point light reaches it.
+function inlay(T,reed,position,height,radius){
+  if(!T.TSL?.materialColor||!T.MeshPhysicalNodeMaterial)return;
+  const {materialColor,positionLocal,normalViewGeometry,positionViewDirection,vec3,mix,smoothstep}=T.TSL;
+  const glass=new T.MeshPhysicalNodeMaterial({roughness:.36,clearcoat:.69,clearcoatRoughness:.24});
+  const y=positionLocal.y;
+  const across=positionLocal.x.sub(position).abs();
+  const slot=positionLocal.z.sub(radius-.061).abs().max(across);
+  const waist=slot.sub(.027).abs().mul(39).pow2().negate().exp();
+  const lens=normalViewGeometry.dot(positionViewDirection).abs();
+  const inlet=smoothstep(1.6,1.68,y).mul(smoothstep(1.628+height,1.68+height,y).oneMinus());
+  const lit=mix(lens.mul(.61).add(.22),waist.mul(.64).add(.29),inlet);
+  const grain=positionLocal.y.mul(216).add(positionLocal.z.mul(69)).sin().mul(.057).add(.913);
+  glass.colorNode=vec3(.082,.059,.031);
+  glass.emissiveNode=materialColor.rgb.mul(lit).mul(grain);
+  reed.material.dispose();
+  reed.material=glass;
+}
+function spillOnKeys(T,body,reeds) {
+  if(!T.TSL?.materialColor)return;
+  const {positionLocal,normalLocal,uniform,vec3,dot}=T.TSL;
+  let tint=vec3(0);
+  for(let i=0;i<reeds.length;i++){
+    const x=(i-1)*.806, z=.116-i*.017,top=2.605-i*.301;
+    const light=uniform(reeds[i].material.color);
+    const glint=(target,r,amount)=>{
+      const d=target.sub(positionLocal),square=dot(d,d);
+      const receive=dot(normalLocal,d).div(square.add(.0001).sqrt()).abs().mul(.73).add(.27);
+      return receive.mul(amount).div(square.div(r*r).add(1).pow2());
+    };
+    const slot=vec3(x,positionLocal.y.clamp(1.68,top),z);
+    const key=vec3(positionLocal.x.clamp(x-.169,x+.169),1.194,.586);
+    const port=vec3(x,1.49,z);
+    const falloff=glint(slot,.053,.46).add(glint(key,.049,.34)).add(glint(port,.087,.44));
+    tint=tint.add(light.mul(falloff));
+  }
+  for(const slot of ['organ-brass','organ-pottery']){
+    const m=body.getObjectByName(slot).material;
+    m.emissiveNode=m.emissiveNode.add(tint);
+  }
+}
+
 function organ(T,h,surface) {
   const m=workshopMesh(T,h,surface);
   const {box,turn,beam,arch,rand}=m;
@@ -226,6 +270,7 @@ function organ(T,h,surface) {
       // The three collars sit at different elevations in the skyline.
       turn('lit',1,x,1.059+height-.121,-.061,[[0,1.065*r],[.034,1.113*r]],28,0,false,true);
     });
+    inlay(T,reed,x,height-.873,r);
     reeds.push(reed);
   }
   const body=m.finish();
@@ -234,6 +279,7 @@ function organ(T,h,surface) {
   keys.roughness=.41;
   body.add(...reeds,...ports);
   localLamps(T,body,sources);
+  spillOnKeys(T,body,reeds);
   // Two ordinary sockets, pooled with all other authored lights. The note
   // colours the sounding pipe and the seven pilot lamps spill onto the quay.
   const reed={moving:true,x:0,y:1.58,z:.36,color:new T.Color(),intensity:0,distance:2.8};
@@ -271,7 +317,7 @@ function organ(T,h,surface) {
       bulbs[i]=T.MathUtils.damp(bulbs[i],i<lit?1:0,i<lit?11.7:6.8,dt);
       rail.intensity+=bulbs[i]*.226;
       const color=ports[i].material.color;
-      const power=1+.103*Math.sin(t*(1.71+.23*i)-i*.513)+.259*Math.cos(i*4.01+.25);
+      const power=.968+.103*Math.sin(t*(1.71+.23*i)-i*.513)+.259*Math.cos(i*4.01+.25);
       if(sources[i].localGain)sources[i].localGain.value=.257*power*bulbs[i];
       color.setRGB(.113,.139,.143).lerp(tint.setRGB(2.54,.913+.264*Math.sin(4.61*i),.192+.083*Math.cos(1.51*i)).multiplyScalar(power),bulbs[i]);
     }

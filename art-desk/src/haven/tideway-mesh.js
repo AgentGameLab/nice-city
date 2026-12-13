@@ -250,7 +250,7 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   const rings=profile.map(([v,u],j)=>{
     const [a,b]=profile[Math.max(0,j-1)],[c,d]=profile[Math.min(j+1,profile.length-1)];
     const ny=(b-d)*r,nx=(c-a)*h,len=Math.hypot(nx,ny);
-    const n=profile[j][2]+(j===3||j===5||j===7?2:0)+(j>1&&j<9&&pear?4:0);
+    const n=profile[j][2]+(j===3||j===5||j===7?2:0)+(j>1&&j<9?(pear?4:2):0);
     return Array.from({length:n},(_,i)=>{
       const t=i*TAU/n,w=u*r*(1+.018*Math.cos(5*t+angle)+.021*Math.sin(t*2+v*3.7));
       const p=rotate(w*Math.cos(t),h*v,w*Math.sin(t));
@@ -426,6 +426,9 @@ function arcade(m) {
             continue;
           }
           const ware=stock.pop();
+          // Leave space below the serving height for wrapping and returns.
+          // The lower board sits directly behind the solid counter front.
+          if(y<2)continue;
           const shape=[
             [[0,.084,.42],[.037,.126],[.142,.153],[.178,.116],[.192,.13],[.192,.106],[.137,.103,.28]],
             [[0,.077,.42],[.19,.112],[.225,.071],[.34,.04],[.347,.05],[.367,.041],[.368,.022,.23]],
@@ -444,7 +447,7 @@ function arcade(m) {
           for(let l=0;l<course.length;l++){
             const a=course[l],b=course[l+1];
             lip.push(a);
-            if(l>2||!b||!course[l+2]||(y<2&&l===2))continue;
+            if(l>2||!b||!course[l+2])continue;
             const p=course[l-1]??[a[0]-(b[0]-a[0]),a[1]*.39],q=course[l+2];
             const slope=(f,g)=>(g[1]-f[1])/Math.max(.003,g[0]-f[0]);
             const h=b[0]-a[0];
@@ -455,7 +458,7 @@ function arcade(m) {
           }
           // The foot sits flush on a continuous shelf. Keep the interior
           // of the vessel closed without the coincident lower cap.
-          const sides=y<2?12:26, angle=u*.711;
+          const sides=26, angle=u*.711;
           turn(finish,color,u,y+.049,z,lip,sides,angle,false,true);
           const [rise,radius]=lip.at(-1);
           m.face(finish,color,Array.from({length:sides},(_,i)=>{
@@ -670,12 +673,30 @@ function skiff(T,h,surface){
         for(const z of [.738,.911])box('brass',dark,s*.302,.301,z,.015,.004,.015);
       }
     });
-    const grip=[side*.196,.32,-1.021],heel=[side*.31,.394,.718];
-    beam('wood',1.17,grip,heel,.037,.037,.011);
-    beam('wood',1.27,[side*.31,.394,.71],[side*.157,.412,1.186],.097,.034,.011);
-    for(const z of [-.132,-.106,.072]) {
-      const x=side*(.196+.114*(z+1.021)/1.739);
-      box('pottery','#967c58',x,.378,z,.053,.078,.019,.008);
+    // At rest each loom bears on the middle thwart. Carry it through
+    // the throat into a dished blade. Grain follows the length of the oar.
+    const rings=[[-1.065,.017,.017],[-1.046,.022,.022],[-.862,.019,.019],
+      [-.786,.025,.025],[.613,.023,.023],[.741,.035,.02],[.888,.072,.017],
+      [1.078,.081,.013],[1.161,.058,.012],[1.189,.017,.009]];
+    const point=(j,i)=>{
+      const [z,r,h]=rings[j],a=TAU*i/8;
+      const dx=r*Math.cos(a), scoop=j<=4?0:(dx/r)**2*.012;
+      const len=z+(side<0?.028:-.03);
+      const offset=.254-.081*len+side*(.028+.034*len);
+      const slope=side<0?-.094:-.091;
+      const norm=[Math.cos(a)*h,Math.sin(a)*r,(side*.081-.034)*Math.cos(a)*h-slope*r*Math.sin(a)];
+      const size=Math.hypot(...norm);
+      return {p:[side*offset+dx,.404+slope*len+h*Math.sin(a)+scoop,len],
+        n:norm.map(v=>v/size),texture:[len,(i/8)*TAU*r]};
+    };
+    for(let j=0;j<rings.length-1;j++)for(let i=0;i<8;i++){
+      const q=[point(j,i),point(j,i+1),point(j+1,i+1),point(j+1,i)];
+      m.curvedFace('wood',j<2?.83:j>=6?1.19:1.31,q.map(k=>k.p),q.map(k=>k.n),
+        [.84,.92,1,.97],(_,k)=>q[k].texture);
+    }
+    for(const j of [0,rings.length-1]){
+      const cap=Array.from({length:8},(_,i)=>point(j,i).p);
+      face('wood',.84,j?cap:cap.reverse());
     }
   }
   for(let i=-2;i<=2;i++)box('plank',.88,.129*i,.043,0,.123,.054,2.213-.15*i*i,.007);
@@ -691,11 +712,11 @@ function skiff(T,h,surface){
 }
 
 function towline(T,surface){
-  const g=new T.BufferGeometry(),steps=10,sides=6;
+  const g=new T.BufferGeometry(),steps=23,sides=6;
   const index=[],uv=[],color=[];
   for(const side of BOTH)for(let j=0;j<=steps;j++)for(let i=0;i<=sides;i++){
     const k=uv.length/2;
-    uv.push(j*.19,i*.025);
+    uv.push(j*.112,i*.025);
     const fade=.72+.25*Math.cos(i*3.12);
     color.push(.58*fade,.4*fade,.23*fade);
     if(i&&j)index.push(k-sides-2,k-1,k,k-sides-2,k,k-sides-1);
@@ -720,10 +741,14 @@ function towline(T,surface){
       delta.subVectors(end,fair);
       const length=delta.length();
       const relief=motion*(.009*Math.sin(t*1.53+1.8*side)+.006*Math.cos(t*2.46+.34*length));
-      const bow=length*(.035-.018*surge*side+relief);
+      // The loaded end straightens. The slack side sheds the load into
+      // a travelling belly instead of stretching a straight segment.
+      const bow=length*(.048-.029*surge*side+relief)+Math.min(.081,.01*length);
       v.set(delta.z,0,-delta.x).normalize();
       for(let j=0;j<=steps;j++){
-        const fraction=j/steps, h=4*bow*fraction*(1-fraction);
+        const fraction=j/steps;
+        const lift=motion*.059*Math.sin(4.21*t-length*.98*fraction+side)*Math.sin(fraction*Math.PI);
+        const h=4*bow*fraction*(1-fraction)+lift;
         const flutter=motion*.071*Math.sin(t*2.11-length*.51*fraction)*Math.sin(Math.PI*fraction);
         w.copy(delta);w.y-=4*bow*(1-2*fraction);w.cross(v).normalize();
         for(let i=0;i<=sides;i++){
@@ -818,12 +843,16 @@ export function buildTideway(T,h,surface){
     const bow=height(z+1.05), stern=height(z-1.05);
     const trim=-.042*surge*Math.abs(surge);
     const pitch=motion*((stern-bow)/2.1+trim+.015*surge*Math.sin(3.81*t+.47*z));
-    const roll=motion*(.102*Math.sin(1.53*t+.41*z)+.036*Math.sin(2.46*t-z)+.024*surge*Math.cos(3.3*t));
-    const heave=motion*((bow+stern)*.5-.015*surge*surge);
+    const roll=motion*(.117*Math.sin(1.53*t+.41*z)+.036*Math.sin(2.46*t-z)+.024*surge*Math.cos(3.3*t));
+    // An oblique wave crosses the starboard quarter. The line tugs
+    // the gunwale before the mass settles back under the fairlead.
+    const pull=Math.sin(2.76*t-.58*z+.71);
+    const heave=motion*((bow+stern)*.5-.015*surge*surge+.029*pull*reach);
     boat.userData.surge=speed;
+    // The cable constrains sideways translation, even while paused.
     boat.position.set(0,level+lift+heave,z);
     const yaw=.075*Math.sin(t*.86+.73*z)+.031*Math.sin(t*1.63+.31*z);
-    boat.rotation.set(pitch,motion*yaw,roll);
+    boat.rotation.set(pitch+.021*reach*motion*pull,motion*(yaw+.042*pull),roll-.021*reach*motion*pull);
     haul.follow(boat,surge,t,motion);
   }
   setLevel(SILL);

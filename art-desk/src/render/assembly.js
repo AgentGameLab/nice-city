@@ -108,8 +108,9 @@ function refineWicks(pack){
   let credit=0;
   for(const p of pack.parts){
     if(p.form!=='rail'||p.radius>.009||p.segments<6)continue;
-    chosen.set(p,{sides:p.segments-2});
-    credit+=4*(p.points.length-1)*p.copies.length;
+    const reduction=p.segments===6&&p.radius<.007?3:2;
+    chosen.set(p,{sides:p.segments-reduction});
+    credit+=2*reduction*(p.points.length-1)*p.copies.length;
   }
   let lit=false;
   for(const p of pack.parts){
@@ -136,12 +137,12 @@ function refineWicks(pack){
   // burner within the inscribed radius and use the existing metal draw.
   // Multiple bulbs in one draw keep their original, diffuse finish.
   const casing=collars.find(p=>!pack.materials[p.slot].finish);
-  if(casing && credit>=90){
+  if(casing && credit>=60){
     for(const [part,item] of chosen){
       if(!item.insert||part.copies.length!==1||
          pack.parts.some(p=>p!==part&&p.slot===part.slot))continue;
       item.burner=casing.slot;
-      credit-=90;
+      credit-=60;
       break;
     }
   }
@@ -191,7 +192,7 @@ export function bakeLevel(T, pack, level) {
     const radius=Math.min(room,.288*span.x),width=.08*span.x;
     const shape=[[radius,-.5],[radius*.924,-.413],[width,-.352],
       [width*1.826,-.231],[width*.636,-.193],[width*.43,-.093]];
-    const burner=new T.LatheGeometry(shape.map(([r,h])=>new T.Vector2(r,h*span.y)),9);
+    const burner=new T.LatheGeometry(shape.map(([r,h])=>new T.Vector2(r,h*span.y)),6);
     burner.translate(center.x+offsetX,center.y,center.z+offsetZ);
     groups.get(detail.burner).push(burner);
   }
@@ -250,16 +251,16 @@ function lightMantle(T,material,geometry) {
   const curl=uniform(0);
   const kernel=(radius,height,shift,lean,offset=0)=>{
     const scale=vec3(radius,height,radius);
-    const o=p.sub(vec3(curl.mul(lean).add(.041+offset),curl.mul(lean*.57).add(shift),curl.mul(-lean*.52).sub(.074+offset*.77))).div(scale),d=ray.div(scale).normalize();
+    const o=p.sub(vec3(curl.mul(lean).add(.041+offset),curl.mul(lean*.433).add(shift),curl.mul(-lean*.52).sub(.074+offset*.77))).div(scale),d=ray.div(scale).normalize();
     const miss=o.sub(d.mul(dot(o,d).min(0)));
     return dot(miss,miss).negate().exp();
   };
-  const warm=kernel(.134,.193,-.046,.016).mul(.5)
-    .add(kernel(.029,.038,-.079,.006).mul(8.2))
-    .add(kernel(.032,.052,-.06,.019,-.003).mul(6.8))
+  const warm=kernel(.134,.193,-.046,.016).mul(.31)
+    .add(kernel(.024,.026,-.081,.006).mul(10.2))
+    .add(kernel(.033,.043,-.057,.019,-.003).mul(6.9))
     .add(kernel(.023,.058,-.012,.038,.002).mul(curl.mul(1.86).add(5.7)))
-    .add(kernel(.014,.049,.042,.068,.014).mul(curl.mul(1.27).add(4.3)))
-    .add(kernel(.009,.029,.087,.117,.016).mul(curl.mul(.87).add(2.2)));
+    .add(kernel(.016,.055,.042,.116,.019).mul(curl.mul(1.59).add(4.3)))
+    .add(kernel(.011,.046,.101,.176,.024).mul(curl.mul(1.23).add(2.19)));
   material.userData.mantle=curl;
   material.emissiveNode=materialEmissive.mul(.312).add(vec3(1,.507,.153).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
