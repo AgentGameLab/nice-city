@@ -156,7 +156,7 @@ export function buildBridge(T,h,surface) {
   const deck=Array.from({length:33},(_,i)=>i*.5-8);
   for(let i=0;i<deck.length-1;i++){
     const a=deck[i],b=deck[i+1],u=top(a),v=top(b);
-    const borders=[-2.58,-1.5,-.38,.38,1.5,2.58];
+    const borders=[-2.58,0,2.58];
     for(let k=1;k<borders.length;k++){
       const x=borders[k-1],x2=borders[k];
       const wear=x=>.72+.39*Math.sin((x+2.58)*Math.PI/5.16)+.046*Math.cos(x*6.1+a);
@@ -164,7 +164,7 @@ export function buildBridge(T,h,surface) {
         [wear(x),wear(x),wear(x2),wear(x2)],0,([x,,z])=>[z*.93,x*.94]);
     }
     at(0,0,0,-Math.PI/2,()=>{
-      slab('stone',rand(.71,1),[[a,lower(a)],[b,lower(b)],[b,v-.018],[a,u-.018]],0,5.06,.42,rand(0,9));
+      slab('stone',rand(.71,1),[[b,lower(b)],[b,v-.018],[a,u-.018],[a,lower(a)]],0,5.06,.42,rand(0,9),[i===deck.length-2,i===0]);
     });
   }
   for (const side of BOTH) {
@@ -191,7 +191,7 @@ export function buildBridge(T,h,surface) {
           const phase=rand(0,5);
           face('grit',rand(.57,.86),shape,[.8,.93,1,.85],phase);
         }
-        slab('stone',.53,[p(0,-.02),p(0,trim),p(1,trim),p(1,-.02)],2.535*side,.154,.54,rand(1,8));
+        slab('stone',.53,[p(0,-.02),p(0,trim),p(1,trim),p(1,-.02)],2.535*side,.154,.54,rand(1,8),[i===0,i===32]);
         slab('grit',rand(.88,1.31),[p(.012,-.041),p(.012,trim),p(.988,trim),p(.988,-.041)],front*side,.228,.61,rand(.1,5));
         slab('stone',rand(.89,1.3),[p(.009,trim),p(.009,trim+.074),p(.991,trim+.074),p(.991,trim)],2.566*side,.29,.64,rand(0,4));
       }
@@ -203,10 +203,10 @@ export function buildBridge(T,h,surface) {
     }
     for(let i=0;i<7;i++){
       const x=side*2.45,z=(i-3)*2.45,y=top(z);
-      box('grit',masonry*rand(.75,1.1),x,y+.48,z,.47,.98,.5,.036);
+      m.cutStone(masonry*rand(.75,1.1),x,y+.48,z,.47,.98,.5,.036);
       box('grit',rand(.53,.76),x,y+.158,z,.555,.25,.6,.025);
       box('grit',rand(.65,.83),x,y+.914,z,.53,.113,.55,.02);
-      box('grit',rand(.92,1.21),x,y+1.01,z,.56,.15,.6,rand(.021,.044));
+      m.cutStone(rand(.92,1.21),x,y+1.01,z,.56,.15,.6,rand(.021,.044));
       turn('brass',i%3===0?bronze:iron,x,y+.82,z,[[0,.36],[.045,.36]],4,Math.PI/4);
       if(i===0||i===6) lamp(m,x,y+1.085,z,.79);
       else finial(m,x,y+1.084,z);

@@ -106,7 +106,7 @@ export function lightFirebox(T,root) {
         let turbulence=.076*stream+.56*plume+.31*roll+.26*curl+.122*edge;
         let height=1.18*max(h,0.)/sqrt(power)+.28*abs(p.z);
         let body=.39*core+.31*fuel+turbulence-height-1.32*spread-.39+.147*(power-1.);
-        let flares=smoothstep(-.007,.043,body);
+        let flares=smoothstep(-.047,.086,body+.049*edge-.028*curl);
         let intake=smoothstep(-.126,-.032,h+.03*roll+.038*plume);
         let cinders=smoothstep(-.45,.35,plume+curl*.63+sin(p.z*49.+p.x*31.)*.76);
         let gate=fuel*intake*mix(.079+.67*cinders,1.,smoothstep(-.068,.059,h))*(1.-smoothstep(.55,.68,h))*
@@ -115,10 +115,10 @@ export function lightFirebox(T,root) {
         let fire=mix(vec3f(1.21,.112,.003),vec3f(6.07,2.28,.277),heat);
         let ash=vec3f(.41,.031,.002)*cinders*smoothstep(.04,.17,-h+plume*.103+.038)
           *smoothstep(-.197,-.135,h);
-        let opacity=min(1.,dt*gate*flares*14.);
+        let opacity=1.-exp(-dt*gate*flares*19.2);
         rgb+=throughput*(opacity*fire+dt*(ash*core*fuel*5.2+
           vec3f(.36,.032,.006)*smoothstep(-.19,.09,body)*gate));
-        throughput*=1.-opacity*.84;
+        throughput*=1.-opacity*.927;
       }
       return rgb*power;
     }

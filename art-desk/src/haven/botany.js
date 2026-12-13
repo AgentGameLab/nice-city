@@ -175,7 +175,7 @@ export function buildBotany(THREE, h, surface) {
       ridges--;
       const ridge = n.clone().multiplyScalar(span.length()*.64);
       const tip = q.clone().addScaledVector(span,.17*cos(p.y*6.7+q.z)).add(ridge);
-      const fold = span.clone().multiplyScalar(.85);
+      const fold = span.clone().multiplyScalar(.49+.33*cos(8*p.z+q.x));
       fold.y += .41*span.length()*sin(p.x*7+q.y);
       leaves.point(p,n,base,u+.125,v,anchor);
       leaves.point(p.clone().add(span),right,base,u+.25,v,anchor);
@@ -187,8 +187,8 @@ export function buildBotany(THREE, h, surface) {
       return;
     }
     leaves.point(p.clone().add(span), right, base, u + .25, v, anchor);
-    leaves.point(q.clone().add(span), right, color, u + .25, v + .25, bend);
-    leaves.point(q.clone().sub(span), left, color, u, v + .25, bend);
+    leaves.point(q.clone().addScaledVector(span,.693), right, color, u + .25, v + .25, bend);
+    leaves.point(q.clone().addScaledVector(span,-.852), left, color, u, v + .25, bend);
     leaves.quad(i, i + 1, i + 2, i + 3);
   }
 
@@ -235,9 +235,9 @@ export function buildBotany(THREE, h, surface) {
   }
 
   function spruce(p, height, levels, shoots, drift) {
-    const path = [], radii = [], radius = height * range(.013, .018);
+    const path = [], radii = [], radius = height * range(.011, .016);
     const lean = range(-.38, .38), hue = C(0x375d49).lerp(C(0x7d8143), rng() * .63);
-    const lost = range(.09,.31), sweep = range(.04,.23), crown = range(.67,1.14);
+    const lost = range(.091,.264), sweep = range(.04,.23), crown = range(.67,1.14);
     const leanAngle=angle();
     for (let i = 0; i <= levels; i++) {
       const t = i / levels;
@@ -271,11 +271,11 @@ export function buildBotany(THREE, h, surface) {
           const u = .119 + .881*(s + rng()) / shoots;
           const from = u < .55 ? root.clone().lerp(elbow, u / .55) : elbow.clone().lerp(end, (u - .55) / .45);
           const side = s % 2 ? 1 : -1;
-          const az = a + side * range(.67, 1.64) * (1 - .68 * u);
-          const len = (length * .294 + height * .027) * range(.59, 1.38) * (1 - .34 * u);
-          const fall = range(-.97, .27) + .23 * u + (tip ? .34 : 0);
+          const az = a + side * range(.63, 1.78) * (1 - .61 * u);
+          const len = (length * .33 + height * .029) * range(.59, 1.38) * (1 - .34 * u);
+          const fall = range(-1.167, .29) + .21 * u + (tip ? .32 : 0);
           const to = around(from, az, len * (.84 - .28 * Math.abs(fall)), fall * len);
-          const span = radial(az + Math.PI / 2, range(-1.16, 1.16)).multiplyScalar(.258 * len);
+          const span = radial(az + Math.PI / 2, range(-1.16, 1.16)).multiplyScalar((.216+.056*sin(a*7+u*14.6)) * len);
           const color = bough.clone().multiplyScalar((.61 + .69 * u) * range(.79, 1.21));
           spray(from, to, span, radial(az, 1.21+fall*.47).normalize(), Math.floor(rng() * 4),
             color, len * .084,0,h.kind==='grove' ? s%3!==1 : s%6===1);

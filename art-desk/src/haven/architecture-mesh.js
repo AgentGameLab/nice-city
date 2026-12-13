@@ -218,6 +218,10 @@ export function workshopMesh(T, h, surface) {
 
   // Solid cut from a convex outline drawn counterclockwise on a front elevation.
   function slab(slot,shade,profile,z,depth,ao=1,phase=z,ends) {
+    if(slot==='wood'||slot==='plank'){
+      const [a,b,c]=place([profile[0][0],profile[0][1],z]);
+      phase+=2.11*Math.sin(a*3.11+b*2.12+season)+1.62*Math.cos(c*7.71-a*6.48);
+    }
     const front = profile.map(([x,y])=>[x,y,z+depth/2]);
     const back = profile.map(([x,y])=>[x,y,z-depth/2]);
     face(slot,shade,front,undefined,phase);
@@ -269,6 +273,40 @@ export function workshopMesh(T, h, surface) {
     if (h>w && h>=d) beam(slot,shade,[x,y-h/2,z],[x,y+h/2,z],w,d,bevel,contact);
     else if (d>w) beam(slot,shade,[x,y,z-d/2],[x,y,z+d/2],w,h,bevel,contact);
     else beam(slot,shade,[x-w/2,y,z],[x+w/2,y,z],h,d,bevel,contact);
+  }
+
+  // A dressed, weathered block. The vertical sides share one continuous
+  // strip of rock around all four corners. Place the UV seam at the back.
+  // The largest losses are at the arris, not on the undamaged face.
+  function cutStone(shade,x,y,z,w,h,d,bevel) {
+    const [a,b,c]=place([x,y,z]);
+    const phase=season+13.42*a-4.76*b+6.97*c, k=Math.min(w*.19,d*.19,bevel);
+    const l=x-w*.5,r=x+w*.5,front=z+d*.5,back=z-d*.5;
+    const shape=[[l+k,back],[l,back+k],[l,front-k],[l+k,front],
+      [r-k,front],[r,front-k],[r,back+k],[r-k,back]];
+    const width=[0],bias=.7*Math.cos(7.819*phase);
+    for(let i=0;i<8;i++){
+      const [u,v]=shape[i],[s,t]=shape[(i+1)%8];
+      width.push(width[i]+Math.hypot(u-s,v-t));
+    }
+    const row=level=>shape.map(([u,v],i)=>{
+      const weather=.5+.5*Math.cos(phase*2.301+i*1.466);
+      const chip=level===1?k*weather*.104:k*(.1+.31*weather+.32*Math.sin(phase+13*i+level*2)**8);
+      const drill=level===1?(.218*bias+.126*Math.cos(i*1.97+phase))*h:
+        (level-1)*(h*.5-Math.min(h*.062,.41*chip));
+      return [u+Math.sign(x-u)*chip,y+drill,v+Math.sign(z-v)*chip];
+    });
+    const layers=[row(0),row(1),row(2)];
+    // Matching coordinates on both sides of a chipped corner avoid a
+    // jump in normal and roughness as the eye moves past it.
+    for(let i=0;i<8;i++)for(let j=0;j<2;j++){
+      const r=(i+1)%8,p=layers[j],q=layers[j+1];
+      const tone=(i%2?.922:1)*(.936+.101*Math.cos(phase+1.82*i));
+      face('grit',shade,[p[i],p[r],q[r],q[i]],j?[tone,tone,.914,1]:[.577,.613,tone,tone],
+        0,([,h],v)=>[width[i+Number(v===1||v===2)]+bias+a*.81+c*.61,h+phase*.231]);
+    }
+    face('grit',shade,layers[0].slice().reverse(),undefined,0,([u,,v])=>[u+phase*.53,v]);
+    face('grit',shade,layers[2],undefined,0,([u,,v])=>[u+phase*.53,v]);
   }
 
   // Finish a masonry stack with a charred upper course below the cap.
@@ -441,5 +479,5 @@ export function workshopMesh(T, h, surface) {
     };
     return group;
   }
-  return {seed,kind:h.kind,rand,at,place,face,curvedFace,slab,beam,box,turn,arch,flicker,flue,block,lights,finish,tint:h.tint||'#ffffff'};
+  return {seed,kind:h.kind,rand,at,place,face,curvedFace,slab,beam,box,cutStone,turn,arch,flicker,flue,block,lights,finish,tint:h.tint||'#ffffff'};
 }

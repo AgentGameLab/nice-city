@@ -144,7 +144,10 @@ function gallery(m,width,y,reach,lodge) {
   for(let i=1;i<count;i++) {
     const x=(i/count-.5)*width;
     box('wood',tint,x,y+.49,reach,.095,.87,.08);
-    if(lodge) m.slab('wood',.9,[[x-.111,y+.65],[x,y+.37],[x+.111,y+.65],[x,y+.79]],reach+.015,.085);
+    if(lodge) {
+      const nick=Math.cos(x*7.3+m.seed),q=.107+.0041*nick;
+      m.slab('wood',.864+.131*nick,[[x-q,y+.65],[x+.004*nick,y+.37],[x+q,y+.65],[x,y+.79]],reach+.015,.085);
+    }
   }
   for(const h of [.21,.82,.97]) box('wood',.83,0,y+h,reach,width+.05,.095,h===.97?.18:.107,.011);
 }
@@ -170,10 +173,10 @@ function portal(m,lodge) {
     const joints=lodge?8:6;
     for(let j=0;j<joints;j++) {
       const wear=.5+.5*Math.sin(j*5.717+x*7.342);
-      box('ashlar',rand(.85,1.07),x+.009*sign*wear,(j+.5)*spring/joints,.007+.018*wear,
+      m.cutStone(rand(.79,1.024),x+.009*sign*wear,(j+.5)*spring/joints,.007+.018*wear,
         .25+.011*wear,spring/joints-.003,.338+.024*wear,.012+.014*wear);
     }
-    for(const y of [.2,spring-.09]) box('stone',.96,x,y,.01,.34,.18,.4,.02);
+    for(const y of [.2,spring-.09]) m.cutStone(.92,x,y,.01,.34,.18,.4,.02);
     box('wood',.8,x+sign*.145,spring/2,.079,.14,spring,.25,.018);
   }
   arch('ashlar',1,0,spring,lodge?-.085:.014,radius,rise,.23,lodge?.604:.35,15);

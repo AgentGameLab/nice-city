@@ -41,7 +41,8 @@ function needleTexture() {
   const rand = mulberry32('haven.ridge.sprays');
   for (let tile = 0; tile < 8; tile++) {
     const lean = (rand() - .5) * 22;
-    const breadth = 37 + 17 * rand();
+    const broad=tile===1||tile===4||tile===7;
+    const breadth = (broad?45:29) + 14 * rand();
     const trunk = t => 64 + lean * t ** 2 + sin(t * 7) * 1.55;
     function stroke(x, y, dx, dy, radius, light) {
       const steps = Math.ceil(Math.hypot(dx, dy));
@@ -67,12 +68,13 @@ function needleTexture() {
       stroke(trunk(i / 24), 10.3 * i, trunk((i + 1) / 24) - trunk(i / 24), 10.4, 2.4 - .082 * i, 87);
     }
     const count = 42 + Math.floor(rand() * 32);
-    const clear = 18 + rand() * 47;
+    const clear = (broad?58:14) + rand() * 47;
     for (let i = 0; i < count; i++) {
       const t = (i + rand()) / count, y = clear + t * (244 - clear);
       const direction = i % 2 ? -1 : 1;
-      const width = breadth * (.49 + .69 * rand()) * (1 - .96 * t) ** (.58 + .12 * (tile % 4));
-      const dx = width * direction, dy = width * (t * .64 - .49 + .19 * rand());
+      const crown=broad?.23+.706*sqrt(max(0,1-(2*t-1)**2)):(1-.976*t)**(.48+.15*(tile%4));
+      const width=breadth*(.46+.679*rand())*crown;
+      const dx = width * direction, dy = width * (broad?.42+.51*rand():t*.64-.49+.19*rand());
       const x = trunk(y / 247);
       const light = 146 + 39 * t + rand() * 64;
       stroke(x, y, dx, dy, 2.2, light);
@@ -164,19 +166,24 @@ function weatherSlope(positions,colors,hollows,base,count,stride,noise) {
 function forestBatch(rand) {
   const pos = [], colors = [], normals = [], uv = [], index = [], hollows=[];
   function plant(x, y, z, height, shade, pocket) {
-    const turn = TAU * rand(), radius = height * (.143 + .109 * rand());
-    const lean = height * (rand() - .31) * .13;
+    // Mixed stands, with deciduous crowns descending into sheltered
+    // hollows. Keep a species consistent across the full branch volume.
+    const deciduous=sin(.17*x+.088*z+1.47*sin(.19*z))+.83*pocket>.57&&y<27;
+    const family=deciduous?[1,4,7]:[0,2,3,5,6];
+    const turn=TAU*rand(),radius=height*(deciduous?.34+.227*rand():.126+.16*rand());
+    const lean = height * (rand() - .42) * .24;
     const hue = rand(), k = shade * (.77 + .54 * rand());
     // Soften contrast across the channel before global sun and fog. This
     // keeps the second treeline in the same air as the ridge underneath.
     const air = smoothstep(Math.hypot(x, z), 95, 236);
-    const red = k * (.079 + .081 * hue), green = k * (.165 + .084 * hue), blue = k * (.114 - .04 * hue);
+    const red=k*(deciduous?.163+.142*hue:.061+.066*hue);
+    const green=k*(deciduous?.273+.093*hue:.141+.069*hue),blue=k*(.095-.039*hue);
     const foot = .45 + .21 * air;
     for (let j = 0; j < 3; j++) {
       const a = turn + j * (Math.PI / 3) + (rand() - .5) * .27;
       const dx = radius * cos(a), dz = radius * sin(a);
       const top = height * (.87 + .13 * rand()), i = pos.length / 3;
-      const tile = Math.floor(rand() * 8) / 8;
+      const tile=family[Math.floor(rand()*family.length)]/8;
       for (const side of [-1, 1]) {
         const xx = x + dx * side, zz = z + dz * side;
         const u = side === -1 ? tile : tile + .125;
@@ -299,7 +306,7 @@ export function makeRanges(seed, tier) {
       const pocket=hollows[a/3]*(1-t)+hollows[b/3]*k+hollows[c/3]*(t-k);
       if (slope > 1.71 || grove+.083*pocket < .33 + rand() * .25 + slope * .095) continue;
       const shelter = noise(x * .037 - 13, z * .039 + 9) * (1 - smoothstep(y, 21, 42));
-      const height = (1.18 + 3.88 * rand()) * (.47 + .51 * grove + .55 * shelter)
+      const height = (.91 + 5.73 * rand()**1.49) * (.41 + .54 * grove + .63 * shelter)
         * (1 - smoothstep(y, 24, 56) * .69);
       forest.plant(x, y - height * .17, z, height, .59 + .73 * grove + .13 * shelter,pocket);
       planted++;

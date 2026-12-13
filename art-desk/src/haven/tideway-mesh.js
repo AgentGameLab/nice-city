@@ -187,7 +187,7 @@ function landings(m){
       box('wood',.7,0,2.066,0,.267,4.132,.285,.022);
       box('rock','#627664',0,3.187,0,.279,.205,.303,.014);
       box('ashlar',lime,0,3.309,0,.282,.045,.305,.014);
-      for(let i=0;i<3;i++)box('wood','#d6ac76',0,3.401+i*.039,0,.312,.036,.327,.016);
+      for(let i=0;i<3;i++)box('wood','#d6ac76',0,3.401+i*.039,0,.312,.036,.327,i===0?.009:0);
       box('brass',dark,0,3.827,.161,.255,.265,.05,.011);
       beam('brass','#f4c874',[0,3.85,.167],[0,3.85,.258],.089,.066,.017);
       for(const u of BOTH)box('brass',copper,u*.085,3.89,.187,.035,.035,.025);
@@ -334,7 +334,9 @@ function arcade(m) {
         const p=pts(i),q=pts(i+1);
         // Mortar lies behind individual voussoirs. The underside of each
         // wedge shares the front edge and runs the full depth of the vault.
-        slab('grit',.29,[p,pts(i,.216),pts(i+1,.216),q],.105,.653,.42,i*.611);
+        // Mortar closes the front, rear and intrados between blocks.
+        // Only the two ends need radial faces.
+        slab('grit',.29,[p,pts(i,.216),pts(i+1,.216),q],.105,.653,.42,i*.611,[!i,i===15]);
         const l=i+.018,u=i+.982,trim=i===8?.271:.216;
         const a=pts(l,-.017),b=pts(u,-.017),tone=rand(.69,1.08);
         slab('grit',tone,[a,pts(l,trim),pts(u,trim),b],.112,.696,.43,i*.511);
@@ -348,7 +350,7 @@ function arcade(m) {
           m.face('grit',tone,[[...front[k],.459],[...front[j],.459],inset[j],inset[k]],[.54,.55,.9,.8],i*.39);
         }
         const top=3.94;
-        slab('stone',.78,[q,p,[p[0],top],[q[0],top]],-.098,.34);
+        slab('stone',.78,[p,[p[0],top],[q[0],top],q],-.098,.34,1,i*.617,[i===0,i===15]);
       }
       // Oak boards close the underside of the upper shop. Lift each end
       // onto a ledger so the rear of the vault has no exposed stone seams.
@@ -407,7 +409,7 @@ function arcade(m) {
             const radius=(9*(a[1]+b[1])-p[1]-q[1])/16;
             lip.push([(a[0]+b[0])/2,radius,(a[2]+b[2])/2]);
           }
-          turn(finish,color,u,y+.049,z,lip,y<2?16:24,u*.711,true,true);
+          turn(finish,color,u,y+.049,z,lip,y<2?16:y<2.8?26:24,u*.711,true,true);
           if(ware===1){
             turn('brass','#c1904c',u,y+.049+.245*k,z,[[0,.066],[.017,.065]],10,0,false);
             turn('wood',.724,u,y+.049+.36*k,z,[[0,.039],[.034,.032]],9);
@@ -437,7 +439,7 @@ function arcade(m) {
       }
       box('wood',.81,x,1.775,-.53,3.18,.787,.77,.024);
       for(const dx of [-1.495,-.763,-.041,.698,1.495]) {
-        box('wood',.82,x+dx,1.754,-.125,.068,.741,.041,.008);
+        box('wood',.82,x+dx,1.754,-.125,.068,.741,.041,Math.abs(dx)<1?.003:0);
         for(const y of [1.474,2.036])box('brass',dark,x+dx,y,-.102,.022,.022,.013);
       }
       box('plank',1,x,2.18,-.53,3.28,.093,.94,.017);

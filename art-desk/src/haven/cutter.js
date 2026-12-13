@@ -299,13 +299,13 @@ function sails(T,h,surface) {
       const curl=jib?7.53*t+v*12.31-u*4.53:4.37*t-v*7.71-u*9.35;
       const gust=.74*Math.sin(1.37*clock+fold*.54)+.26*Math.sin((jib?3.92:2.37)*t+fold*1.83);
       const ripple=(jib?.168:.097)*Math.sin(curl)*(.31+.69*(1-pressure));
-      const pulse=.29+.71*Math.cos(t*(jib?1.82:1.11)+fold*.41)**4;
-      const edge=leech[i]*(.101*gust+.144*pulse*Math.sin(curl+fold*.63));
+      const pulse=.41+.59*Math.cos(t*(jib?1.82:1.11)+fold*.41)**4;
+      const edge=leech[i]*(.118*gust+.19*pulse*Math.sin(curl+fold*.63));
       // The footprint of a filling sail shrinks in both the chord
       // and vertical directions. A slack leech curls alternately in
       // and out before the belly is loaded. Corners have zero weight.
       const tension=weight[i]*(.64*gust+.36*(2*pressure-1));
-      const pull=leech[i]*Math.sin(curl*.47+v*2.8)*(.069+.058*pulse);
+      const pull=leech[i]*Math.sin(curl*.47+v*2.8)*(.103+.091*pulse);
       p.setX(i,xyz[3*i]+tension+weight[i]*ripple+edge);
       p.setY(i,xyz[3*i+1]+weight[i]*ripple*.92-.28*edge+.211*tension-.17*pull);
       p.setZ(i,xyz[3*i+2]+pull+.381*edge+(jib?-.213:.286)*tension);
@@ -367,7 +367,9 @@ function wash(T) {
       position.setY(i,.013+(k===1?.012:0)+.009*swell+.006*foam);
       const crest=Math.max(0,.28+.21*swell+.363*foam);
       const breaking=Math.max(0,immersion*4.1+.18*swell);
-      const bright=row===0?.52-.083*foam:crest*(.49-.086*row+breaking*.37);
+      const froth=crest*(.31-.064*row+breaking*.51);
+      const gap=Math.max(0,.47+.86*Math.sin(q*3.51+t*2.45)+.42*Math.cos(2.29*q-t*.791));
+      const bright=row===0?.39-.083*foam:froth*gap;
       color.setW(i,k===1?Math.min(.818,bright)*Math.pow(taper,.25):0);
     }
     position.needsUpdate=true;
@@ -401,10 +403,12 @@ export function buildBoat(T,h,surface) {
   root.userData.havenTick=t=>{
     seconds=t+phase;
     const load=Math.sin(.91*(seconds-.46))+.447*Math.sin(2.41*(seconds-.46)+.35);
-    heel=.034*Math.sin(seconds*1.71)+.022*load+.008*Math.cos(seconds*2.7);
-    heave=.057*Math.sin(seconds*1.57)+.024*Math.sin(seconds*2.04);
+    heel=.056*Math.sin(seconds*1.71)+.036*load+.014*Math.cos(seconds*2.7);
+    heave=.081*Math.sin(seconds*1.57)+.033*Math.sin(seconds*2.04);
     hull.rotation.z=heel;
-    hull.rotation.x=.019*Math.sin(seconds*1.24)+.005*Math.cos(seconds*1.97);
+    hull.rotation.x=.031*Math.sin(seconds*1.24)+.009*Math.cos(seconds*1.97);
+    hull.rotation.y=.017*Math.sin(seconds*.81);
+    water.mesh.rotation.y=hull.rotation.y;
     cloth.wind(seconds);
     place();
   };

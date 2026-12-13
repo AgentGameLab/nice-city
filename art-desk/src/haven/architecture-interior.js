@@ -279,8 +279,8 @@ function wovenRunner(m) {
 function rolledEdge(m,side,r) {
   // The actual sheet winds into a hollow roll. A narrow rim joins both skins,
   // leaving the centre open to the room and the light at the far end.
-  const count=side>0?67:51, half=.00032;
-  const angle=t=>t*TAU*(side<0?1.64:2.24);
+  const count=side>0?89:62, half=.00032;
+  const angle=t=>(.731*t+.269*t*t)*TAU*(side<0?1.64:2.24);
   function p(t,end,skin) {
     const a=angle(t),bend=Math.sin(a*.83+end)*t;
     const oldFold=t*Math.sin(a*2+end*1.7+side);
@@ -420,8 +420,8 @@ function chart(m) {
         face('brass','#bd8243',[p(a,0),tip,p(a+.38,.012)]);
       }
     }
-    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.007,.009],[.011,.004]],22);
-    turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.013,.015],[.018,.011]],24);
+    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.007,.009],[.011,.004]],29);
+    turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.013,.015],[.018,.011]],31);
     for(const x of [-.241,.046]) {
       const a=[x,.0112,.181],b=[-.157,.0112,.288];
       const q=a.map((v,i)=>v+(b[i]-v)*.23);
@@ -790,10 +790,10 @@ function hearth(m) {
     const edge=Math.min(1,(15-j)*.34,(24-Math.abs(24-i))*.33);
     const n=Math.sin(i*13.85+j*23.7+Math.cos(j*31+i*17));
     const fold=Math.cos(i*.61+j*.72+Math.sin(j*1.31-i*.47));
-    const age=.5+.48*Math.cos(i*31+j*15.83);
+    const age=.5+.48*Math.cos(i*13.814+j*8.791+2.93*Math.sin(i*2.5-j*.86));
     const heat=(.47+.33*n+.19*fold)*edge;
     const ash=(1-heat)*age*.091;
-    const p=[(i-24)*.023+.006*n,.238+(.028+.008*fold+.007*n+.009*age)*edge,
+    const p=[(i-24)*.023+.006*n,.238+(.021+.012*fold+.009*n+.014*age)*edge,
       .071+.034*j+.016*age];
     return {p,c:[.015+heat**6*1.74+ash,.005+.173*heat**7+ash*.74,.003+ash*.51]};
   };
@@ -812,7 +812,8 @@ function hearth(m) {
     const cross=j===3,knots=22,sides=15;
     const section=(k,i)=>{
       const a=i*TAU/sides,u=(k+(k===knots||!k?0:.185*Math.sin(4.73*k+3*a+j)))/knots;
-      const x=u*(cross?.694:.918)-(cross?.33:.464);
+      const broken=Math.sin(3*a+.7*j)+.54*Math.cos(6*a+j*.671);
+      const x=u*(cross?.694:.918)-(cross?.33:.464)+.012*broken*(.24+.76*(2*u-1)**6);
       const b=a+.118*Math.sin(8*u+j)+.1*Math.cos(18*u+3*a);
       const r=(cross?.063:.078)*(.91+.113*Math.sin(a*5+j)+.086*Math.cos(41*u+a*4)+.071*Math.sin(a*3-24*u));
       const lift=cross?.535+.081*u:.419+.012*u+.021*Math.sin(4.4*u+2*j);
@@ -829,10 +830,18 @@ function hearth(m) {
     for(let i=0;i<sides;i++) {
       for(let k=0;k<knots;k++) {
         const a=section(k,i),b=section(k+1,i),c=section(k+1,i+1),d=section(k,i+1);
-        const dye=['#544e49','#6f6a68','#7b7069','#6c6058','#575047'][Math.floor(2.49+2.45*Math.sin(k*.15+i*43+j))];
-        const grey=.58+.19*Math.cos(5.65*k+j*3.4+i);
+        const dye=['#64534b','#938b79','#483734','#7a6a61'][j];
+        // Char runs along the grain. Share corner values between
+        // neighbouring sections so each quad cannot read as a scale.
+        const burn=(k,i)=>{
+          const t=TAU*i/sides,crack=Math.cos(4*t+j*3.49+.4*Math.sin(k*.39+t));
+          const soot=.21+.26*Math.sin(3*t+Math.cos(k*.7+j))+.071*Math.cos(3.41*k+t);
+          const fleck=(.622+.184*Math.cos(k*.41+j*4.72+2*t)-.27*soot)*(1-.51*crack**16);
+          const glow=Math.max(0,Math.sin(k*1.51+t*5.7+j)*.76+.63*crack-.96);
+          return [fleck+.76*glow,fleck+.072*glow,fleck*(1-.11*glow)];
+        };
         m.curvedFace('wood',dye,[a,b,c,d],[bark(k,i),bark(k+1,i),bark(k+1,i+1),bark(k,i+1)],
-          [.74,grey,.53,.48],([x,y,z])=>[x*2.71,(y+z)*3+j*.734]);
+          [burn(k,i),burn(k+1,i),burn(k+1,i+1),burn(k,i+1)],([x,y,z])=>[x*2.71+j*1.347,(y+z)*1.56+j*.734]);
       }
     }
     for(const k of [0,knots]) {
@@ -955,8 +964,11 @@ export function furnishWorkshop(m) {
       .38+Math.max(0,2.67-x,Math.abs(z-1.135)-.94)*1.08,
       .46+Math.max(0,3.15-x,Math.abs(z+1.09)-1.08)*1.17,
       .52+Math.max(0,Math.abs(x+2.21)-.21,Math.abs(z)-1.45)*1.04);
-    for(let j=0;j<10;j++) {
-      const a=(j-5)*.765,b=a+.765;
+    // Along a continuous board the joints between floorboards do not
+    // change. Keep stations at the rug, workbench, walls and threshold.
+    const marks=[-3.825,-2.917,-1.453,.081,1.482,2.917,3.825];
+    for(let j=1;j<marks.length;j++) {
+      const a=marks[j-1],b=marks[j];
       const finish=(x,z)=>{
         const track=x-.237*Math.sin(z*1.197);
         const lane=Math.exp(-track*track*1.86);

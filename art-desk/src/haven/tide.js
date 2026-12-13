@@ -62,7 +62,7 @@ export function displacementPatch() {
         const q=(r-radius)/width;
         if(Math.abs(q)>2.6||r<.006)continue;
         const facing=(frontX*dx+frontZ*dz)/r;
-        const a=energy*Math.exp(-q*q)*(1-.86*facing*facing);
+        const a=energy*Math.exp(-q*q)*(1-.71*facing*facing);
         const angle=2.6*q+phase;
         const slope=a*Math.sin(angle),lift=a*Math.cos(angle);
         const k=4*(i+j*side);
@@ -85,9 +85,9 @@ export function displacementPatch() {
         const e=object.matrixWorld.elements,scale=Math.hypot(e[8],e[10]);
         if(scale<.001)continue;
         const dx=e[8]/scale,dz=e[10]/scale;
-        const bow=Math.sign(speed)*body.s*scale*.77-speed*(now-at);
+        const bow=Math.sign(speed)*body.s*scale*.89-speed*(now-at);
         pulses.push({x:p.x+dx*bow,z:p.z+dz*bow,dx,dz,at,
-          energy:T.MathUtils.smoothstep(Math.abs(speed),.12,2.31)});
+          energy:T.MathUtils.smoothstep(Math.abs(speed),.12,1.91)});
       }
     }
     previous=now;
@@ -102,7 +102,7 @@ export function displacementPatch() {
       const age=now-wave.at;
       const energy=wave.energy*T.MathUtils.smoothstep(age,0,.19)*Math.exp(-age*.67)
         *(1-T.MathUtils.smoothstep(age,1.74,2.5));
-      stamp(wave.x,wave.z,.21+age*.91,.23+age*.072,energy,-age*2.7,wave.dx,wave.dz);
+      stamp(wave.x,wave.z,.15+age*.91,.21+age*.061,energy*1.34,-age*2.7,wave.dx,wave.dz);
     }
     for(const post of posts){
       if(!near(post))continue;
@@ -131,16 +131,16 @@ export function makeTide(quality, sun, tint) {
   const patchOrigin=uniform(new T.Vector2()),waterOrigin=uniform(new T.Vector2());
   const patchUV=q=>q.sub(patchOrigin).div(patch.span).add(.5);
   const geometry=new T.PlaneGeometry(2,2,grid,grid);
-  const expand=u=>u*76+814*Math.pow(u,15);
+  const expand=u=>u*49+37*u**5+804*Math.pow(u,15);
   const vertices=geometry.attributes.position;
   for(let i=0;i<vertices.count;i++)vertices.setXY(i,expand(vertices.getX(i)),expand(vertices.getY(i)));
   if(high){
     const surface=vec2(positionLocal.x,positionLocal.y.negate());
     const long=sin(dot(surface,vec2(1.25,.43)).sub(t.mul(1.6)));
     const short=sin(dot(surface,vec2(-.47,1.92)).sub(t.mul(1.28)).add(long.mul(.56)));
-    const lift=long.mul(.012).add(short.mul(.008)).mul(smoothstep(46,86,length(surface)).oneMinus());
+    const lift=long.mul(.022).add(short.mul(.013)).mul(smoothstep(46,86,length(surface)).oneMinus());
     const displacement=texture(patch.map,patchUV(surface.add(waterOrigin))).level(0).b.sub(128/255);
-    color.positionNode=positionLocal.add(vec3(0,0,lift.add(displacement.mul(.061))));
+    color.positionNode=positionLocal.add(vec3(0,0,lift.add(displacement.mul(.114))));
   }
   const water=new T.Mesh(geometry,color);
   water.rotation.x=-Math.PI/2;
@@ -246,7 +246,7 @@ export function makeTide(quality, sun, tint) {
   const bankNormal=vec2(around(1,0).sub(around(-1,0)),around(0,1).sub(around(0,-1)));
   const roll=sin(edge.mul(36).add(t.mul(3.41)).add(r1.z.mul(1.75)).add(cross));
   const rebound=bankNormal.mul(roll).mul(smoothstep(.53,.99,edge)).mul(.54);
-  let contact=vec2(0),occlusion=float(0),pearls=float(0);
+  let contact=vec2(0),occlusion=float(0),pearls=float(0),spindrift=float(0);
   for(const wake of wakes){
     const a=wake.axis,b=wake.position;
     const axis=a.xy,along=vec2(axis.y.negate(),axis.x),offset=p.sub(b.xy);
@@ -265,6 +265,20 @@ export function makeTide(quality, sun, tint) {
     // Stern waves travel along a widening wedge behind the moving hull.
     const speed=abs(b.z),dx=dot(offset,axis);
     const run=dot(offset,along).negate().mul(b.z.div(speed.max(.03))).add(a.w.mul(.64));
+    const drive=smoothstep(.09,1.81,speed).mul(b.w);
+    // Trace the advancing shoulders of the displacement wave from the
+    // forefoot. The water piles up just outside each bow, then peels
+    // away. Spent bubbles and the slower radiating train move separately.
+    const behind=run.add(a.w.mul(.38));
+    const sweep=behind.max(0).div(a.w.max(.2)).add(.012).pow(.67).mul(a.z.mul(1.33));
+    const plume=abs(dx).sub(sweep).add(r3.z.sub(.5).mul(.147)).sub(.064);
+    const mass=drive.mul(smoothstep(-.24,.081,behind))
+      .mul(smoothstep(.53,2.58,behind).oneMinus());
+    const bowWave=mass.mul(exp(plume.mul(plume).mul(-16.9)));
+    const lip=sin(plume.mul(12.8).sub(r1.z.mul(1.34)).add(t.mul(.59)));
+    const outward=axis.mul(dx.div(abs(dx).max(.01))).add(along.mul(b.z.div(speed.max(.03))).mul(.48));
+    contact=contact.add(outward.mul(lip).mul(bowWave).mul(.88));
+    spindrift=max(spindrift,bowWave.mul(r2.z.mul(.43).add(.49)));
     const flank=abs(dx).sub(a.z.mul(.94)).sub(run.mul(.31));
     const range=smoothstep(-.5,.42,run).mul(smoothstep(2.21,6.7,run).oneMinus());
     const wakeEnergy=range.mul(b.w).mul(smoothstep(.08,1.21,speed))
@@ -280,7 +294,8 @@ export function makeTide(quality, sun, tint) {
     // Break the capillary line with wind chop, leaving the packet itself
     // at its world position. The slope bends the actual reflected scene.
     contact=contact.add(train.rg.sub(128/255).mul(r3.z.mul(.24).add(.65)));
-    pearls=max(pearls,train.a.mul(.56).mul(r3.z.mul(.52).add(.59)));
+    spindrift=max(spindrift,train.a.mul(r3.z.mul(.78).add(.51)));
+    pearls=max(pearls,train.a.mul(.64).mul(r3.z.mul(.52).add(.59)));
   }
   const d=wave.mul(.485).add(vec2(swell,cross).mul(.082)).mul(edge.mul(-.22).add(1)).add(rebound).add(contact);
   const n=normalize(vec3(d.x.mul(.24),1,d.y.mul(.27)));
@@ -352,11 +367,14 @@ export function makeTide(quality, sun, tint) {
   const tiny=texture(tile,p.mul(1.16).add(r3.xy.mul(.042)).sub(vec2(.127,.046).mul(t)));
   const foam=smoothstep(.48,.78,tiny.r.mul(.54).add(tiny.g.mul(.23)).add(r3.r.mul(.23)));
   const bubbles=foam.mul(.64).add(.048).mul(shade.mul(-.61).add(1));
+  const entrained=smoothstep(.29,.81,tiny.r.mul(.37).add(tiny.g.mul(.31)).add(r3.b.mul(.32)))
+    .mul(spindrift).mul(shade.mul(-.44).add(1));
   const foot=smoothstep(.87,.997,edge.add(wave.x.mul(.057)).add(r2.z.sub(.5).mul(.029)));
   color.colorNode=mix(refracted,reflected,reflection).mul(foot.mul(-.42).add(1))
     .add(vec3(.33,.43,.43).mul(wash.mul(fleck)).mul(sky))
     .mul(occlusion.mul(-.6).add(1))
     .add(vec3(.28,.32,.29).mul(pearls).mul(bubbles).mul(sky))
+    .add(vec3(.76,.861,.795).mul(entrained).mul(sky))
     .add(ray.mul(7.1).mul(glint));
   return {water,t,survey,interact,illuminate,dispose(){
     geometry.dispose();color.dispose();tile.dispose();chart.dispose();patch?.map.dispose();mirror?.dispose();
