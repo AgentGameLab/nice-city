@@ -305,8 +305,8 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       scene.environment=reflection;
       scene.environmentRotation.set(0,yaw,0);
     }
-    env.hemi.intensity=night?.145:reflection?.21:.62;
-    scene.environmentIntensity=night?.085:reflection?.552:.45;
+    env.hemi.intensity=night?.273:reflection?.21:.62;
+    scene.environmentIntensity=night?.157:reflection?.552:.45;
     env.sunDir=night?moonDir:sunDir;
     env.sun.intensity=(night?.52:6.9)*(1-cloud*.69);
     env.sun.color.copy(sunColor).lerp(moonColor,night);

@@ -308,6 +308,67 @@ export function buildQuay(T,h,surface) {
 
 export { buildBoat } from './cutter.js';
 
+// A closed double-ended crystal is not a parallel pane. Follow the
+// incident ray through the actual cut, accounting for the other facet's
+// normal, a possible total internal reflection and the length in glass.
+// Keep metal reflections and the inner pulse separate from the backdrop.
+function cutGlass(T,geometry,params){
+  if(!T.MeshPhysicalNodeMaterial || !T.TSL) return new T.MeshPhysicalMaterial(params);
+  const {Fn,Loop,If,uniformArray,normalLocal,positionLocal,modelWorldMatrixInverse,
+    modelWorldMatrix,cameraPosition,refract,reflect,dot,cross,normalize,float,
+    vec3,vec4,mix,materialAttenuationColor,cameraProjectionMatrix,cameraViewMatrix,
+    smoothstep,viewportSharedTexture,screenUV}=T.TSL;
+  const glass=new T.MeshPhysicalNodeMaterial({...params,transmission:0,transparent:true});
+  const p=geometry.attributes.position,indices=geometry.index.array;
+  const facets=uniformArray(Array.from(indices,i=>new T.Vector3().fromBufferAttribute(p,i)),'vec3');
+  const count=indices.length/3;
+  glass.backdropAlphaNode=float(.94);
+  glass.backdropNode=Fn(()=>{
+    const eye=modelWorldMatrixInverse.mul(vec4(cameraPosition,1)).xyz;
+    const incoming=normalize(positionLocal.sub(eye));
+    const ray=refract(incoming,normalize(normalLocal),float(1/params.ior)).toVar();
+    const entry=positionLocal.toVar(), path=float(0).toVar(), escaped=float(0).toVar();
+    for(let pass=0;pass<2;pass++)If(escaped.lessThan(.5),()=>{
+      const depth=float(2).toVar(),normal=vec3(0,1,0).toVar();
+      Loop({start:0,end:count},({i})=>{
+        const k=i.mul(3);
+        const a=facets.element(k),b=facets.element(k.add(1)),c=facets.element(k.add(2));
+        const e=b.sub(a),f=c.sub(a),h=cross(ray,f);
+        const det=dot(e,h);
+        If(det.lessThan(-.000001),()=>{
+          const v=entry.sub(a),q=cross(v,e);
+          const u=dot(v,h).div(det),w=dot(ray,q).div(det),t=dot(f,q).div(det);
+          If(u.greaterThanEqual(-.0001).and(w.greaterThanEqual(-.0001))
+            .and(u.add(w).lessThanEqual(1.0001)).and(t.greaterThan(.0001)).and(t.lessThan(depth)),()=>{
+              depth.assign(t);
+              normal.assign(normalize(cross(e,f)));
+          });
+        });
+      });
+      If(depth.lessThan(1),()=>{
+        path.addAssign(depth);
+        entry.addAssign(ray.mul(depth));
+        const exit=refract(ray,normal.negate(),float(params.ior)).toVar();
+        If(dot(exit,exit).greaterThan(.5),()=>{
+          ray.assign(exit);
+          escaped.assign(1);
+        }).Else(()=>ray.assign(reflect(ray,normal)));
+      });
+    });
+    // The world beyond the glass is sampled from the current eye. Keep
+    // rays that turn back towards the lens off the screen boundary.
+    const project=x=>cameraProjectionMatrix.mul(cameraViewMatrix.mul(modelWorldMatrix.mul(vec4(x,1))));
+    const exit=project(entry.add(ray.mul(.634)));
+    const uv=exit.xy.div(exit.w.max(.001)).mul(T.TSL.vec2(.5,-.5)).add(.5);
+    const edge=uv.min(uv.oneMinus());
+    const valid=smoothstep(.003,.061,edge.x.min(edge.y)).mul(escaped);
+    const through=viewportSharedTexture(mix(screenUV,uv,valid)).rgb;
+    const att=materialAttenuationColor.max(.013).pow(path.div(params.attenuationDistance));
+    return mix(vec3(.026,.031,.035),through,valid).mul(att);
+  })();
+  return glass;
+}
+
 export function buildRelic(T,h,surface) {
   const m=workshopMesh(T,h,surface);
   const {turn,beam,face}=m;
@@ -363,7 +424,7 @@ export function buildRelic(T,h,surface) {
   gem.material.dispose();
   // A cut, transmitting shell with a small inner source. Keep the local
   // light separate from the gem so reflections on the rings stay legible.
-  gem.material=new T.MeshPhysicalMaterial({
+  gem.material=cutGlass(T,gem.geometry,{
     vertexColors:true,roughness:.103,metalness:0,transmission:.894,
     thickness:.171,ior:1.62,attenuationDistance:.314,clearcoat:.16,
     emissiveIntensity:.031,side:T.FrontSide,

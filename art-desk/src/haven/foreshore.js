@@ -223,8 +223,43 @@ export function dressQuay(T, m, h, surface) {
     }
   }
 
+  // Landings occupy the recessed, inundated wing only. Each tread
+  // bears on the masonry underneath it, with deeper wet stone below.
+  function landing(side) {
+    const x=side*5.76;
+    const blocks=(step,count,width,top,z)=>{
+      const dx=width/count;
+      for(let i=0;i<count;i++){
+        const nick=.5+.5*cos(step*4.91+i*23.737);
+        const u=x+dx*(i+.5-count/2);
+        m.box('grit',.83+.23*nick-.053*step,u,top-.116,z,
+          dx-.006,.225-.007*nick,.308-.011*nick,.017+.013*nick);
+        m.box('stone',.58-.031*step,u,top*.5-.12,z-.031,dx-.004,top-.23,.273);
+      }
+    };
+    for(let i=0;i<8;i++)blocks(i,3+i%2,2.52,3.816-.184*i,5.733+.288*i);
+    for(const sign of [-1,1]) {
+      const u=x+sign*1.48;
+      for(let i=0;i<4;i++){
+        const top=3.97-.358*i,z=5.872+.583*i;
+        m.box('ashlar',.81-i*.098,u,top/2,z,.422,top,.569,.034);
+      }
+      const height=3.72+.135*sign;
+      m.turn('wood',.67,u,0,7.814,[[0,.127],[2.86,.127],[height-.019,.116],[height,.101]],12);
+      for(const y of [height-.429,height-.083])
+        m.turn('brass','#584834',u,y,7.814,[[0,.13],[.061,.128]],12);
+      for(let i=0;i<4;i++)
+        m.turn('wood','#c6a57a',u,height-.36+.043*i,7.814,[[0,.117],[.021,.144],[.042,.118]],10);
+      riprap(x+sign*1.966,6.264,.427,.558,3.399,8,16);
+      riprap(x+sign*1.897,7.246,.448,.491,2.81,8,11);
+    }
+  }
   m.at(0, 0, 0, south ? Math.PI : 0, () => {
     for (const side of [-1, 1]) {
+      if((h.seed===4 && side===-1)||(h.seed===8 && side===1)){
+        landing(side);
+        continue;
+      }
       const postSide = h.seed !== 5 && h.seed !== 8 && side === (h.seed % 2 ? 1 : -1);
       const focus = rand(4.53, 6.93);
       for (let i = 0; i < 7; i++) {

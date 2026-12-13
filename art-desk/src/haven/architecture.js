@@ -169,14 +169,14 @@ function portal(m,lodge) {
     for(let i=1;i<6;i++) beam('wood',.85,[0,spring,.11],[fan[i*2][0],fan[i*2][1],.11],.046);
   }
   for (const sign of BOTH) {
-    const x=sign*(radius+.116);
+    const x=sign*(radius+(lodge?.087:.116));
     const joints=lodge?8:6;
     for(let j=0;j<joints;j++) {
       const wear=.5+.5*Math.sin(j*5.717+x*7.342);
-      m.cutStone(rand(.79,1.024),x+.009*sign*wear,(j+.5)*spring/joints,.007+.018*wear,
-        .25+.011*wear,spring/joints-.003,.338+.024*wear,.012+.014*wear);
+      m.cutStone(rand(.79,1.024),x+.009*sign*wear,(j+.5)*spring/joints,(lodge?-.107:.007)+.018*wear,
+        (lodge?.291:.25)+.011*wear,spring/joints-.003,(lodge?.582:.338)+.024*wear,.012+.014*wear);
     }
-    for(const y of [.2,spring-.09]) m.cutStone(.92,x,y,.01,.34,.18,.4,.02);
+    for(const y of [.2,spring-.09]) m.cutStone(.92,x,y,lodge?-.104:.01,.34,.18,lodge?.618:.4,.02);
     box('wood',.8,x+sign*.145,spring/2,.079,.14,spring,.25,.018);
   }
   arch('ashlar',1,0,spring,lodge?-.085:.014,radius,rise,.23,lodge?.604:.35,15);

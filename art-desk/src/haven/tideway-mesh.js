@@ -531,6 +531,15 @@ function skiff(T,h,surface){
     const radii=[.21,.431,.551,.627,.672], lift=[-.159,-.032,.108,.248,.389];
     return [(radii[i]-inner)*flare,lift[i]+.149*t*t+inner*.42,1.46*t];
   };
+  // Close the garboards below the loose rowing boards. The port and
+  // starboard strakes used to terminate in two unconnected lower edges.
+  for(let j=0;j<count;j++){
+    const sole=(i,side)=>{
+      const [x,y,z]=section(i,0);
+      return [side*x,y,z];
+    };
+    face('wood',.27,[sole(j,-1),sole(j+1,-1),sole(j+1,1),sole(j,1)]);
+  }
   for(const side of BOTH){
     const rib=(j,i,k=0)=>{const [x,y,z]=section(j,i,k);return [x*side,y,z]};
     // Sweep the rail as one continuous member rather than a chain of

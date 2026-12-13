@@ -154,6 +154,7 @@ export function makeTide(quality, sun, tint) {
   const wakes=high?Array.from({length:4},()=>({
     position:uniform(new T.Vector4(0,0,0,0)),
     axis:uniform(new T.Vector4(1,0,1,1)),
+    bilge:uniform(new T.Matrix4()),skiff:uniform(0),
   })):[];
   const bodies=[],posts=[],at=new T.Vector3();
   function interact(eye,now) {
@@ -179,11 +180,16 @@ export function makeTide(quality, sun, tint) {
     patchOrigin.value.copy(patch.origin);
     for(let i=0;i<wakes.length;i++){
       const wake=wakes[i],b=bodies[i];
+      wake.skiff.value=0;
       if(!b||b.distance>3025){wake.position.value.w=0;continue}
       const e=b.object.matrixWorld.elements,side=Math.hypot(e[0],e[2]),reach=Math.hypot(e[8],e[10]);
       if(side<1e-4||reach<1e-4){wake.position.value.w=0;continue}
       wake.position.value.set(b.p.x,b.p.z,b.speed,1-T.MathUtils.smoothstep(b.distance,1200,3025));
       wake.axis.value.set(e[0]/side,e[2]/side,b.r*side,b.s*reach);
+      if(b.skiff){
+        wake.skiff.value=1;
+        wake.bilge.value.copy(b.object.matrixWorld).invert();
+      }
     }
   }
   function survey(runtime,origin,datum,commons) {
@@ -207,7 +213,7 @@ export function makeTide(quality, sun, tint) {
       }
       const object=passage?.boat||node.content;
       bodies.push({object,p:new T.Vector3(),previous:new T.Vector3(),stamp:-1,
-        speed:0,r:passage ? .47 : 1.26,s:passage?1.46:3.76});
+        speed:0,skiff:!!passage,r:passage ? .47 : 1.26,s:passage?1.46:3.76});
     }
     centre.value.set(origin.x,datum-1.4,origin.z);
     chartHarbor(chart.image.data,runtime,origin,datum,commons);
@@ -247,8 +253,20 @@ export function makeTide(quality, sun, tint) {
   const roll=sin(edge.mul(36).add(t.mul(3.41)).add(r1.z.mul(1.75)).add(cross));
   const rebound=bankNormal.mul(roll).mul(smoothstep(.53,.99,edge)).mul(.54);
   let contact=vec2(0),occlusion=float(0),pearls=float(0),spindrift=float(0);
+  const smoothLinear=(a,lo,hi)=>a.sub(lo).div(hi-lo).clamp(0,1);
+  let solid=float(0);
   for(const wake of wakes){
     const a=wake.axis,b=wake.position;
+    // Work in the skiff's actual heeled frame. Clip between the timber
+    // skins only where a wave meets the hull, including when it grounds.
+    const q=wake.bilge.mul(T.TSL.vec4(positionWorld,1)).xyz;
+    const keel=abs(q.z).div(1.46);
+    const lift=q.y.sub(keel.mul(keel).mul(.149));
+    const r=float(.21).add(smoothLinear(lift,-.159,-.032).mul(.221))
+      .add(smoothLinear(lift,-.032,.108).mul(.12)).add(smoothLinear(lift,.108,.248).mul(.076));
+    const shell=r.sub(.016).mul(pow(keel,2.45).mul(-.91).add(1));
+    const inside=abs(q.x).lessThan(shell).and(keel.lessThan(1)).and(lift.greaterThan(-.158));
+    solid=max(solid,inside.select(wake.skiff,0));
     const axis=a.xy,along=vec2(axis.y.negate(),axis.x),offset=p.sub(b.xy);
     const u=dot(offset,axis).div(a.z),v=dot(offset,along).div(a.w);
     // Follow the steep closing shapes at bow and stern. At the
@@ -274,11 +292,11 @@ export function makeTide(quality, sun, tint) {
     const plume=abs(dx).sub(sweep).add(r3.z.sub(.5).mul(.147)).sub(.064);
     const mass=drive.mul(smoothstep(-.24,.081,behind))
       .mul(smoothstep(.53,2.58,behind).oneMinus());
-    const bowWave=mass.mul(exp(plume.mul(plume).mul(-16.9)));
+    const bowWave=mass.mul(exp(plume.mul(plume).mul(-23.6)));
     const lip=sin(plume.mul(12.8).sub(r1.z.mul(1.34)).add(t.mul(.59)));
     const outward=axis.mul(dx.div(abs(dx).max(.01))).add(along.mul(b.z.div(speed.max(.03))).mul(.48));
     contact=contact.add(outward.mul(lip).mul(bowWave).mul(.88));
-    spindrift=max(spindrift,bowWave.mul(r2.z.mul(.43).add(.49)));
+    spindrift=max(spindrift,bowWave.mul(r2.z.mul(.61).add(.24)).mul(smoothstep(.13,.68,r3.r.add(pulse.mul(.16)))));
     const flank=abs(dx).sub(a.z.mul(.94)).sub(run.mul(.31));
     const range=smoothstep(-.5,.42,run).mul(smoothstep(2.21,6.7,run).oneMinus());
     const wakeEnergy=range.mul(b.w).mul(smoothstep(.08,1.21,speed))
@@ -290,6 +308,7 @@ export function makeTide(quality, sun, tint) {
     pearls=max(pearls,smoothstep(1.12,1.55,pulse).mul(envelope).mul(smoothstep(.53,.89,r3.z)));
   }
   if(high){
+    color.maskNode=solid.lessThan(.5);
     const train=texture(patch.map,patchUV(p));
     // Break the capillary line with wind chop, leaving the packet itself
     // at its world position. The slope bends the actual reflected scene.
@@ -373,7 +392,7 @@ export function makeTide(quality, sun, tint) {
   color.colorNode=mix(refracted,reflected,reflection).mul(foot.mul(-.42).add(1))
     .add(vec3(.33,.43,.43).mul(wash.mul(fleck)).mul(sky))
     .mul(occlusion.mul(-.6).add(1))
-    .add(vec3(.28,.32,.29).mul(pearls).mul(bubbles).mul(sky))
+    .add(vec3(.28,.32,.29).mul(pearls).mul(bubbles).mul(.74).mul(sky))
     .add(vec3(.76,.861,.795).mul(entrained).mul(sky))
     .add(ray.mul(7.1).mul(glint));
   return {water,t,survey,interact,illuminate,dispose(){

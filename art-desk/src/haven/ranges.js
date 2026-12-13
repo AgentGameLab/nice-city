@@ -215,17 +215,97 @@ function forestBatch(rand) {
   return { plant, mesh };
 }
 
+// Survey the inner ridge after drainage. The centres follow real vertices
+// above the flood line and never move with the viewer. No parcel is used.
+function foothills(pos, count, stride, bearing, seed) {
+  const sites = [], rand = mulberry32(seed ^ 0xa5123);
+  for (let i=0; i<2300 && sites.length<41; i++) {
+    const cluster = i%9;
+    const centre = (cluster+.47)*TAU/9;
+    const a = centre + (rand()+rand()-1)*.331;
+    if (abs(sin(a-bearing)) < .14) continue;
+    const column = Math.floor(count * a/TAU);
+    const row = 4+Math.floor(11*rand());
+    const at = (dc, dr) => 3 * (((column+dc+count)%count)*stride + row+dr);
+    const v = at(0,0), x=pos[v], y=pos[v+1], z=pos[v+2];
+    if (y<2.1 || y>17 || sites.some(p=>Math.hypot(p.x-x,p.z-z)<10.45)) continue;
+    const corners = [-5,5].flatMap(k=>[-2,2].map(j=>pos[at(k,j)+1]));
+    const hi = max(...corners), lo = Math.min(...corners);
+    if (hi-lo>5.6 || hi-y>3 || lo<-.8) continue;
+    sites.push({x, z, y:max(y,.55*hi+.45*y), a:a+(rand()-.5)*.41, low:lo-2.3, v});
+  }
+  return sites;
+}
+
+// Solid volumes with separate shaded soffits, end walls and lit openings.
+// A shared terrain batch and a corresponding reduction in distant sprays
+// keep the same number of draws and the same upper bound on triangles.
+function hillsideRoofs(sites, seed, pos, rgb, tex, indices, hollows) {
+  const light=new Array(hollows.length).fill(0);
+  const rand=mulberry32(seed ^ 0x7a291);
+  for(const {x,y,z,a,low,v} of sites) {
+    const theta=a+(rand()<.46?Math.PI/2:0), c=cos(theta), s=sin(theta);
+    const w=2.51+rand()*1.12,d=2.83+rand()*.9;
+    const h=(rand()<.71?5.39:3.01)+rand()*.93, peak=h+w*(.57+.42*rand());
+    const wall=rand()<.21?[.177,.116,.079]:rand()<.72?[.62,.536,.409]:[.49,.322,.203];
+    const roof=rand()<.22?[.23,.104,.064]:[.074,.068,.063];
+    const stone=[.215,.192,.164], dark=[.061,.041,.031], pane=[.052,.066,.075];
+    const patina=.61+rand()*.49;
+    const face=(tint,points,glow=0)=>{
+      const first=pos.length/3;
+      for (const [u,b,r] of points) {
+        pos.push(x+c*u-s*r,y+b,z+s*u+c*r);
+        const k=(b<0?.51:b===h?.64:1)*patina;
+        rgb.push(k*tint[0],k*tint[1],k*tint[2]);
+        tex.push((u+r)*.28,b*.23+r*.15);
+        hollows.push(hollows[v/3]);
+        light.push(glow);
+      }
+      for(let k=2;k<points.length;k++)indices.push(first,first+k-1,first+k);
+    };
+    for(const f of [-1,1]) {
+      const end=(b,r,q,l,t)=>[[f*b,l,f*r],[f*q,l,f*r],[f*q,t,f*r],[f*b,t,f*r]];
+      const side=(b,r,q,l,t)=>[[f*r,l,-f*b],[f*r,l,-f*q],[f*r,t,-f*q],[f*r,t,-f*b]];
+      for(const [plane,width,depth] of [[end,w,d],[side,d,w]]) {
+        face(stone,plane(-width,depth,width,low-y,.31));
+        face(wall,plane(-width,depth,width,.31,h));
+        face(dark,plane(-width,depth+.025,width,h-.29,h));
+        for(let k=0;k<(h>5?2:1);k++)for(const j of [-1,0,1]) {
+          const u=j*width*.62, level=.97+k*2.53;
+          const entry=plane===end && j===0 && k===0;
+          face(entry?dark:pane,plane(u-.457,depth+.052,u+.457,entry?.25:level,level+1.19),
+            !entry && rand()<.51?.21+rand()*.96:0);
+        }
+      }
+      face(wall,[[-f*w,h,f*d],[f*w,h,f*d],[0,peak,f*d]]);
+      const r=d+.46,b=w+.43, e=h-.43*(peak-h)/w;
+      face(roof,[[0,peak,-f*r],[0,peak,f*r],[f*b,e,f*r],[f*b,e,-f*r]]);
+      face(dark,side(-r,b,r,e-.19,e));
+      for(const j of [-1,1]) {
+        const p=[[0,peak-.16,f*r],[f*j*b,e-.16,f*r],[f*j*b,e,f*r],[0,peak,f*r]];
+        face(dark,j>0?p:p.reverse());
+      }
+      const p=1.24;
+      face(stone,end(-.26,.3+f*p,.26,h-.23,peak+.62).map(([l,t,u])=>[l+.98,t,u]));
+      face(stone,side(-.3,.26+f*.98,.3,h-.23,peak+.62).map(([l,t,u])=>[l,t,u+p]));
+    }
+    face(dark,[[.72,peak+.62,.94],[.72,peak+.62,1.54],[1.24,peak+.62,1.54],[1.24,peak+.62,.94]]);
+  }
+  return light;
+}
+
 export function makeRanges(seed, tier) {
   const root = new T.Group(), noise = rockNoise(seed), low = tier === 'low';
   const rand = mulberry32(seed), forest = forestBatch(rand);
   const pos = [], rgb = [], tex = [], indices = [], crests = [], hollows = [];
+  let sites=[];
   const bearing = (noise(13, 33) - .5) * .57;
   for (const [band, spec] of bands.entries()) {
     const [inner, outer, relief, segments, rows, quota] = spec;
     const count = low ? Math.floor(segments * .33) : segments;
     const steps = low ? Math.ceil(rows * .65) : rows;
     const base = pos.length / 3, stride = steps + 1;
-    const trees = low ? Math.floor(.32 * quota) : quota;
+    let trees = low ? Math.floor(.32 * quota) : quota;
     const wrap = 5 * Math.round((inner + outer) * Math.PI / 5);
     for (let i = 0; i <= count; i++) {
       const a = (i % count) / count * TAU, dx = sin(a), dz = -cos(a);
@@ -287,6 +367,10 @@ export function makeRanges(seed, tier) {
     drain(pos,base,count,stride);
     weatherSlope(pos,rgb,hollows,base,count,stride,noise);
 
+    if (!low && band===0) {
+      sites=foothills(pos,count,stride,bearing,seed);
+      trees-=sites.length*17;
+    }
     // Sample the actual triangles, not a second height function: larger
     // branches stay attached even as the low-detail tessellation changes.
     let planted = 0;
@@ -300,6 +384,7 @@ export function makeRanges(seed, tier) {
       const y = point(1);
       if (y < .5 || y > 53) continue;
       const x = point(0), z = point(2);
+      if(band===0 && sites.some(q=> (q.x-x)**2+(q.z-z)**2 < 27))continue;
       const grove = noise(x * .068, z * .068) * .65 + noise(x * .17, z * .17) * .35;
       const run = Math.hypot(pos[b] - pos[c], pos[b + 2] - pos[c + 2]);
       const slope = abs(pos[b + 1] - pos[c + 1]) / run;
@@ -312,11 +397,13 @@ export function makeRanges(seed, tier) {
       planted++;
     }
   }
+  const glints=hillsideRoofs(sites,seed,pos,rgb,tex,indices,hollows);
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('color', new T.Float32BufferAttribute(rgb, 3));
   geometry.setAttribute('uv', new T.Float32BufferAttribute(tex, 2));
   geometry.setAttribute('hollow',new T.Float32BufferAttribute(hollows,1));
+  geometry.setAttribute('firelight',new T.Float32BufferAttribute(glints,1));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   // Long triangles on the far side of a divide must not turn the
@@ -349,6 +436,10 @@ export function makeRanges(seed, tier) {
   material.colorNode = vec3(detail.mul(coarse.mul(.66).add(.76)).min(1.29));
   material.normalNode = mix(materialNormal, normalViewGeometry, distance.mul(.67).add(.17)).normalize();
   material.roughnessNode = mix(materialRoughness, .91, .74);
+  if(sites.length) {
+    const lamps=T.TSL.uniform(0).onRenderUpdate(({scene})=>scene.fog?.color.g<.11?.61:0);
+    material.emissiveNode=vec3(1,.456,.161).mul(T.TSL.attribute('firelight','float')).mul(lamps);
+  }
   const trees=forest.mesh(), air=mountainAir();
   air(material);
   air(trees.material);

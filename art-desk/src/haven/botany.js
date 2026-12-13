@@ -657,18 +657,22 @@ export function buildHedgerows(T,root,cells,y,road,noise,surface,low) {
     const bank=gx<-1&&Math.abs(gz)===1;
     const exposed=gx===-4||gx===2||gz<=-3||gz>=3;
     const density=noise(origin.x*.057,origin.z*.067);
-    const baseCount=exposed?3:bank?1:2;
+    const baseCount=exposed?6:bank?2:3;
     for(let j=0;j<(low?1:baseCount);j++){
-      const a=shoulder+j*range(.6,1.57);
+      const a=shoulder+j*(exposed?1.05:1.81)+range(-.27,.27);
       // On either side of the sailing lane keep the high branches on the
       // landward half and the exposed rock lip clear.
       const p=origin.clone().add(bank&&gx===-2
         ? V(range(2.9,4.1),0,Math.sign(gz)*range(2.6,3.8))
-        : local(a,distance));
+        : local(a,exposed?range(3.21,4.66):distance));
       if(road(p.x,p.z)<1.84)continue;
       const room=8-Math.max(Math.abs(p.x-origin.x),Math.abs(p.z-origin.z));
-      const h=Math.min(room*1.67,(j?range(2.7,5.9):range(5.5,9.4))*(.77+density*.47));
-      stand(p,h,random()<.49);
+      // Screen the exposed edges with unequal crowns, leaving the
+      // central grass and the stone path open when the lot is vacant.
+      const pine=random()<(exposed?.66:.37);
+      const h=Math.min(room*(pine?1.84:1.51),
+        (j%3?range(3.9,7.7):range(7.1,11.4))*(.84+density*.49));
+      stand(p,h,pine);
       thicket(p,range(.67,1.27),low?11:27);
     }
     for(let j=0;j<(low?4:12);j++){
