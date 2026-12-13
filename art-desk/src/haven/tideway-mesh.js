@@ -191,11 +191,16 @@ function belay(m,end){
     fore.push([end*.009*t,low+(3.577-low)*t-.062*Math.sin(t*Math.PI),1.05-.816*t]);
   }
   for(let i=0;i<=9;i++){
-    const a=TAU*i/12,x=.009+.053*i/9;
+    // Join the forward and returning strands tangentially. Keep one
+    // strand's diameter of axial advance across the throat of the eye.
+    const a=-.83+3.75*i/9,x=.009+.029*i/9;
     const y=3.697-.16*Math.sqrt(1-(x/.139)**2);
-    fore.push([end*x,y+.037*Math.cos(a),.234-.037*Math.sin(a)]);
+    fore.push([end*x,y+.0376*Math.cos(a),.234-.0376*Math.sin(a)]);
   }
-  fore.push([end*.054,3.532,.332],[end*.049,3.497,.389],[end*.041,3.454,.441],[end*.006,3.392,.524]);
+  // Seat the short end inside the standing part, along its tangent.
+  const splice=t=>fore[3].map((v,i)=>v+t*(fore[2][i]-v));
+  fore.push([end*.038,3.49,.293],[end*.044,3.448,.367],
+    [end*.039,3.407,.439],splice(.55));
   const aft=Array.from({length:5},(_,i)=>{
     const t=i/4;
     return [0,3.846+(high-3.846)*t-.064*Math.sin(t*Math.PI),-.133-.767*t];
@@ -830,7 +835,7 @@ function skiff(T,h,surface){
 }
 
 function towline(T,surface){
-  const g=new T.BufferGeometry(),wrap=6,span=11,turn=10,steps=wrap+span+turn+3,sides=5;
+  const g=new T.BufferGeometry(),wrap=6,span=11,turn=10,drop=3,steps=wrap+span+turn+drop,sides=5;
   const index=[],uv=[],color=[];
   for(const side of BOTH)for(let j=0;j<=steps;j++)for(let i=0;i<=sides;i++){
     const k=uv.length/2;
@@ -899,7 +904,7 @@ function towline(T,surface){
       }
       // Turn around the metal and double the end back down through
       // the aperture. Both ends of the line belong to this same mesh.
-      for(let j=0;j<=steps-span;j++){
+      for(let j=0;j<=turn+drop;j++){
         const a=TAU*Math.min(turn,j)/turn,ca=Math.cos(a),sa=Math.sin(a);
         const tail=Math.max(0,j-turn);
         const cx=eyeX+eyeR*ca+.012*tail;

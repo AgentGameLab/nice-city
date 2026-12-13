@@ -310,27 +310,33 @@ export function makeBanks(scene,tier,commons){
         let walk=0,prev=0;
         for(let j=0;j<=steps;j++){
           const u=16*(j/steps-.5),{x,z,f,v,spread,shelf}=verge(u);
-          walk+=Math.hypot(16/steps,.71*(spread-prev));
+          walk+=Math.hypot(16/steps,.64*(spread-prev))*(.77+.36*v);
           prev=spread;
           const salt=noise(x*1.41,z*1.23);
           const pocket=noise(.317*x-.171*z,.226*z+.43*x);
-          const crown=spread>0?y+.51*shelf-.47*f-.24*salt+.58*(pocket-.5):y-.14;
+          const runoff=.14+.51*shelf-.47*f-.24*salt+.58*(pocket-.5);
+          const seat=3.08-f*.56+.55*(pocket-.5);
+          const shoulder=open ? T.MathUtils.smoothstep(8-Math.abs(u),0,2.4) : 0;
+          const crown=Math.max(seat+.19,y-.14+runoff*shoulder);
           const lip=[[x,y,z],null,spread];
           rim.push(lip);
-          // Unroll across the shoulder as well as down the cliff. World
-          // height alone collapses the texture on level ledges.
-          let i=0,lastY=y,lastD=0,length=0;
+          // Unroll uphill from the shoulder. Share the correction between
+          // the slope and wall to keep the texture continuous around the lip.
+          const slope=.89+.19*pocket, slide=.39*v+.32*Math.sin(u*.6+f*1.8);
+          const high=noise(.39*x+.25*crown,.4*z-.17*crown);
+          const ledge=(.36+.21*shelf)*spread*(.83+.27*high);
+          const correction=crown-y+Math.hypot(crown-y,ledge);
+          let i=0;
           for(const [alt,r,w,green] of [[y,0,.72,.89],[crown,.36+.21*shelf,.94,.72],
-            [3.08-f*.56+.55*(pocket-.5),.53+pocket*.28,.83,.39],[2.14-v*.47,.68+.23*salt-.14*f,.59,.2],[1.26-f*.41,.97,.36,.12],[-1.65,1.05,.19,0]]){
+            [seat,.53+pocket*.28,.83,.39],[2.14-v*.47,.68+.23*salt-.14*f,.59,.2],[1.26-f*.41,.97,.36,.12],[-1.65,1.05,.19,0]]){
             const b=w*(.66+f*.51+random()*.24);
-            const seam=noise(.39*x+.25*alt,.4*z-.17*alt);
+            const seam=i===1?high:noise(.39*x+.25*alt,.4*z-.17*alt);
             const out=r*spread*(.83+.27*seam);
-            length+=Math.hypot(alt-lastY,out-lastD);
-            lastY=alt;lastD=out;
+            const rise=(i===0?correction:alt-y-.22*Math.max(0,out-ledge))-.43*correction;
             if(i===1)lip[1]=[x+dx*out,alt,z+dz*out];
             const k=edge.point(x+dx*out,alt,z+dz*out,
-              [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],walk*1.71+centreX*.21+centreZ*.31+.29*length+.32*seam,
-              y-1.64*length+.5*v+.43*Math.sin(u*.79+f*2.4));
+              [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],walk*1.34+centreX*.21+centreZ*.31-.136*rise+.22*seam,
+              y+1.49*rise*slope+slide);
             if(i++ && j)edge.quad(k-7,k-6,k,k-1);
           }
         }
@@ -352,7 +358,7 @@ export function makeBanks(scene,tier,commons){
           const slate=.57+.58*r(),wind=.48*r()-.24;
           const lean=.51*Math.sin(x*.38-z*.27+3.4*f);
           const px=x+dx*centre,pz=z+dz*centre;
-          const u0=px*1.56+.72*pz,v0=pz*1.31+top*1.37;
+          const u0=px*1.56+.72*pz+2.27*Math.sin(phase*5.41),v0=pz*1.31+top*1.37+1.76*Math.cos(phase);
           // Lay the crust flat across the crown. Above the shoulder an
           // independent ring shares positions with the vertical joint faces.
           const band=Math.sin(2.87*phase+u*.63);

@@ -8,12 +8,19 @@ import { chartHarbor, chartSize, span } from './water-survey.js';
 function rippleField() {
   const N=256, texels=new Uint8Array(N*N*4);
   const field=new Float32Array(N*N);
+  // Each harmonic has integer phase indices. Borrow the still-empty
+  // RGBA buffer for its samples (at most (70+43)*255+1 doubles).
+  const wave=new Float64Array(texels.buffer);
   let seed=93;
   for(let j=0;j<39;j++){
     seed=Math.imul(seed,1664525)+1013904223>>>0;
     const m=(seed%67)+4,n=(seed>>12)%34-10,phase=(seed%10)*.9;
-    for(let y=0;y<N;y++)for(let x=0;x<N;x++){
-      field[x+y*N]+=Math.sin((x*m+y*n)*2*Math.PI/N+phase)/Math.sqrt(m*m+n*n);
+    const lo=(N-1)*Math.min(0,n),hi=(N-1)*(m+Math.max(0,n));
+    const norm=Math.sqrt(m*m+n*n);
+    for(let q=lo;q<=hi;q++)wave[q-lo]=Math.sin(q*2*Math.PI/N+phase)/norm;
+    for(let y=0;y<N;y++){
+      let q=y*n-lo;
+      for(let i=y*N,end=i+N;i<end;i++,q+=m)field[i]+=wave[q];
     }
   }
   const byte=v=>T.MathUtils.clamp(128+v*1060,0,255);

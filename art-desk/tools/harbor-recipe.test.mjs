@@ -272,15 +272,23 @@ test('harbor: server visual signals affect only their bound work and are reversi
   assert.equal(set('b/gold'),'61faff');
   const gem=root.getObjectByName('relic-lit');
   const blade=root.getObjectByName('relic-corolla').children[0];
-  const tip=()=>new T.Vector3().fromBufferAttribute(blade.geometry.attributes.position,32);
-  const hinge=()=>new T.Vector3().fromBufferAttribute(blade.geometry.attributes.position,2);
-  const folded=tip(), span=folded.distanceTo(hinge());
+  // Track the central rib on the front of each of sixteen two-sided
+  // petals. The number of samples along the rib is a mesh detail.
+  const pos=blade.geometry.attributes.position,skin=pos.count/(16*2);
+  assert.ok(Number.isInteger(skin/3) && skin>=9);
+  const point=i=>new T.Vector3().fromBufferAttribute(pos,i);
+  const tip=i=>point(2*skin*i+skin-2),hinge=i=>point(2*skin*i+1);
+  const folded=Array.from({length:16},(_,i)=>tip(i));
+  const spans=folded.map((p,i)=>p.distanceTo(hinge(i)));
   assert.equal(set('a/gold'),'ffc344');
   assert.ok(gem.visible && gem.scale.equals(new T.Vector3(1,1,1)));
-  assert.ok(tip().distanceTo(folded)>.14 && Math.abs(tip().distanceTo(hinge())-span)<1e-5);
+  assert.ok(tip(0).distanceTo(folded[0])>.14);
+  for(let i=0;i<folded.length;i++){
+    assert.ok(Math.abs(tip(i).distanceTo(hinge(i))-spans[i])<1e-5);
+    assert.ok(point(2*skin*i+3).distanceTo(point(2*skin*i+3+skin))>.0001);
+  }
   // Check the complete swing against the innermost gold ring at full bloom.
-  const corolla=root.getObjectByName('relic-corolla').children[0];
-  const pos=corolla.geometry.attributes.position;
+  const corolla=blade;
   const center=new T.Vector3(0,1.36,0), v=new T.Vector3();
   let reach=0;
   for(let i=0;i<180;i++){
@@ -292,7 +300,7 @@ test('harbor: server visual signals affect only their bound work and are reversi
   assert.ok(reach>.32 && reach<.46,String(reach));
   assert.equal(set('a/blue'),'6c93ff');
   assert.equal(set('a/seed'),'61faff');
-  assert.ok(folded.distanceTo(tip())<.001);
+  for(let i=0;i<folded.length;i++)assert.ok(folded[i].distanceTo(tip(i))<.001);
 });
 
 test('harbor: shipped files match the CC0 inventory and the sky decoder rejects truncated data',()=>{

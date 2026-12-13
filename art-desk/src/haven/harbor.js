@@ -508,7 +508,7 @@ export function buildRelic(T,h,surface) {
   const gears=root.children.find(c=>c.name==='relic-brass');
   burnish(T,gears);
   for(let j=0;j<3;j++) {
-    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,5,110),
+    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,5,106),
       new T.MeshStandardMaterial({color:j===1?bronze:gilt,roughness:.285,metalness:.79}));
     ring.position.y=1.395;
     ring.rotation.y=j*TAU/6;
@@ -524,20 +524,20 @@ export function buildRelic(T,h,surface) {
   root.add(flower);
   const petal=new T.BufferGeometry();
   const xyz=[],indices=[],rgb=[],pivots=[];
-  // A pressed leaf folds to a thin edge. The two skins meet there,
-  // keeping the seam normals independent and the convex rib solid.
-  const steps=10, width=3, skin=width*(steps+1);
+  // Pressed brass retains a return along both edges. Use the same
+  // samples on both sides so each leaf stays closed as it flexes.
+  const steps=8, width=3, skin=width*(steps+1);
   for(let i=0;i<16;i++){
     const theta=i*2.39996323, r=.527-i*.011+.021*Math.sin(i*2.74), k=i/15;
     const x=Math.cos(theta),z=Math.sin(theta);
     pivots.push({x,z,first:xyz.length,k});
     for(let back=0;back<2;back++)for(let j=0;j<=steps;j++){
-      const v=j/steps,f=Math.sin(v*Math.PI)**.56;
+      const v=j/steps,f=j===steps?0:Math.sin(v*Math.PI)**.56;
       for(let col=0;col<width;col++){
         const l=col*2;
         const side=(l-2)*f*(.031+.023*v+.006*Math.cos(i));
         const y=(.53*k-.31)*v+.134*f+.119*v**4+side*side*4.06+Math.sin(theta+v)*side*.61
-          +.013*f*Math.cos(4*v+i)-(col===1?back*.012*f:0);
+          +.013*f*Math.cos(4*v+i)-back*(col===1?.016:.009)*f;
         const a=xyz.length/3,q=.21+v*.77+.064*Math.cos(i*1.72+l*3.3);
         xyz.push(x*v*r-z*side,y,z*v*r+x*side);
         const g=back?.43:.65+.36*Math.sin(2.97*i+v)*Math.cos(l*.45+v);
@@ -548,6 +548,12 @@ export function buildRelic(T,h,surface) {
           if(j<steps)indices.push(a-width-1,back?a-1:a,back?a:a-1);
         }
       }
+    }
+    const first=xyz.length/3-2*skin;
+    for(const col of [0,width-1])for(let j=1;j<=steps;j++){
+      const a=first+col+(j-1)*width,b=a+width;
+      if(j<steps)indices.push(a,col?b+skin:b,col?b:b+skin);
+      if(j>1)indices.push(a,col?a+skin:b+skin,col?b+skin:a+skin);
     }
   }
   petal.setAttribute('position',new T.Float32BufferAttribute(xyz,3));

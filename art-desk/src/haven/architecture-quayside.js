@@ -9,8 +9,11 @@ export function upperWall(m,half,belt,eave,shade,openings,slot='wall') {
   const a=belt+sill,b=a+height;
   const panel=(l,r,lo,hi)=>{
     if(r-l<.0001||hi-lo<.0001)return;
-    m.face(slot,shade,[[l,lo,0],[r,lo,0],[r,hi,0],[l,hi,0]],
-      [.69,.79,.97,.9].map(k=>k*(hi===eave?.73:1)));
+    // A single coat across the whole facade. Let the eaves darken just
+    // the strip above the heads, without restarting AO at every opening.
+    const shadeAt=(x,y)=>(y===eave?.568:y===belt?.697:y===a?.831:.871)+.048*x/half;
+    const corners=[[l,lo,0],[r,lo,0],[r,hi,0],[l,hi,0]];
+    m.face(slot,shade,corners,corners.map(([x,y])=>shadeAt(x,y)));
   };
   panel(-half,half,belt,a);
   panel(-half,half,b,eave);

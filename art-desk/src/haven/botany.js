@@ -177,24 +177,33 @@ export function buildBotany(THREE, h, surface) {
     const base = color.clone().multiplyScalar(.61);
     const side = span.clone().normalize().multiplyScalar(.37);
     const left = n.clone().sub(side).normalize(), right = n.clone().add(side).normalize();
-    const i = leaves.point(p.clone().sub(span), left, base, u, v, anchor);
     if(fork && ridges>0){
-      // Drape the side shoots below the midrib. The midrib stays attached
-      // to the wood while the thinner ends twist in wind above the branch.
+      // Splay the sprays around the shoot itself. Both rows of needles
+      // have depth at the root as well as at the tip, even seen edge-on.
       ridges--;
-      const ridge = n.clone().multiplyScalar(span.length()*(.41+.26*sin(q.y*13.62+p.x*39.7)));
-      const tip = q.clone().addScaledVector(span,.17*cos(p.y*6.7+q.z)).add(ridge);
-      const fold = span.clone().multiplyScalar(.79+.16*cos(8*p.z+q.x));
-      fold.y += .41*span.length()*sin(p.x*7+q.y);
+      const r=span.length(),axis=q.clone().sub(p).normalize();
+      const normal=axis.clone().cross(span).normalize();
+      if(normal.dot(n)<0)normal.negate();
+      const wing=normal.clone().cross(axis);
+      if(wing.dot(span)<0)wing.negate();
+      const sag=r*(.46+.145*sin(q.y*13.62+p.x*39.7));
+      const origin=p.clone().addScaledVector(normal,-sag*.82);
+      const baseSpan=wing.clone().multiplyScalar(.89*r);
+      const tip=q.clone().addScaledVector(wing,.12*r*cos(p.y*6.7+q.z)).addScaledVector(normal,.24*sag);
+      const fold=wing.clone().multiplyScalar(r*(.71+.14*cos(8*p.z+q.x)));
+      fold.addScaledVector(normal,.27*r*sin(p.x*7+q.y));
+      const end=q.clone().addScaledVector(normal,-sag);
+      const i=leaves.point(origin.clone().sub(baseSpan),left,base,u,v,anchor);
       leaves.point(p,n,base,u+.125,v,anchor);
-      leaves.point(p.clone().add(span),right,base,u+.25,v,anchor);
-      leaves.point(q.clone().sub(fold),left,color,u,v+.25,bend);
+      leaves.point(origin.add(baseSpan),right,base,u+.25,v,anchor);
+      leaves.point(end.clone().sub(fold),left,color,u,v+.25,bend);
       leaves.point(tip,n,color.clone().multiplyScalar(1.24),u+.125,v+.25,bend*.87);
-      leaves.point(q.clone().add(fold),right,color,u+.25,v+.25,bend);
+      leaves.point(end.add(fold),right,color,u+.25,v+.25,bend);
       leaves.quad(i,i+1,i+4,i+3);
       leaves.quad(i+1,i+2,i+5,i+4);
       return;
     }
+    const i = leaves.point(p.clone().sub(span), left, base, u, v, anchor);
     leaves.point(p.clone().add(span), right, base, u + .25, v, anchor);
     leaves.point(q.clone().addScaledVector(span,.693), right, color, u + .25, v + .25, bend);
     leaves.point(q.clone().addScaledVector(span,-.852), left, color, u, v + .25, bend);
@@ -255,7 +264,7 @@ export function buildBotany(THREE, h, surface) {
     }
   }
 
-  function spruce(p, height, levels, shoots, drift) {
+  function spruce(p, height, levels, shoots, drift, share) {
     const path = [], radii = [], radius = height * range(.011, .016);
     const lean = range(-.38, .38), hue = C(0x375d49).lerp(C(0x7d8143), rng() * .63);
     const lost = range(.091,.264), sweep = range(.04,.23), crown = range(.67,1.14);
@@ -268,7 +277,8 @@ export function buildBotany(THREE, h, surface) {
     }
     limb(path, radii, 9);
     if (p.y === 0) roots(p, radius);
-    const whorl = angle();
+    const whorl = angle(), initial=ridges;
+    const weights=share&&Array.from({length:shoots+1},(_,s)=>(s/shoots)**1.31);
     for (let i = 2; i < levels; i++) {
       const t = i / levels, tip = t > .78;
       const reach = height * (.018 + .238 * (1 - t) ** crown) * range(.65, 1.18);
@@ -301,6 +311,12 @@ export function buildBotany(THREE, h, surface) {
         }else limb([root,elbow,end],[length*.025,length*.014,.003],4);
         if (dead) continue;
         const bough = hue.clone().lerp(C(0x88994a), .21 * t).multiplyScalar(range(.61, 1.19)*(.67+.51*t));
+        // Apportion extra facets across crowns and whorls. Unspent
+        // facets from dead branches pass up the same trunk. Favour the
+        // exposed tips without putting a whole row on one side.
+        const allowance=share ? Math.floor(share*((i-2)*5+j+1)/((levels-2)*5))-(initial-ridges) : 0;
+        const limit=Math.min(shoots,allowance);
+        const rank=s=>Math.floor(limit*weights[s]+.19*((i+j)%4));
         for (let s = 0; s < shoots; s++) {
           const u = .119 + .881*(s + rng()) / shoots;
           const station=Math.min(2,Math.floor(3*u));
@@ -313,7 +329,7 @@ export function buildBotany(THREE, h, surface) {
           const span = radial(az + Math.PI / 2, range(-1.16, 1.16)).multiplyScalar((.302+.097*sin(a*7+u*14.6)) * len);
           const color = bough.clone().multiplyScalar((.61 + .69 * u) * range(.79, 1.21));
           spray(from, to, span, radial(az, 1.21+fall*.47).normalize(), Math.floor(rng() * 4),
-            color, len * .084,0,h.kind==='grove' ? s%3!==1 : s%6===1);
+            color, len * .084,0,share ? rank(s+1)>rank(s) : s%6===1);
         }
       }
     }
@@ -372,9 +388,9 @@ export function buildBotany(THREE, h, surface) {
   function grove() {
     if (h.seed & 1) broadleaf(V(0, 0, 0));
     else {
-      spruce(V(-.74, 0, -.75), range(10.5, 12.3), 22, 22, range(.23, .99));
-      spruce(V(1.63, 0, .99), range(5.9, 9.45), 17, 19, range(.12, .58));
-      spruce(V(-2.26, 0, 1.5), range(2.7, 5.96), 14, 14, range(.12, .63));
+      spruce(V(-.74, 0, -.75), range(10.5, 12.3), 22, 22, range(.23, .99), 764);
+      spruce(V(1.63, 0, .99), range(5.9, 9.45), 17, 19, range(.12, .58), 494);
+      spruce(V(-2.26, 0, 1.5), range(2.7, 5.96), 14, 14, range(.12, .63), 292);
     }
     for (let i = 0; i < 48; i++) {
       const base = around(V(0, 0, 0), angle(), range(.5, 3.43), 0);

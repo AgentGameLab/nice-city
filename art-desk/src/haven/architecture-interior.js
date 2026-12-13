@@ -147,7 +147,7 @@ function rearWindow(m) {
 function lantern(m,x,y,z,intensity) {
   const {turn,beam}=m;
   const brass=x>0?'#82714d':'#b48146';
-  turn('brass',brass,x,y,z,[[-.37,.035],[-.29,.084],[-.26,.21],[-.2,.21],[-.18,.143,.41]],31,0,true,true);
+  turn('brass',brass,x,y,z,[[-.37,.035],[-.29,.084],[-.26,.21],[-.2,.21],[-.18,.143,.41]],z>4?45:31,0,true,true);
   // A small luminous mantle offset inside an actual glass chimney. The outer
   // bell reflects the room while the mantle falls off towards the chimney cap.
   turn('brass','#876340',x,y,z,[[-.186,.084],[-.138,.093],[-.113,.043],[-.079,.058]],12);
@@ -155,7 +155,7 @@ function lantern(m,x,y,z,intensity) {
     [.023,.062,2.91],[.065,.045,1.19],[.109,.032,.46],[.138,.018,.071],[.146,.002,.025]],11);
   turn('glass','#d7bd87',x,y,z,[[-.18,.134,.42],[-.09,.157,.77],[.043,.176,1],
     [.122,.17,.67],[.165,.149,.29]],22,0,false,true);
-  turn('brass',brass,x,y,z,[[-.125,.153],[-.113,.157]],16,0,false);
+  turn('brass',brass,x,y,z,[[-.125,.153],[-.113,.157]],22,0,false);
   for(let i=0;i<8;i++) {
     const dx=Math.sin(i*TAU/8),dz=Math.cos(i*TAU/8);
     beam('brass','#624b36',[x+.15*dx,y-.22,z+.15*dz],[x+.214*dx,y+.21,z+.214*dz],.014);
@@ -399,7 +399,7 @@ function chart(m) {
     turn('brass',gold,.115,.007,.16,[[0,.102,.46],[.004,.107,.92],[.009,.111],[.029,.111,.72],
       [.033,.113,1.11],[.038,.111],[.04,.105,.63],[.048,.105],[.05,.101,1.3],
       [.05,.093,.87],[.035,.093,.5]],96,0,false,true);
-    turn('glaze','#d8c294',.115,.038,.16,[[0,.094,.37],[.007,.094]],76,0,'lip');
+    turn('glaze','#d8c294',.115,.038,.16,[[0,.094,.37],[.007,.094]],68,0,'lip');
     // A shallow, clear cover above the balanced needle.
     // The previous chimney had a central hole above the bearing. Close
     // it with a clear crown that seats inside the metal rebate all round.
@@ -424,15 +424,30 @@ function chart(m) {
       [.09,.057,1.06],[.093,.055,.68],[.093,.047,.61],[.09,.042,.86],[.076,.04,.79]];
     // Reinvest the small winding knob and needle-pin subdivisions in
     // the much larger outer rim, including its matching inner seam.
-    const rimSteps=116;
+    // Roll the lid over the shoulder. Follow the length of the actual
+    // profile, including the straight wall where the radius is constant.
+    const rimSteps=116, run=[0];
+    const slopes=rim.slice(1).map(([q,w],i)=>{
+      const [r,z]=rim[i], d=Math.hypot(q-r,w-z);
+      run.push(run[i]+d);
+      return [(z-w)/d,(q-r)/d];
+    });
+    function shoulder([a,b],adjacent) {
+      if(!adjacent)return [a,b];
+      const [c,d]=adjacent, dot=a*c+b*d;
+      const mix=dot>.32?1:dot>-.12?.15:0;
+      const scale=Math.hypot(a+c*mix,b+d*mix);
+      return [(a+c*mix)/scale,(b+d*mix)/scale];
+    }
     for(let k=1;k<rim.length;k++) {
       const [r,z,f]=rim[k-1],[q,w,g]=rim[k];
+      const near=shoulder(slopes[k-1],slopes[k-2]),far=shoulder(slopes[k-1],slopes[k]);
+      const n=([u,v],t)=>[u*Math.cos(t),u*Math.sin(t),v];
       for(let j=0;j<rimSteps;j++) {
         const a=j*TAU/rimSteps,b=(j+1)*TAU/rimSteps;
-        const len=Math.hypot(q-r,w-z);
-        const n=t=>[(z-w)*Math.cos(t)/len,(z-w)*Math.sin(t)/len,(q-r)/len];
         m.curvedFace('brass',gold,[mark(a,r,z),mark(a,q,w),mark(b,q,w),mark(b,r,z)],
-          [n(a),n(a),n(b),n(b)],[f,g,g,f],(_,k)=>[(k>1?b:a)*.09,k===1||k===2?q:r]);
+          [n(near,a),n(far,a),n(far,b),n(near,b)],[f,g,g,f],
+          (_,i)=>[(i>1?b:a)*.09,.078+run[i===1||i===2?k:k-1]]);
       }
     }
     const disc=(r,z)=>Array.from({length:rimSteps},(_,i)=>mark(i*TAU/rimSteps,r,z));
@@ -448,7 +463,7 @@ function chart(m) {
         face('brass','#bd8243',[p(a,0),tip,p(a+.38,.012)]);
       }
     }
-    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],24,0,'lip',true);
+    turn('brass','#d6aa5a',.115,.055,.16,[[0,.011],[.002,.0113],[.005,.0107],[.008,.0085],[.01,.006],[.0112,.002]],21,0,'lip',true);
     turn('brass','#a5793d',.115,.03,.276,[[0,.013],[.002,.014],[.009,.015],[.015,.014],[.018,.011]],29,0,'lip',true);
     for(const x of [-.241,.046]) {
       const a=[x,.0112,.181],b=[-.157,.0112,.288];
@@ -462,8 +477,8 @@ function chart(m) {
     const h=rand(.156,.313),x=-1.317+j*.179;
     turn('glaze',j%2?'#384943':'#6d3a22',x,1,-.313,
       [[0,.066,.44],[.019,.078,.68],[h*.33,.082],[h*.51,.08],[h*.61,.071],[h*.68,.055,.77],
-       [h*.73,.036],[h*.81,.03],[h,.029],[h+.008,.04],[h+.015,.04]],23,0,'lip');
-    turn('wood',1.12,x,1+h,-.313,[[0,.022],[.046,.023],[.05,.021]],14);
+       [h*.73,.036],[h*.81,.03],[h,.029],[h+.008,.04],[h+.015,.04]],21,0,'lip');
+    turn('wood',1.12,x,1+h,-.313,[[0,.022],[.046,.023],[.05,.021]],10);
     // Broken tide marks and pools of dried ink on this plank only. They stop
     // at the join, and are dark beneath the foot of the actual bottle.
     const rim=(a,r)=>[x+r*Math.cos(a),1.00084,-.313+Math.min(.078,r*Math.sin(a))];

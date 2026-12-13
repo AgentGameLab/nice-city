@@ -275,12 +275,30 @@ export function workshopMesh(T, h, surface) {
     ]);
     const a = cut(start), b = cut(end);
     const off = start[0]+start[1]*.75+start[2]*.63;
+    // Run one cut of the scan over a projecting sill, including the bevel.
+    // Start the seam at the back bed. Bay-local origins often coincide.
+    const sill=slot==='stone' && k>0 && axis[0]>0 && axis[1]===0 && axis[2]===0;
+    let strip,cap;
+    if(sill){
+      const [x,y,z]=place(start);
+      const phase=x*4.73+y*8.07-z*3.96+season;
+      const u0=.87*Math.sin(phase),v0=.74*Math.cos(phase*1.71);
+      const arc=[0];
+      profile.forEach(([s,t],i)=>{
+        const [a,b]=profile[(i+1)%profile.length];
+        arc.push(arc[i]+Math.hypot(s-a,t-b));
+      });
+      strip=i=>(_,q)=>[u0+(q===0||q===3?size:0),v0-arc[i+Number(q>=2)]];
+      // Open the short ends about the two vertical front edges.
+      cap=right=>([,a,b])=>[u0+(right?size:0)+(right?1:-1)*(d+start[2]-b),
+        v0-arc[4]+a-start[1]-(w-k)];
+    }
     for (let i=0; i<a.length; i++) {
       const j = (i+1)%a.length;
-      face(slot,shade,[b[i],a[i],a[j],b[j]],[1,contact,contact,1],off);
+      face(slot,shade,[b[i],a[i],a[j],b[j]],[1,contact,contact,1],off,strip?.(i));
     }
-    face(slot,shade,a.reverse(),undefined,off);
-    face(slot,shade,b,undefined,off+size);
+    face(slot,shade,a.reverse(),undefined,off,cap?.(false));
+    face(slot,shade,b,undefined,off+size,cap?.(true));
     if((slot==='wood'||slot==='plank')&&T.TSL&&Math.min(w,d)>.023) {
       // Crosscuts expose the rings. Register local tangent coordinates on
       // both ends; the two ends share the same eccentric heartwood.

@@ -8,7 +8,8 @@ import { inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contrac
 function rollMetal(T,points,sides,returned) {
   const last=points.length-1, radius=Math.max(...points.map(p=>p.x));
   if(!radius||points.length<3||points.slice(1,-1).some(p=>!p.x))return;
-  const n=points.map(p=>p.x?Math.min(8,sides):0);
+  const seated=i=>returned&&(i===0||i===last);
+  const n=points.map((p,i)=>p.x?Math.min(seated(i)?6:8,sides):0);
   const cost=i=>!i||i===last?1:2;
   let left=n.reduce((total,k,i)=>total+cost(i)*(k?sides-k:0),0);
   while(left){
@@ -18,12 +19,20 @@ function rollMetal(T,points,sides,returned) {
       const delta=1-Math.cos(Math.PI/n[i]);
       // On an inturned lip the two ends are seated under other parts.
       // Spend the available perimeter samples on the outer shoulder.
-      const error=points[i].x*delta*(returned&&(i===0||i===last)?.27:1);
+      const radial=points[i].x/radius;
+      const error=radial*radial*radial*delta*(seated(i)?.068:1);
       if(error>score){score=error;winner=i}
     }
     if(!score)break;
     n[winner]++;
     left-=cost(winner);
+  }
+  // Keep nearly cylindrical bands on the same meridians. A changing
+  // pitch on a shallow flange scallops the specular edge at grazing angles.
+  for(let j=1;j<last-1;j++){
+    if(Math.abs(points[j].x-points[j+1].x)>.035*radius)continue;
+    n[j]=n[j+1]=Math.floor((n[j]+n[j+1])/2);
+    j++;
   }
   const position=[],normal=[],uv=[],indices=[];
   const slope=points.slice(1).map((p,i)=>new T.Vector2(p.y-points[i].y,points[i].x-p.x).normalize());

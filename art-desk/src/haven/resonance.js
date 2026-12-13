@@ -25,16 +25,19 @@ function luminous(T,h,surface,name,draw) {
 function pipe(m,x,z,base,height,r,front) {
   const {turn,box,rand}=m;
   const metal=front ? (x<-.3?'#d0aa70':x>.3?'#bf894d':gilding) : brass;
-  turn('brass',bronze,x,base,z,[[0,r*.62],[.083,r*.62],[.11,r*.84],[.18,r*.84]],front?26:15,0,false);
+  // Seat both swages on the same meridians as the barrel. A mismatched
+  // pitch or phase cuts a sawtooth along the intersection of the two.
+  const sides=front?35:18, seam=.49*Math.cos(17.32*x);
+  turn('brass',bronze,x,base,z,[[0,r*.62],[.083,r*.62],[.11,r*.84],[.18,r*.84]],front?20:11,0,false);
   turn('brass',metal,x,base,z,[
     [.16,r*.95,.58],[.19,r*1.07],[.24,r*1.07],[.26,r,.65],
     [height-.16,r,rand(.74,.98)],[height-.06,r*1.12],[height-.041,r*1.24],
     [height-.012,r*1.24],[height,r*1.16],[height-.003,r*1.04,.57],
     [height-.094,r*.94,.15],[height-.21,r*.92,.04],
-  ],front?37:17,.49*Math.cos(17.32*x),false);
+  ],sides,seam,false);
   turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],9);
   for(const y of [.282,height-.175]){
-    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],front?32:15,0,false);
+    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],sides,seam,false);
   }
   if(front){
     // A lap joint, dark solder line and hammered rivets run between the two

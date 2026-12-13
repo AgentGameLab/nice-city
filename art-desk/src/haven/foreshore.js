@@ -22,7 +22,6 @@ export function dressQuay(T, m, h, surface) {
   const V = (x, y, z) => new T.Vector3(x, y, z);
   const C = hex => new T.Color(hex);
   const vec = v => [v.x, v.y, v.z];
-  const projection = ([x, y, z]) => [x * 1.48 + z * .73, y * 1.62 - z * 1.13];
 
   function vertex(batch, p, color, u, v, normal) {
     batch.p.push(p.x, p.y, p.z);
@@ -89,11 +88,26 @@ export function dressQuay(T, m, h, surface) {
       const tidemark = point(1, water);
       const shoulder = point(rand(.72, .96), water + .69 * (high - water));
       const lip = point(rand(.42, .71), high);
-      edges.push({ bottom, tidemark, shoulder, lip });
+      const up = tidemark.distanceTo(shoulder);
+      edges.push({ bottom, tidemark, shoulder, lip,
+        levels: [-bottom.distanceTo(tidemark), 0, up, up + shoulder.distanceTo(lip)] });
     }
     const bed = V(x, 0, z);
     const off = rand(0, 5);
+    // Open at the sheltered side, where the block meets the bank.
+    // Measure around the waterline and up each arris so the same grain
+    // continues through the change of surface finish, even on edge-on cuts.
+    const seam = edges.reduce((k,e,i)=>e.tidemark.z < edges[k].tidemark.z ? i : k,0);
     const topUV = ([x, , z]) => [x * 1.46 + off, z * 1.46];
+    const tideV = .77*x - 1.24*z;
+    let run = off;
+    const spans = [];
+    for(let k=0;k<count;k++){
+      const i=(k+seam)%count, a=edges[i].tidemark, b=edges[(i+1)%count].tidemark;
+      const next = run + 1.46*Math.hypot(b.x-a.x,b.z-a.z);
+      spans[i] = [run,next];
+      run = next;
+    }
     for (let j = 0; j < count; j++) {
       const a = edges[j], b = edges[(j + 1) % count];
       const gray = shade.clone().multiplyScalar(rand(.78, 1.03));
@@ -102,15 +116,21 @@ export function dressQuay(T, m, h, surface) {
       const bottom = wet.clone().multiplyScalar(.52);
       const pts = [a.bottom, b.bottom, b.tidemark, a.tidemark, bed];
       const k = rock.p.length / 3;
+      const [left,right] = spans[j];
+      const strip = level => (_,i) => {
+        const far = i === 1 || i === 2;
+        return [far ? right : left, tideV + 1.46*(far ? b : a).levels[level + Number(i>=2)]];
+      };
+      const baseUV = strip(0);
       for (const [i, p] of pts.entries()) {
-        const [u, v] = projection(vec(p));
-        vertex(rock, p, i === 2 || i === 3 ? wet : bottom, u + off, v);
+        const [u, v] = i===4 ? [(left+right)*.5, tideV-1.46*(a.tidemark.y+radiusZ)] : baseUV(p,i);
+        vertex(rock, p, i === 2 || i === 3 ? wet : bottom, u, v);
       }
       rock.index.push(k, k + 1, k + 2, k, k + 2, k + 3, k + 4, k + 1, k);
       m.face('rock', gray.toArray(), [a.tidemark, b.tidemark, b.shoulder, a.shoulder].map(vec),
-        [.38, .42, .75, .81], off);
+        [.38, .42, .75, .81], off, strip(1));
       m.face('rock', lichen.toArray(), [a.shoulder, b.shoulder, b.lip, a.lip].map(vec),
-        [.71, .74, 1, .88], off);
+        [.71, .74, 1, .88], off, strip(2));
       m.face('rock', lichen.toArray(), [vec(cap), vec(a.lip), vec(b.lip)], [1, .87, .91], off, topUV);
       // Trailing herbs wind down the exposed shoulder. Attach at the top
       // seam, follow the facet to its outer edge and let only the ends sway.

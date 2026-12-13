@@ -27,6 +27,32 @@ test('public tideway and tide signals are bounded, only beacons reference a work
   assert.equal(normalizeReaction({type:'reaction',when:'tide_default'}),null);
 });
 
+test('both haulage lines start at the moving drum and return at their own landing',()=>{
+  const root=build(),{passage}=root.userData;
+  const {geometry}=root.getObjectByName('skiff-haulage');
+  const p=geometry.attributes.position,indices=geometry.index.array;
+  const point=i=>new T.Vector3().fromBufferAttribute(p,i);
+  for(const level of [1.45,2.44,3.3,3.8]){
+    passage.setLevel(level);
+    for(const z of [-berth(level),0,berth(level)]){
+      passage.move(z,1.32,false,1.2);
+      const drum=new T.Vector3(.55,.5085,0).applyMatrix4(passage.boat.matrix);
+      for(const side of [-1,1]){
+        const first=side<0?0:p.count/2;
+        assert.ok(point(first).distanceTo(drum)<.017);
+        const tail=point(first+p.count/2-1);
+        assert.ok(Math.abs(tail.z-side*6.246)<.07 && tail.y<3.5 && tail.y>3.3);
+      }
+      // With a span below 13 m, no single cable facet should cross
+      // a whole berth, even when the boat is at the opposite end.
+      for(let j=0;j<indices.length;j+=3){
+        const a=point(indices[j]);
+        assert.ok(a.distanceTo(point(indices[j+1]))<1.5 && a.distanceTo(point(indices[j+2]))<1.5);
+      }
+    }
+  }
+});
+
 test('a full parcel crossing fits its reserve, including boat and shutter batches',t=>{
   for(const seed of [0,113,999]){
     const root=build(seed),{passage}=root.userData;
