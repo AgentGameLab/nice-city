@@ -136,16 +136,18 @@ export function createSurface(THREE) {
   };
 }
 
-// Walkable paving. The deck and foot contacts use the surveyed crown.
-// The depth map lives in metres below that crown. Trace the sight line
-// through the joints and interpolate the first crossing of the profile.
-export function pavingRelief(T,mesh,moss){
-  if(!mesh?.material.map||!T.TSL?.parallaxDirection)return;
+// Reuse the shader graph, never a mutable material. Both sides of the
+// basin see the same calibrated scan with independent transforms.
+const pavements=new WeakMap();
+function pavingNodes(T,moss){
   const name=moss?'moss':'cobble';
+  if(!pavements.has(T))pavements.set(T,new Map());
+  const cache=pavements.get(T);
+  if(cache.has(name))return cache.get(name);
   const scan=scanned(T,name);
   const {texture,normalMap,uv,vec2,parallaxDirection,float,mix,smoothstep,positionView}=T.TSL;
   const [width,depth,strength]=tiles[name];
-  const mat=new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.92});
+  const mat={};
   const start=uv().div(vec2(width,depth));
   const profile=texture(scan.heightMap);
   const view=parallaxDirection;
@@ -171,10 +173,46 @@ export function pavingRelief(T,mesh,moss){
   mat.colorNode=tint.mul(mix(.48,1.09,joints));
   mat.normalNode=normalMap(texture(scan.normalMap,p),vec2(strength));
   mat.roughnessNode=mix(base.mul(.7).add(.11),base.mul(.46).add(.11),joints.oneMinus());
+  cache.set(name,mat);
+  return mat;
+}
+
+// Walkable paving. The deck and foot contacts use the surveyed crown.
+// The depth map lives in metres below that crown. Trace the sight line
+// through the joints and interpolate the first crossing of the profile.
+export function pavingRelief(T,mesh,moss){
+  if(!mesh?.material.map||!T.TSL?.parallaxDirection)return;
+  const mat=new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.92});
+  Object.assign(mat,pavingNodes(T,moss));
   mesh.geometry.computeTangents();
   mat.userData.managed=true;
   mesh.material.dispose();
   mesh.material=mat;
+}
+
+const shoreline=new WeakMap();
+function tidalNodes(T){
+  if(shoreline.has(T))return shoreline.get(T);
+  const {positionLocal,materialColor,materialRoughness,uniform,smoothstep,mix,vec3,sin,cos}=T.TSL;
+  const datum=uniform(1.4).onObjectUpdate(({object})=>object.userData.tidalLevel.height);
+  const m={};
+  const p=positionLocal, grain=materialColor.g;
+  const w=p.x.add(p.z.mul(.963));
+  const flood=sin(w.mul(3.74).add(sin(w.mul(1.35)))).mul(.031)
+    .add(sin(w.mul(22.7)).mul(.009)).add(grain.mul(.128));
+  const tide=p.y.sub(datum).sub(flood);
+  const wet=smoothstep(.021,.24,tide).oneMinus();
+  const edge=sin(w.mul(2.13).add(p.y.mul(.59))).mul(.091)
+    .add(cos(w.mul(7.01)).mul(.038)).add(flood);
+  const strip=p.y.sub(3.29).sub(edge);
+  const salt=smoothstep(.008,.084,strip.abs()).oneMinus().mul(.59);
+  const life=smoothstep(-.22,.29,strip).oneMinus().mul(sin(w.mul(4.73)).mul(.14).add(.71));
+  const stain=mix(vec3(1),vec3(.31,.471,.203),life);
+  const shade=materialColor.rgb.mul(stain).mul(wet.mul(-.52).add(1));
+  m.colorNode=shade.add(vec3(.121,.106,.062).mul(salt).mul(wet.oneMinus()));
+  m.roughnessNode=mix(materialRoughness,materialRoughness.mul(.25).add(.082),wet.mul(.97));
+  shoreline.set(T,m);
+  return m;
 }
 
 // The wetting front travels with the tide. Salt and the green high-water
@@ -182,8 +220,7 @@ export function pavingRelief(T,mesh,moss){
 // metres, including on a rotated or scaled quay.
 export function tidalStone(T,quay) {
   if(!T.TSL?.materialColor||!T.MeshStandardNodeMaterial)return;
-  const {positionLocal,materialColor,materialRoughness,uniform,smoothstep,mix,vec3,sin,cos}=T.TSL;
-  const datum=uniform(1.4);
+  const level={height:1.4};
   for(const mesh of quay.children){
     if(!/^quay-(ashlar|stone|grit|wood)$/.test(mesh.name))continue;
     const old=mesh.material;
@@ -191,24 +228,11 @@ export function tidalStone(T,quay) {
     const m=new T.MeshStandardNodeMaterial({map:old.map,roughness:old.roughness,normalMap:old.normalMap,
       roughnessMap:old.roughnessMap,vertexColors:true});
     m.normalScale.copy(old.normalScale);
-    const p=positionLocal, grain=materialColor.g;
-    const w=p.x.add(p.z.mul(.963));
-    const flood=sin(w.mul(3.74).add(sin(w.mul(1.35)))).mul(.031)
-      .add(sin(w.mul(22.7)).mul(.009)).add(grain.mul(.128));
-    const tide=p.y.sub(datum).sub(flood);
-    const wet=smoothstep(.021,.24,tide).oneMinus();
-    const edge=sin(w.mul(2.13).add(p.y.mul(.59))).mul(.091)
-      .add(cos(w.mul(7.01)).mul(.038)).add(flood);
-    const strip=p.y.sub(3.29).sub(edge);
-    const salt=smoothstep(.008,.084,strip.abs()).oneMinus().mul(.59);
-    const life=smoothstep(-.22,.29,strip).oneMinus().mul(sin(w.mul(4.73)).mul(.14).add(.71));
-    const stain=mix(vec3(1),vec3(.31,.471,.203),life);
-    const shade=materialColor.rgb.mul(stain).mul(wet.mul(-.52).add(1));
-    m.colorNode=shade.add(vec3(.121,.106,.062).mul(salt).mul(wet.oneMinus()));
-    m.roughnessNode=mix(materialRoughness,materialRoughness.mul(.25).add(.082),wet.mul(.97));
+    mesh.userData.tidalLevel=level;
+    Object.assign(m,tidalNodes(T));
     m.userData.managed=true;
     mesh.material=m;
     old.dispose();
   }
-  quay.userData.waterline=y=>{if(Number.isFinite(y))datum.value=y;};
+  quay.userData.waterline=y=>{if(Number.isFinite(y))level.height=y;};
 }

@@ -11,6 +11,28 @@ import { unload } from '../src/haven/deliveries.js';
 import {buildTideway} from '../src/haven/tideway-mesh.js';
 import {buildBotany} from '../src/haven/botany.js';
 import {buildArchitecture} from '../src/haven/architecture.js';
+import {tidalStone} from '../src/haven/surfaces.js';
+
+test('quays share the stone graph without sharing the tide or material',()=>{
+  const create=()=>{
+    const quay=new T.Group();
+    const stone=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial({map:new T.Texture()}));
+    stone.name='quay-stone';
+    quay.add(stone);
+    tidalStone(T,quay);
+    return {quay,stone};
+  };
+  const a=create(), b=create();
+  a.quay.userData.waterline(.64);
+  b.quay.userData.waterline(2.7);
+  a.quay.userData.waterline(NaN);
+  assert.equal(a.stone.userData.tidalLevel.height,.64);
+  assert.equal(b.stone.userData.tidalLevel.height,2.7);
+  assert.notEqual(a.stone.material,b.stone.material);
+  assert.notEqual(a.stone.material.map,b.stone.material.map);
+  assert.ok(a.stone.material.colorNode);
+  assert.equal(a.stone.material.colorNode,b.stone.material.colorNode);
+});
 
 const nodes=Array.from(harborLots().values()).flatMap(l=>l.ops.map(o=>o.node));
 const surface=(_,options)=>new T.MeshStandardMaterial(options);
