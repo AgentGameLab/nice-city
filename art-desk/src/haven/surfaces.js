@@ -17,7 +17,8 @@ function firstMip(name,slot){
   const canvas=document.createElement('canvas');
   const size=slot==='diff'?mipEdge:1;
   canvas.width=canvas.height=size;
-  const ctx=canvas.getContext('2d');
+  const ctx=canvas.getContext?.('2d');
+  if(!ctx)return null;
   const image=ctx.createImageData(size,size);
   if(slot==='diff'){
     const packed=atob(data), mean=(r+2*g+b)/4;
@@ -48,8 +49,8 @@ export function scanned(THREE, name) {
       full.dispose();
     });
     if(!texture.image && typeof document!=='undefined'){
-      texture.image=firstMip(name,slot);
-      texture.needsUpdate=true;
+      const mip=firstMip(name,slot);
+      if(mip){texture.image=mip;texture.needsUpdate=true;}
     }
     if (slot==='diff') texture.colorSpace=THREE.SRGBColorSpace;
     texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
