@@ -111,7 +111,7 @@ function mountainAir() {
   const height = smooth(2,79,positionWorld.y.add(cameraPosition.y.mul(.39)));
   const d = positionView.length().div(reach);
   const opticalDepth = d.mul(d.mul(.52).add(.61)).mul(
-    mix(1.09,.59,height).add(column.mul(1.33)));
+    mix(1.04,.68,height).add(column.mul(.94)));
   const transmission = opticalDepth.negate().exp();
   const haze = fog.mul(mix(vec3(1.04,1.015,.96),vec3(.79,.91,1.08),height));
   // Diffuse light scattered back from the surrounding slopes. The valley
@@ -149,7 +149,7 @@ function weatherSlope(positions,colors,hollows,base,count,stride,noise) {
     const turf = smoothstep(rain+.28*hollow,.41,.91)*ledge*(1-smoothstep(y+14*run,33,58));
     const shore = .39+.61*smoothstep(y,-.4,5.1);
     const cracks = .54+.4*rain+.42*erosion;
-    const light = shore*cracks*(1.31-.79*hollow);
+    const light = shore*cracks*(1.13-.43*hollow);
     const clay = smoothstep(run+.4*rain,.59,1.21);
     const sheltered = hollow*.42 + ledge*.58;
     // Snow collects in lee gullies and on sloping shelves, with exposed
@@ -175,7 +175,7 @@ function forestBatch(rand) {
     const hue = rand(), k = shade * (.77 + .54 * rand());
     // Soften contrast across the channel before global sun and fog. This
     // keeps the second treeline in the same air as the ridge underneath.
-    const air = smoothstep(Math.hypot(x, z), 95, 236);
+    const air = smoothstep(Math.hypot(x, z), 99, 241);
     const red=k*(deciduous?.163+.142*hue:.061+.066*hue);
     const green=k*(deciduous?.273+.093*hue:.141+.069*hue),blue=k*(.095-.039*hue);
     const foot = .45 + .21 * air;
@@ -321,9 +321,16 @@ function massif(noise,x,z,ridge,h,band) {
   // Fractures become strongest on high faces. The slower envelope keeps
   // the mountain pass open even on the lowest tessellation.
   const high=smoothstep(h,.22,.64);
-  const outcrop=.317*divide+.146*face+.082*scree+fault-.026;
+  // Long oblique strata continue across points of the divide. Vary
+  // their dip over a catchment, not once per tooth on the skyline.
+  const layer=u*.47+v*.192+31*skew;
+  const slab=.61*sin(layer*.073+1.1)+.33*sin(layer*.151+.26)+.06*sin(layer*.56);
+  const outcrop=.231*divide+.102*face+.057*scree+.7*fault-.024+.081*slab;
   const bench=smoothstep(ridge,.08,.88);
-  const shoulder=h*(.831*ridge+.169*bench);
+  // Flatten parts of the crest and let the flank break into buttresses.
+  // Wind-eroded shelves are broad enough to retain a patch of snow.
+  const benchWeight=.29+.29*smoothstep(rake,-.37,.27);
+  const shoulder=h*((1-benchWeight)*ridge+benchWeight*bench);
   return shoulder+(.51+.59*high)*(band===1?.79:1)*outcrop*sqrt(ridge);
 }
 
@@ -352,7 +359,9 @@ export function makeRanges(seed, tier) {
       const edge = inner + (outer - inner) * arc(3.4, 77) * .16;
       const span = outer - edge;
       const shoulder=arc(2.3,174)*.61+arc(4.5,36)*.39;
-      const profile = [.06, .18, .26][band] + .25*headland + .65*(main-.4) + .69*(shoulder-.37);
+      const broad=arc(1.91,133);
+      const profile=band===0?.06+.25*headland+.65*(main-.4)+.69*(shoulder-.37):
+        [.06,.143,.203][band]+.21*headland+.47*(main-.4)+.47*(shoulder-.37)+.36*(broad-.27);
       for (let j = 0; j <= steps; j++) {
         // More samples on the exposed escarpment, but preserve its reverse
         // slope and the completely submerged ends of each cross section.
@@ -376,7 +385,7 @@ export function makeRanges(seed, tier) {
         const flute = noise(px*.068+73,pz*.059-11)-.5;
         const fan = noise(px*.177+27,pz*.181-63)-.5;
         const ridgelet = 1-abs(2*noise(dx*21+f*run*2,dz*21+51*band+f*gully*2)-1);
-        const incision = -.032*ridgelet**3 + .009 + .035*flute + .025*fan;
+        const incision = (-.032*ridgelet**3 + .009 + .035*flute + .025*fan)*(band?.66:1);
         const ledge = sin(7*f*Math.PI+3.4*arc(5,17)+gully)*(.002+.008*arc(9,3));
         // The incoming folds cross the coast obliquely. Sampling the
         // divide along meridians alone leaves vertical ribs when viewed
@@ -386,7 +395,7 @@ export function makeRanges(seed, tier) {
         const bluff=.334*fold(.014,3)+.158*fold(.039,83)+.046*fold(.093,12);
         const spur=saddle*ridge**5*.55+.21*gully*(1-ridge**2)+bluff;
         const dome=band===0?ridge*max(.024,profile+spur):
-          massif(noise,x,z,ridge,max(.047,profile+saddle*.61+spur*.29),band);
+          massif(noise,x,z,ridge,max(.047,profile+saddle*.33+spur*.169),band);
         const y=relief*(dome+(incision+ledge)*sqrt(ridge))-4;
         // Project the cliff onto the local cylindrical wall. Cumulative
         // arc lengths diverge on neighbouring scree channels, stretching
@@ -401,6 +410,23 @@ export function makeRanges(seed, tier) {
     }
 
     drain(pos,base,count,stride);
+    if(band>0){
+      // Talus moves along the steepest neighbouring contour. Bound
+      // each transfer and copy the seam before computing drainage tint.
+      const elevation=new Float32Array(count*stride);
+      for(let pass=0;pass<3;pass++){
+        for(let i=0;i<count*stride;i++)elevation[i]=pos[3*(base+i)+1];
+        for(let i=0;i<=count;i++)for(let j=1;j<steps;j++){
+          const p=(i%count)*stride+j;
+          const span=(band===1?1:2)+pass;
+          const prev=elevation[(p+(count-span)*stride)%elevation.length];
+          const next=elevation[(p+span*stride)%elevation.length];
+          const mean=(next+prev)*.5;
+          const delta=T.MathUtils.clamp(mean-elevation[p],-3.8,3.8);
+          pos[3*(base+i*stride+j)+1]+=delta*(.51-.08*pass);
+        }
+      }
+    }
     weatherSlope(pos,rgb,hollows,base,count,stride,noise);
 
     if (!low && band===0) {
@@ -471,7 +497,8 @@ export function makeRanges(seed, tier) {
   // Metre-space projection across the two cliff aspects. A steep
   // escarpment can span many more metres vertically than in the map.
   const aspect=positionLocal.x.abs().div(positionLocal.xz.length().max(1));
-  const f=positionLocal.y.mul(.062).add(positionLocal.x.mul(.009)).sub(positionLocal.z.mul(.007));
+  const f=positionLocal.y.mul(.065).add(positionLocal.x.mul(.018)).sub(positionLocal.z.mul(.014))
+    .add(T.TSL.sin(positionLocal.x.mul(.116).add(positionLocal.z.mul(.086))).mul(.113));
   const a=texture(stone.map,T.TSL.vec2(positionLocal.x.mul(.057),f)).g;
   const b=texture(stone.map,T.TSL.vec2(positionLocal.z.mul(.057),f)).g;
   const fracture=mix(a,b,smooth(.47,.89,aspect));
@@ -513,7 +540,7 @@ export function bedrock(root,scan,band,seed) {
     const top=terrain.getY(offset(col,peak));
     if(top<(band===2?21:6))continue;
     const span=(.29+.62*random())*cols/count;
-    const strength=(band===2?11:6)*(.84+.42*random());
+    const strength=(band===2?7.46:5.11)*(.84+.42*random());
     const first=position.length/3,tint=.78+random()*.38;
     for(let k=0;k<src.count;k++){
       const u=(src.getX(k)-min.x)/(hi.x-min.x),v=(src.getY(k)-min.y)/(hi.y-min.y);

@@ -83,24 +83,29 @@ app.whenReady().then(async()=>{
    // A postprocessing PassNode updates once per Three animation frame.
    // Multiple canvas reads inside that frame can reuse an old world pass
    // even though the camera has advanced and final sensor samples differ.
-   const renderFrames=[];
+   const renderFrames=[],drawLog=[],rollLog=[];
    let previousFrame=-1;
    const record=async(t,grab,dt=1/24)=>{
      const lens={roll:0},pose=at(t,lens);
-     const [frame,image]=await js(`new Promise((resolve,reject)=>{
+     const [frame,image,draw]=await js(`new Promise((resolve,reject)=>{
        const a=artDesk, render=()=>{
          try {
            const frame=a.env.renderer.info.frame;
            if(frame<=${previousFrame}){requestAnimationFrame(render);return}
            a.exposeFrame(...${JSON.stringify(pose)},${dt},${t>=26&&t<36?3.8:t>=8&&t<14?5.1:4.5},${lens.roll});
-           resolve([frame,${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null]);
+           const {drawCalls,triangles}=a.env.renderer.info.render;
+           resolve([frame,${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null,[drawCalls,triangles]]);
          }catch(error){reject(error)}
        };
        requestAnimationFrame(render);
      })`);
      if(!Number.isSafeInteger(frame)||frame<=previousFrame)throw Error('Stale render at '+t);
      previousFrame=frame;
-     if(grab&&dt>0)renderFrames.push(frame);
+     if(grab&&dt>0){
+       renderFrames.push(frame);
+       drawLog.push(draw);
+       rollLog.push(lens.roll);
+     }
      return image;
    };
    for(let i=0;i<15;i++)await record(start,false);
@@ -109,7 +114,7 @@ app.whenReady().then(async()=>{
    // *kept* frame must see exactly the same targets as the next one.
    for(let j=0;j<3;j++)await record(start,true,0);
    const timelog=[],t0=Date.now();
-   const stats=await js('(()=>{const {drawCalls,triangles,backend,viewport,dpr}=artDesk.stats();return {drawCalls,triangles,backend,viewport,dpr}})()');
+   const stats=await js('(()=>{const {backend,viewport,dpr}=artDesk.stats();return {backend,viewport,dpr}})()');
    for(let i=Math.round(start*fps);i<Math.round(end*fps);i++){
      const t=i/fps;
      if(i===43*fps && info[5]>1){
@@ -133,7 +138,9 @@ app.whenReady().then(async()=>{
    }
    await js('artDesk.releaseLens()');
    if(problems.size||renderFrames.length!==timelog.length)throw Error('Incomplete render pass');
-   fs.writeFileSync(path.join(out,'camera.json'),JSON.stringify({info,stats,milliseconds:Date.now()-t0,timelog,renderFrames,acts,problems:[...problems]}));
+   stats.peakDrawCalls=Math.max(...drawLog.map(a=>a[0]));
+   stats.peakTriangles=Math.max(...drawLog.map(a=>a[1]));
+   fs.writeFileSync(path.join(out,'camera.json'),JSON.stringify({info,stats,milliseconds:Date.now()-t0,timelog,renderFrames,rollLog,drawLog,acts,problems:[...problems]}));
    console.log('FINISH',timelog.length,Date.now()-t0);
  }finally{win.destroy();await city.close()}
  app.quit();

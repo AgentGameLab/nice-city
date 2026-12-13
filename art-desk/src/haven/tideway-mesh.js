@@ -113,13 +113,13 @@ function paving(m) {
     };
     // One sagging, rounded line instead of separate capped timbers.
     const point=(j,k)=>{
-      const [x,y,z]=p(j/6), a=k*TAU/6;
+      const [x,y,z]=p(j/6), a=k*TAU/5;
       const [,y0,z0]=p(j/6-.005),[,y1,z1]=p(j/6+.005);
       const d=Math.hypot(y1-y0,z1-z0);
       const n=[Math.cos(a),Math.sin(a)*(z1-z0)/d,-Math.sin(a)*(y1-y0)/d];
       return {p:[x+.022*n[0],y+.022*n[1],z+.022*n[2]],n};
     };
-    for(let j=0;j<6;j++) for(let k=0;k<6;k++){
+    for(let j=0;j<6;j++) for(let k=0;k<5;k++){
       const q=[point(j,k),point(j,k+1),point(j+1,k+1),point(j+1,k)];
       m.curvedFace('wood','#dfc599',q.map(a=>a.p),q.map(a=>a.n));
     }
@@ -446,10 +446,22 @@ function arcade(m) {
             lip.push(a);
             if(l>2||!b||!course[l+2]||(y<2&&l===2))continue;
             const p=course[l-1]??[a[0]-(b[0]-a[0]),a[1]*.39],q=course[l+2];
-            const radius=(9*(a[1]+b[1])-p[1]-q[1])/16;
+            const slope=(f,g)=>(g[1]-f[1])/Math.max(.003,g[0]-f[0]);
+            const h=b[0]-a[0];
+            const tangent=(f,g)=>f*g<0?0:2*f*g/(f+g||1);
+            const mid=slope(a,b);
+            const radius=(a[1]+b[1])/2+(tangent(slope(p,a),mid)-tangent(mid,slope(b,q)))*h/8;
             lip.push([(a[0]+b[0])/2,radius,(a[2]+b[2])/2]);
           }
-          turn(finish,color,u,y+.049,z,lip,y<2?12:y<2.8?26:24,u*.711,true,true);
+          // The foot sits flush on a continuous shelf. Keep the interior
+          // of the vessel closed without the coincident lower cap.
+          const sides=y<2?12:26, angle=u*.711;
+          turn(finish,color,u,y+.049,z,lip,sides,angle,false,true);
+          const [rise,radius]=lip.at(-1);
+          m.face(finish,color,Array.from({length:sides},(_,i)=>{
+            const a=angle+i*TAU/sides;
+            return [u+Math.sin(a)*radius,y+.049+rise,z+Math.cos(a)*radius];
+          }),Array(sides).fill(.184));
           if(ware===1){
             turn('brass','#c1904c',u,y+.049+.245*k,z,[[0,.066],[.017,.065]],10,0,false);
             turn('wood',.724,u,y+.049+.36*k,z,[[0,.039],[.034,.032]],9);
@@ -564,7 +576,7 @@ function arcade(m) {
 function skiff(T,h,surface){
   const m=workshopMesh(T,{...h,kind:'ferry'},surface);
   const {box,face,beam}=m;
-  const count=48,railSamples=64;
+  const count=48,railSamples=76;
   const section=(j,i,inner=0)=>{
     const param=j*2/count-1;
     const t=param*(1.253-.253*param*param), flare=1-.91*Math.pow(Math.abs(t),2.45);
@@ -758,8 +770,10 @@ export function buildTideway(T,h,surface){
     for(const y of [1.672,2.516]) {
       slats.box('wood',y<2?.47:.681,2.273,y,z,.096,.157,3.436,.016);
       for(const k of [-1.48,-.69,.37,1.48]){
-        slats.box('wood','#443729',2.214,y,z+k,.026,.121,.103);
-        slats.box('wood','#837965',2.193,y+.01*Math.cos(k*32),z+k,.031,.044,.042);
+        // Flush iron plate on the front face, with a separate raised dog.
+        slats.face('wood','#443729',[[2.224,y-.061,z+k-.052],[2.224,y-.061,z+k+.052],
+          [2.224,y+.061,z+k+.052],[2.224,y+.061,z+k-.052]]);
+        slats.box('wood','#837965',2.207,y+.01*Math.cos(k*32),z+k,.04,.044,.042);
       }
     }
   }

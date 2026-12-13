@@ -254,6 +254,75 @@ export function dressQuay(T, m, h, surface) {
       riprap(x+sign*1.897,7.246,.448,.491,2.81,8,11);
     }
   }
+  // The landing below a working quay is also a place to hang the gear
+  // when the tide recedes. Pegs and top ropes stay below the walkable lip.
+  function fishingGear(side) {
+    const orientation=h.seed===6||h.seed===9?-1:1;
+    const net=h.seed===7 || h.seed===4 || h.seed===9;
+    const center=side*(5.41+.24*sin(h.seed*5.43));
+    const x=t=>center+orientation*(t-.5)*2.649;
+    const z=5.743, oak='#76533d', tar='#352f24', cord='#c0a276';
+    for (const t of [0,1]){
+      const u=x(t), top=3.871-.117*t;
+      m.box('wood',oak,u,2.385,z,.183,2.954-t*.262,.343,.026,.49);
+      for (const v of [2.98,top-.18]){
+        m.box('brass',tar,u,v,z,.196,.102,.366,.012);
+        m.turn('brass','#876449',u,v,5.933,[[-.023,.026],[.023,.026]],7);
+      }
+      for(let i=0;i<3;i++)
+        m.turn('wood',cord,u,top-.346+.044*i,z+.061,[[0,.14],[.021,.152],[.043,.143]],9);
+    }
+    if(net){
+      const n=19, rows=6;
+      const tie=(t,v)=>{
+        const edge=4*t*(1-t);
+        const b=sin(13.5*t+h.seed+v*1.35);
+        const length=.18+.79*edge+.144*b;
+        return [x(t)+.087*v*b,3.563-.117*t-edge*(.268+.066*b)-v*length,
+          5.929+v*(.15+.117*b)+edge*(.116+.048*b)];
+      };
+      // Intersecting hemp lines, real holes, lead weights along the
+      // gathered edge and corks on the float line. No alpha plane.
+      for (let i=0;i<n;i++) {
+        const t=i/n;
+        const dye=i%3===1?'#74573b':cord;
+        const a=tie(t,0),b=tie((i+1)/n,0);
+        m.beam('wood',cord,a,b,.031);
+        if(i%3===1)m.turn('wood',oak,...a,[[-.048,.041],[.031,.046],[.049,.031]],6);
+        for(let j=0;j<rows;j++){
+          const v=j/rows, p=tie(t,v),q=tie((i+1)/n,v);
+          const u=tie(t,(j+1)/rows),w=tie((i+1)/n,(j+1)/rows);
+          const line=(a,b)=>{
+            const s=.0068;
+            m.face('wood',dye,[[a[0]-s,a[1],a[2]],[a[0]+s,a[1],a[2]],
+              [b[0]+s,b[1],b[2]],[b[0]-s,b[1],b[2]]].reverse());
+          };
+          line(p,w);
+          if((i*37+j*13+h.seed)%47>0)line(q,u);
+          if(j===rows-1){
+            m.beam('wood',tar,u,w,.016);
+            if(i%4===0)m.turn('brass',tar,...w,[[-.046,.016],[.009,.026]],6);
+          }
+        }
+      }
+    }else{
+      // Split oak rubbing strakes. A worn and a replacement plank overlap.
+      for(const [a,b,y,dy,d] of [[-.038,1.046,3.403,-.133,.139],[-.041,.767,3.147,-.012,.171],
+        [.653,1.054,3.017,.024,.168]]){
+        m.beam('wood',a<0?.69:1.09,[x(a),y,5.961],[x(b),y+dy,5.961],d,.091,.016);
+      }
+      for (const [t,reach] of [[.223,.781],[.843,1.326]]) {
+        const u=x(t);
+        const warp=k=>[u+.109*cos(k*TAU),3.377-reach*k,6.037+.12*sin(k*Math.PI)];
+        for(let n=0;n<7;n++)m.beam('wood',cord,warp(n/7),warp((n+1)/7),.035);
+        m.turn('wood',oak,...warp(1),[[-.326,.072],[-.241,.143],[.207,.138],[.262,.091]],11,0,true,true);
+        for(const v of [-.21,.124]){
+          const [a,b,c]=warp(1);
+          for(let n=0;n<2;n++)m.turn('wood',cord,a,b+v+n*.046,c,[[0,.141],[.022,.151],[.044,.14]],9);
+        }
+      }
+    }
+  }
   m.at(0, 0, 0, south ? Math.PI : 0, () => {
     for (const side of [-1, 1]) {
       if((h.seed===4 && side===-1)||(h.seed===8 && side===1)){
@@ -261,6 +330,7 @@ export function dressQuay(T, m, h, surface) {
         continue;
       }
       const postSide = h.seed !== 5 && h.seed !== 8 && side === (h.seed % 2 ? 1 : -1);
+      if (side===(h.seed===8||h.seed===6||h.seed===7?-1:1)) fishingGear(side);
       const focus = rand(4.53, 6.93);
       for (let i = 0; i < 7; i++) {
         const x = 3.91 + i * .586 + rand(-.074, .077);

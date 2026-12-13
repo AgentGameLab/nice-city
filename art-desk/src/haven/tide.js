@@ -141,6 +141,25 @@ export function displacementPatch() {
   return {map,origin,span,update,clear};
 }
 
+// Sum metre-scale components in world space. Use the same phases in the
+// vertex displacement and in its analytical gradient for specular transport.
+// The last two, shorter components only contribute below the mesh spacing.
+function chop(q, seconds, differential) {
+  let value=differential?vec2(0):float(0);
+  for(const [metres,angle,amplitude,origin] of [
+    [5.71,.12,.0093,2.17],[4.26,.58,.0077,0],[3.09,-.44,.0065,4.18],
+    [2.54,1.68,.0058,5.73],[2.08,-2.39,.0039,2.01],[1.69,.84,.0036,4.73],
+    [1.33,-.86,.0028,3.11],[.95,.32,.0021,1.34],[.785,1.227,.0017,.72],
+  ]){
+    if(!differential && metres<1.1)continue;
+    const k=2*Math.PI/metres;
+    const vector=vec2(k*Math.cos(angle),k*Math.sin(angle));
+    const a=dot(q,vector).sub(seconds.mul(Math.sqrt(9.81*k))).add(origin);
+    value=value.add(differential?vector.mul(T.TSL.cos(a)).mul(-amplitude):sin(a).mul(amplitude));
+  }
+  return value.mul(smoothstep(46,86,length(q)).oneMinus());
+}
+
 export function makeTide(quality, sun, tint) {
   const high=quality.tier!=='low',t=uniform(0),sunDir=uniform(sun.clone()), base=uniform(tint);
   const light=uniform(1),ray=uniform(new T.Color(1,.86,.67));
@@ -157,9 +176,7 @@ export function makeTide(quality, sun, tint) {
   for(let i=0;i<vertices.count;i++)vertices.setXY(i,expand(vertices.getX(i)),expand(vertices.getY(i)));
   if(high){
     const surface=vec2(positionLocal.x,positionLocal.y.negate());
-    const long=sin(dot(surface,vec2(1.25,.43)).sub(t.mul(1.6)));
-    const short=sin(dot(surface,vec2(-.47,1.92)).sub(t.mul(1.28)).add(long.mul(.56)));
-    const lift=long.mul(.022).add(short.mul(.013)).mul(smoothstep(46,86,length(surface)).oneMinus());
+    const lift=chop(surface,t,false);
     const displacement=texture(patch.map,patchUV(surface.add(waterOrigin))).level(0).b.sub(128/255);
     color.positionNode=positionLocal.add(vec3(0,0,lift.add(displacement.mul(.114))));
   }
@@ -275,12 +292,22 @@ export function makeTide(quality, sun, tint) {
   const sky=light.mul(.89).add(.033);
   const sunlit=light.mul(shade.oneMinus());
   // Vary the chop with the wind shadow and avoid coherent, tiled combs.
-  const r1=texture(tile,p.mul(.055).sub(vec2(.022,.008).mul(t)));
-  const r2=texture(tile,p.yx.mul(.084).add(vec2(.012,-.035).mul(t)));
-  const r3=texture(tile,p.mul(.216).sub(vec2(.054,.022).mul(t)));
+  const carrier=p.mul(.055).sub(vec2(.025,.011).mul(t));
+  // Advect packets through a changing, much larger field. Rotate both
+  // axes of each sample, including the gradient, back to basin metres.
+  const wind=texture(tile,p.mul(.008).sub(vec2(.0033,.0017).mul(t)));
+  const r1=texture(tile,carrier.add(wind.yz.sub(.5).mul(.019)));
+  const other=p.mul(.084), cs=.545, sn=.83842;
+  const r2=texture(tile,vec2(other.x.mul(cs).add(other.y.mul(sn)),other.y.mul(cs).sub(other.x.mul(sn)))
+    .sub(vec2(.043,-.009).mul(t)).add(wind.zx.sub(.5).mul(.027)));
+  const r3=texture(tile,p.yx.mul(.216).sub(vec2(.038,.079).mul(t)).add(r1.yz.sub(.5).mul(.021)));
+  const gust=smoothstep(.093,.86,wind.b.mul(.816).add(wind.r.mul(.184)));
   const swell=sin(dot(p,vec2(1.25,.43)).sub(t.mul(1.6)).add(r1.z.mul(.54)));
   const cross=sin(dot(p,vec2(-.47,1.92)).sub(t.mul(1.28)).add(swell.mul(.56)));
-  const wave=r1.xy.add(r2.yx.mul(.61)).add(r3.xy.mul(.29)).sub(.95);
+  const d2=r2.xy.sub(.5);
+  const oblique=vec2(d2.x.mul(cs).sub(d2.y.mul(sn)),d2.y.mul(cs).add(d2.x.mul(sn)));
+  const wave=r1.xy.sub(.5).mul(gust.mul(.93).add(.27)).add(oblique.mul(gust.mul(-.47).add(.91)))
+    .add(r3.yx.sub(.5).mul(.34));
   // The shore distance gradient bends short wavelets around piers and hulls.
   // Opposing ripples break into short arcs before reaching open water.
   const around=(x,z)=>texture(chart,uv.add(vec2(x/chartSize,z/chartSize))).a;
@@ -312,9 +339,9 @@ export function makeTide(quality, sun, tint) {
     const radial=axis.mul(u).add(along.mul(v.mul(a.z).div(a.w)));
     const grad=radial.div(length(radial).max(.001));
     const envelope=b.w.mul(smoothstep(-.42,-.04,gap)).mul(exp(gap.max(0).mul(-1.43)));
-    const phase=gap.mul(25).sub(t.mul(4.9)).add(v.mul(2.3)).add(r2.z.mul(1.94));
+    const phase=gap.mul(22.8).sub(t.mul(5.6)).add(v.mul(2.3)).add(r2.z.mul(2.34)).add(r1.z.mul(2.73));
     const pulse=sin(phase).add(sin(phase.mul(.62).add(t.mul(1.05))).mul(.55));
-    contact=contact.add(grad.mul(envelope).mul(pulse).mul(abs(b.z).mul(.191).add(.454)));
+    contact=contact.add(grad.mul(envelope).mul(pulse).mul(abs(b.z).mul(.146).add(high?.064:.211)));
     // Stern waves travel along a widening wedge behind the moving hull.
     const speed=abs(b.z),dx=dot(offset,axis);
     const run=dot(offset,along).negate().mul(b.z.div(speed.max(.03))).add(a.w.mul(.64));
@@ -351,7 +378,8 @@ export function makeTide(quality, sun, tint) {
     spindrift=max(spindrift,train.a.mul(r3.z.mul(.94).add(.13)));
     pearls=max(pearls,train.a.mul(.64).mul(r3.z.mul(.52).add(.59)));
   }
-  const d=wave.mul(.485).add(vec2(swell,cross).mul(.082)).mul(edge.mul(-.22).add(1)).add(rebound).add(contact);
+  const slope=high?chop(p.sub(waterOrigin),t,true).mul(3.92):vec2(swell,cross).mul(.082);
+  const d=wave.mul(.52).add(slope).mul(edge.mul(-.22).add(1)).add(rebound).add(contact);
   const n=normalize(vec3(d.x.mul(.24),1,d.y.mul(.27)));
   const fresnel=pow(dot(eye,n).clamp(0,1).oneMinus(),5).mul(.975).add(.025);
   const half=normalize(eye.add(sunDir));
@@ -364,7 +392,13 @@ export function makeTide(quality, sun, tint) {
   let reflected,mirror;
   if(high) {
     mirror=reflector({resolutionScale:quality.tier==='high'?.48:.28,samples:0,bounces:false});
-    const offset=d.mul(vec2(.029,.046)).mul(float(1).sub(forward.mul(.76)));
+    // Derive the distortion from the change in the reflected ray in
+    // camera space. A wave travelling across a boat must not rotate
+    // with the viewer. Compress the footprint at the far shoreline.
+    const incoming=eye.negate();
+    const change=reflect(incoming,n).sub(reflect(incoming,vec3(0,1,0)));
+    const view=T.TSL.cameraViewMatrix.mul(T.TSL.vec4(change,0));
+    const offset=view.xy.mul(vec2(-.113,-.174)).mul(float(1).sub(forward.mul(.74)));
     mirror.uvNode=clamp(vec2(screenUV.x.oneMinus(),screenUV.y).add(offset),.001,.999);
     water.add(mirror.target);
     // Subpixel ripple glints should not turn a reflected sky into a solid white stripe.

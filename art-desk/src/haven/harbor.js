@@ -81,12 +81,12 @@ function finial(m,x,y,z) {
   const {rand,turn,face,curvedFace}=m;
   const phase=rand(0,TAU), stone=rand(.74,1.11), high=rand(.912,1.084);
   // Reserve the globe for the crown of the arch. The lower posts
-  // have octagonal coping and the iron eyes used to tie street bunting.
+  // have turned coping and the iron eyes used to tie street bunting.
   if(Math.abs(z)>1){
     const light=Math.abs(z)>3;
     turn('grit',stone,x,y,z,[[0,.217,.41],[.019,.226,.87],[.041,.22,.94],
       [.058,.172,.76],[.065,.17,.92],[.105,.074,.87],[.11,.044,.91]],
-      8,Math.PI/8+.016*Math.sin(phase),true);
+      15,Math.PI/8+.016*Math.sin(phase),true,true);
     if(!light){
       const t=phase*.37;
       const point=(i,j)=>{
@@ -101,11 +101,11 @@ function finial(m,x,y,z) {
         const ring=[point(i,j),point(i,j+1),point(i+1,j+1),point(i+1,j)];
         curvedFace('brass','#705638',ring.map(k=>k.p),ring.map(k=>k.n),ring.map(k=>k.wear));
       }
-      turn('brass','#504031',x,y,z,[[.092,.047],[.112,.041],[.123,.026]],12);
+      turn('brass','#504031',x,y,z,[[.092,.047],[.112,.041],[.123,.026]],22,0,true,true);
     }
     return;
   }
-  turn('grit',stone,x,y,z,[[0,.201,.42],[.031,.201],[.047,.171],[.074,.156],[.083,.168]],26,phase,false);
+  turn('grit',stone,x,y,z,[[0,.201,.42],[.031,.201],[.047,.171],[.074,.156],[.083,.168]],43,phase,false,true);
   const controls=[[.079,.138],[.108,.12],[.133,.121],[.166,.141],[.207,.153],
     [.248,.153],[.291,.142],[.324,.118],[.35,.086],[.367,.046],[.372,.013]];
   const section=[];
@@ -602,7 +602,7 @@ export function buildRelic(T,h,surface) {
     present.copy(from).lerp(goal,ease((age-.085)/1.29));
     spill.copy(from).lerp(goal,ease((age-.32)/1.59));
     const y=.0016*Math.sin(t*1.6);
-    light.color=spill; light.intensity=(3.25-growth*.94)*(1+.044*Math.sin(t*2.72));
+    light.color=spill; light.intensity=(2.64-growth*.72)*(1+.044*Math.sin(t*2.72));
     gem.position.y=y;
     gem.rotation.y=t*.52;
     gem.material.color.copy(present).lerp(neutral,.47);

@@ -279,15 +279,15 @@ function wovenRunner(m) {
 function rolledEdge(m,side,r) {
   // The actual sheet winds into a hollow roll. A narrow rim joins both skins,
   // leaving the centre open to the room and the light at the far end.
-  const count=side>0?82:58, half=.00032;
-  const sections=[-1,-.43,.37,1];
+  const count=side>0?107:78, half=.00032;
+  const sections=[-1,.074,1];
   const angle=t=>(.731*t+.269*t*t)*TAU*(side<0?1.64:2.24);
   function p(t,end,skin) {
     const a=angle(t),bend=Math.sin(a*.83+end)*t;
     const oldFold=t*Math.sin(a*2+end*1.7+side);
     const radius=r*(1-.67*t+.046*bend+.058*oldFold)+half*skin;
-    const edge=t*(.00181*Math.cos(5*a+end)+.00056*Math.cos(11*a-end));
-    const curl=t*(1-end*end)*(.004*Math.sin(1.3*a+side)+.0013);
+    const edge=t*(.00071*Math.cos(5*a+end)+.00016*Math.cos(9*a-end));
+    const curl=t*(1-end*end)*(.0021*Math.sin(1.3*a+side)+.0013);
     const taper=1+(.096*side-.073)*end+.067*Math.sin(end*5);
     return [side*(.509+radius*taper*Math.sin(a)+.003*bend+curl),
       .006+(r-half-radius*Math.cos(a))*taper+.002*oldFold+curl*.41,
@@ -698,11 +698,20 @@ function bench(m) {
     for(let j=0;j<5;j++) deskPlank(m,(j-2)*.216,rand(.81,1.14));
     for(let j=0;j<3;j++) {
       const x=-.98-j*.15, height=[.128,.192,.272][j];
-      turn('brass','#be8b50',x,1,.29,[[0,.08],[.02,.08],[.058,.033],[.081,.068]],12);
-      turn('pottery','#dfc793',x,1.08,.29,[[0,.047,.58],[height-.017,.042],[height,.044],[height+.006,.033],[height-.008,.027]],12);
-      for (let k=0;k<3;k++) {
-        const a=k*2+j,dx=.042*Math.cos(a),dz=.042*Math.sin(a);
-        turn('pottery','#d5be90',x+dx,1.08+height,.29+dz,[[-.053-k*.024,.002],[-.047-k*.024,.008],[-.028,.006],[-.002,.01]],6);
+      const r=[.042,.039,.044][j];
+      turn('brass','#be8b50',x,1,.29,[[0,.08],[.02,.08],[.058,.033],[.081,.068]],17,0,true,true);
+      const wax=['#ecd6a9','#c5aa74','#ecdcb8'][j];
+      turn('pottery',wax,x,1.08,.29,[[0,r+.003,.58],[height-.017,r],[height,r+.002],
+        [height+.006,r-.009],[height-.008,.027]],17,.82*j,true,true);
+      // Channels leave a thicker droplet at the freeze line. Offset
+      // neighbouring runs to keep them coalesced in the upper pool.
+      const runs=[[-1.1,.2,.38],[1.46,2.51],[.02,.49,2.04,2.19]][j];
+      for(const [k,a] of runs.entries()){
+        const len=height*(.47+.32*Math.sin(2.71*j+4.19*k+.081));
+        const d=.005+.002*Math.sin(2.77*j+1.353*k);
+        const dx=(r-.001)*Math.cos(a),dz=(r-.001)*Math.sin(a);
+        turn('pottery',wax,x+dx,1.08+height,.29+dz,
+          [[-len,.0012],[-len+.004,d],[-len*.64,d*.59],[-.006,d*1.48]],6,a,true,true);
       }
       turn('lit',[.88,.482,.157],x,1.08+height,.29,[[-.006,.025],[-.001,.024]],12);
       beam('pottery','#413126',[x,1.077+height,.29],[x+.003,1.099+height,.29],.005);
@@ -793,20 +802,20 @@ function hearth(m) {
   // A loose layer of ash below the grate. Bright gaps between the clinker
   // carry the glow all the way down to the hearth instead of levitating.
   const bed=(i,j)=>{
-    const edge=Math.min(1,(15-j)*.34,(24-Math.abs(24-i))*.33);
+    const edge=Math.min(1,(13-j)*.39,(21-Math.abs(21-i))*.38);
     const n=Math.sin(i*7.134+j*23.7+Math.cos(j*31+i*17));
     const fold=Math.cos(i*.61+j*.72+Math.sin(j*1.31-i*.47));
     const age=.5+.48*Math.cos(i*13.814+j*8.791+2.93*Math.sin(i*2.5-j*.86));
     const heat=(.47+.33*n+.19*fold)*edge;
     const ash=(1-heat)*age*.091;
-    const p=[(i-24)*.023+.009*n,.238+(.037+.021*fold+.016*n+.009*age)*edge,
-      .071+.034*j+.012*fold+.006*age];
+    const p=[(i-21)*.02629+.009*n,.238+(.037+.021*fold+.016*n+.009*age)*edge,
+      .071+.03923*j+.012*fold+.006*age];
     return {p,c:[.015+heat**6*1.74+ash,.005+.173*heat**7+ash*.74,.003+ash*.51]};
   };
-  for(let i=0;i<48;i++) for(let j=0;j<15;j++) {
+  for(let i=0;i<42;i++) for(let j=0;j<13;j++) {
     const q=[bed(i,j),bed(i,j+1),bed(i+1,j+1),bed(i+1,j)];
     face('lit',1,q.map(t=>t.p),q.map(t=>t.c));
-    if(j===14) {
+    if(j===12) {
       const b=q[1],c=q[2];
       const foot=t=>[t.p[0],.234,t.p[2]+.026];
       face('lit',1,[b.p,foot(b),foot(c),c.p],[b.c,.017,.025,c.c]);

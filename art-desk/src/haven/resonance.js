@@ -239,27 +239,41 @@ function organ(T,h,surface) {
   const reed={moving:true,x:0,y:1.58,z:.36,color:new T.Color(),intensity:0,distance:2.8};
   const rail={x:0,y:.62,z:.86,color:'#ffb45d',intensity:0,distance:3.67};
   body.userData.lights.push(reed,rail);
-  const decay=[0,0,0];
+  const heat=[0,0,0], bulbs=new Float32Array(7), tint=new T.Color();
   return {body,update(note,lit,t,attack,dt){
-    rail.intensity=lit*.226;
-    if(note<0)reed.intensity=0;
+    // The sounding reed responds immediately. The reflector and the brass
+    // reservoir discharge more slowly. Pool their energy in the original
+    // socket, placing it at the radiometric centre of the three valves.
+    let energy=0,x=0,y=0;
+    reed.color.setRGB(0,0,0);
     for(let i=0;i<3;i++){
-      decay[i]=note===i ? .38 : decay[i]*Math.exp(-dt*5.8);
-      const gain=note===i ? .68+attack*.93 : .021+decay[i];
-      if(note===i){
-        reed.color.setRGB(...light[i]).multiplyScalar(.93);
-        reed.x=(i-1)*.806;
-        reed.y=1.944-i*.153;
-        reed.intensity=1.17+attack*.69;
-      }
+      const hot=note===i;
+      heat[i]=T.MathUtils.damp(heat[i],hot?1:0,hot?12.2:7.3,dt);
+      // Below one part per thousand the old reed has cooled. Settle
+      // exactly on the active reed so a quiet socket never drifts.
+      if(heat[i]<.001 && !hot)heat[i]=0;
+      const power=heat[i]*(hot?1+.24*attack:1);
+      const gain=.021+.745*power+(hot?.27*attack:0);
       reeds[i].material.color.setRGB(...light[i]).multiplyScalar(gain);
+      reed.color.add(tint.setRGB(...light[i]).multiplyScalar(power));
+      energy+=power;
+      x+=power*(i-1)*.806;
+      y+=power*(1.944-i*.153);
     }
+    if(energy>.0001){
+      reed.x=note>=0 && energy===heat[note]*(1+.24*attack)?(note-1)*.806:x/energy;
+      reed.y=y/energy;
+      reed.color.multiplyScalar(.62/energy);
+    }
+    reed.intensity=1.29*energy;
+    rail.intensity=0;
     for(let i=0;i<7;i++){
+      bulbs[i]=T.MathUtils.damp(bulbs[i],i<lit?1:0,i<lit?11.7:6.8,dt);
+      rail.intensity+=bulbs[i]*.226;
       const color=ports[i].material.color;
       const power=1+.103*Math.sin(t*(1.71+.23*i)-i*.513)+.259*Math.cos(i*4.01+.25);
-      if(sources[i].localGain)sources[i].localGain.value=i<lit?.257*power:0;
-      if(i<lit)color.setRGB(2.54,.913+.264*Math.sin(4.61*i),.192+.083*Math.cos(1.51*i)).multiplyScalar(power);
-      else color.setRGB(.113,.139,.143);
+      if(sources[i].localGain)sources[i].localGain.value=.257*power*bulbs[i];
+      color.setRGB(.113,.139,.143).lerp(tint.setRGB(2.54,.913+.264*Math.sin(4.61*i),.192+.083*Math.cos(1.51*i)).multiplyScalar(power),bulbs[i]);
     }
   }};
 }
@@ -371,22 +385,27 @@ function beacon(T,h,surface) {
     ...[-1,0,1].map(i=>({x:i*1.107,y:1.58-i*i*.19,z:1.07,color:'#ffbd74',distance:2.35,intensity:1,dayGain:.1}))
   ];
   localLamps(T,body,spill);
+  const filter=new T.Color(.53,.836,.895), next=new T.Color(), bulbs=new Float32Array(7);
+  const irisTarget=new T.Vector3();
+  let irisGain=1.21;
   return {body,update(note,lit,t,attack,dt){
+    irisGain=T.MathUtils.damp(irisGain,(note<0?1.21:6.38)+attack*2.1,6.12,dt);
     if(spill[0].localGain){
-      spill[0].localGain.value=(note===-1?1.21:6.38)+2.1*attack;
+      spill[0].localGain.value=irisGain;
       for(let i=0;i<3;i++){
         const strength=Math.min(1,Math.max(0,(lit-i*2.5)/2));
         spill[i+1].localGain.value=strength*(.63+.059*Math.sin(2.33*t+i));
       }
     }
     const tone=note<0?[.53,.836,.895]:light[note];
-    iris.material.color.setRGB(...tone).multiplyScalar(.322+attack*.87);
-    shutters.material.color.setRGB(...tone).multiplyScalar(.274+attack*.72);
+    filter.lerp(next.setRGB(...tone),1-Math.exp(-dt*8.83));
+    iris.material.color.copy(filter).multiplyScalar(.322+attack*.39);
+    shutters.material.color.copy(filter).multiplyScalar(.274+attack*.42);
     // The lens narrows to an upright shaft or opens to a disc. The three
     // flashing horizontal prisms make the change legible across the water.
     const width=[.93,.736,.469][note]??.674;
-    iris.scale.set(width*(1+.05*attack),[.376,.73,1][note]??.68,width);
-    shutters.rotation.z=[0,Math.PI/4,Math.PI/2][note]??0;
+    iris.scale.lerp(irisTarget.set(width*(1+.05*attack),[.376,.73,1][note]??.68,width),1-Math.exp(-dt*10.6));
+    shutters.rotation.z=T.MathUtils.damp(shutters.rotation.z,[0,Math.PI/4,Math.PI/2][note]??0,11.5,dt);
     shutters.rotation.y=t*.21;
     shutters.visible=note!==-1;
     for(let i=0;i<3;i++){
@@ -398,8 +417,8 @@ function beacon(T,h,surface) {
     }
     for(let i=0;i<7;i++) {
       const lamp=lamps[i];
-      if(i<lit)lamp.material.color.setRGB(2.63,1.03,.213).multiplyScalar(.88+.137*Math.cos(t*1.9+i)+.097*Math.sin(t*(6.21+i*.22)+3.3*i));
-      else lamp.material.color.setRGB(.104,.132,.11);
+      bulbs[i]=T.MathUtils.damp(bulbs[i],i<lit?1:0,8.19,dt);
+      lamp.material.color.setRGB(.104,.132,.11).lerp(next.setRGB(2.63,1.03,.213).multiplyScalar(.88+.137*Math.cos(t*1.9+i)+.097*Math.sin(t*(6.21+i*.22)+3.3*i)),bulbs[i]);
     }
   }};
 }
@@ -529,13 +548,15 @@ function seaMist(T){
 // A flight of small warm glints leaves the pipe mouths and crests above the
 // east quay. It is geometry in the same depth buffer as roofs and branches.
 function wayLights(T,runtime,sourceWorkId){
-  const mesh=new T.InstancedMesh(new T.OctahedronGeometry(.051),
+  const mesh=new T.InstancedMesh(new T.IcosahedronGeometry(.044,1),
     new T.MeshBasicMaterial({color:0xffffff}),56);
   mesh.name='Moon Bay • eastward lights';
   mesh.visible=false;
   mesh.frustumCulled=false;
   const pose=new T.Object3D(), origin=new T.Vector3();
   let organ, size=-1;
+  const departure=new T.Vector3();
+  let lastPhase;
   for(let i=0;i<mesh.count;i++)mesh.setColorAt(i,new T.Color().setRGB(5.3,2.19+i%3*.19,.42));
   function tick(phase,lit,note,water){
     if(size!==runtime.nodes.size || (organ&&runtime.nodes.get(organ.json.id)!==organ)){
@@ -553,19 +574,26 @@ function wayLights(T,runtime,sourceWorkId){
     const pipe=note===-1?1:note;
     origin.set((pipe-1)*.806,2.876-pipe*.301,-.061);
     organ.content.localToWorld(origin);
+    if(lastPhase===undefined || phase<lastPhase)departure.copy(origin);
+    else departure.lerp(origin,1-Math.exp((lastPhase-phase)*7));
+    lastPhase=phase;
     mesh.count=8*lit;
     for(let i=0;i<mesh.count;i++){
       const lane=Math.floor(i/8), tail=i%8;
-      const u=(1.084+phase*.123+lane/7-tail*.0053)%1;
+      // Each note sheds a small cloud of embers. Lighter flecks leave
+      // the stream, cool and drop behind the bright head of the packet.
+      const scatter=Math.sin(i*9.812+lane)*Math.sin(71.837*i+.17);
+      const u=(1.18+phase*(.119+.0087*Math.cos(14.7*lane))+lane/7-tail*(.0041+.004*scatter))%1;
       const a=phase*.53+lane*2.39996+u*10;
-      const swell=Math.sin(u*Math.PI), spread=(.36+.081*tail)*swell;
-      pose.position.set(origin.x+(40-origin.x)*u+spread*Math.sin(a),
-        origin.y+(water+2-origin.y)*u+6.15*swell+spread*Math.cos(a),
-        origin.z+(-8-origin.z)*u+spread*Math.sin(2*a));
-      // Scale with distance so a crescent of seven separated heads stays
-      // readable from the instrument, leaving the sky clear between flights.
-      const k=Math.min(1,swell*5)*(.51+.61*u)*(1-tail*.114);
-      pose.scale.set(k*.79,k*(tail===0?2.05:.83),k*.79);
+      const swell=Math.sin(u*Math.PI);
+      const lift=swell*(5.62+.86*Math.sin(2.1*lane)-tail*.057);
+      const spread=swell*(.36+tail*.162*scatter);
+      pose.position.set(departure.x+(40-departure.x)*u+spread*Math.sin(a),
+        departure.y+(water+2-departure.y)*u+lift+spread*Math.cos(a)+scatter*swell*.423,
+        departure.z+(-8-departure.z)*u+spread*Math.sin(a*2)+scatter*swell*.52);
+      const heat=.79+.21*Math.sin(phase*4+i*73.1);
+      const k=Math.min(1,swell*5)*(.64+.46*u)*(tail===0?1.24:heat*(.157+.427*Math.abs(scatter)));
+      pose.scale.set(k*.84,k*(tail===0?1.34:1),k*.84);
       pose.rotation.set(0,a,Math.cos(a)*.24);
       pose.updateMatrix();
       mesh.setMatrixAt(i,pose.matrix);

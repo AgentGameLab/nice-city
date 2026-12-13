@@ -248,22 +248,37 @@ function lightMantle(T,material,geometry) {
   const eye=modelWorldMatrixInverse.mul(vec4(cameraPosition,1)).xyz;
   const ray=positionLocal.sub(eye).div(vec3(...size.toArray()));
   const curl=uniform(0);
-  const kernel=(radius,height,shift,lean)=>{
+  const kernel=(radius,height,shift,lean,offset=0)=>{
     const scale=vec3(radius,height,radius);
-    const o=p.sub(vec3(curl.mul(lean).add(.041),curl.mul(lean*.57).add(shift),curl.mul(-lean*.41).sub(.074))).div(scale),d=ray.div(scale).normalize();
+    const o=p.sub(vec3(curl.mul(lean).add(.041+offset),curl.mul(lean*.57).add(shift),curl.mul(-lean*.52).sub(.074+offset*.77))).div(scale),d=ray.div(scale).normalize();
     const miss=o.sub(d.mul(dot(o,d).min(0)));
     return dot(miss,miss).negate().exp();
   };
   const warm=kernel(.134,.193,-.046,.016).mul(.5)
     .add(kernel(.035,.043,-.092,.006).mul(11.6))
-    .add(kernel(.022,.114,.002,.087).mul(curl.mul(3.03).add(7.3)));
+    .add(kernel(.032,.052,-.06,.019,-.003).mul(6.8))
+    .add(kernel(.023,.058,-.012,.038,.002).mul(curl.mul(1.86).add(5.7)))
+    .add(kernel(.014,.049,.042,.068,.014).mul(curl.mul(1.27).add(4.3)))
+    .add(kernel(.009,.036,.098,.089,.019).mul(curl.mul(.87).add(2.2)));
   material.userData.mantle=curl;
   material.emissiveNode=materialEmissive.add(vec3(1,.626,.236).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
   material.transmission=.89;
   // Full light path through the rounded chimney. Limit very large
   // shades so that the screening in front of the flame stays clear.
-  material.thickness=Math.min(.156,Math.min(size.x,size.z)*.8);
+  material.thickness=Math.min(.196,Math.min(size.x,size.z)*.79);
+  // A blown shade has a thick foot, thinner waist and tooling marks.
+  // The optical path follows the chord through the actual local shell.
+  const {normalViewGeometry,positionViewDirection,sin}=T.TSL;
+  const contour=dot(normalViewGeometry,positionViewDirection).abs().clamp(.06,1);
+  const rib=sin(p.y.mul(39).add(p.x.mul(2.51))).mul(.079)
+    .add(sin(p.x.mul(43).sub(p.z.mul(17)).add(p.y.mul(9))).mul(.045));
+  const lens=contour.sqrt().mul(.91).add(.382).add(rib);
+  material.thicknessNode=lens.mul(material.thickness);
+  const undulation=vec3(sin(p.z.mul(16).add(p.y.mul(57))),sin(p.y.mul(34).add(p.x.mul(11))),
+    sin(p.x.mul(39).sub(p.z.mul(7))));
+  const ripple=T.TSL.modelNormalMatrix.mul(undulation).normalize();
+  material.normalNode=normalViewGeometry.add(ripple.mul(.061)).normalize();
   material.ior=1.509;
   material.attenuationColor=new T.Color('#eacb91');
   material.attenuationDistance=.268;
