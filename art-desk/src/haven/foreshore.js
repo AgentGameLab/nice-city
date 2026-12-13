@@ -41,18 +41,33 @@ export function dressQuay(T, m, h, surface) {
     const breadth = min(room * .61, height * rand(.22, .55));
     if (breadth < .033) return;
     const span = V(cos(a) * breadth, 0, sin(a) * breadth);
-    const tip = p.clone().add(V(breadth * .39, min(3.96 - p.y, height), breadth * rand(-.37, .37)));
-    const n = V(-sin(a), rand(.83, 1.62), cos(a)).normalize();
+    const lean = rand(-.37,.37);
+    const tip = p.clone().add(V(breadth * .39, min(3.96 - p.y, height), breadth * lean));
+    const n = V(-sin(a), rand(.71, 1.63), cos(a)).normalize();
     const color = C(0x779449).lerp(C(herb ? 0xa9c068 : 0xe5be76), random()).multiplyScalar(rand(.82, 1.28));
     const shade = color.clone().multiplyScalar(.52);
     const u = Math.floor(4 * random()) * .25, v = herb ? .75 : .5;
     const k = vertex(grass, p.clone().sub(span), shade, u, v, n);
     vertex(grass, p.clone().add(span), shade, u + .25, v, n);
-    vertex(grass, tip.clone().add(span), color, u + .25, v + .25, n);
-    vertex(grass, tip.clone().sub(span), color, u, v + .25, n);
-    grass.index.push(k, k + 1, k + 3, k + 3, k + 1, k + 2);
     const flex = min(room * .12, height * .09);
-    grass.flex.push(0, 0, flex, flex);
+    grass.flex.push(0,0);
+    // Salt-stressed broad leaves arc over the parapet. Long sedges stay
+    // erect so the change in profile also reads from the opposite shore.
+    let lower=k;
+    if(herb && breadth>.057) {
+      const elbow=p.clone().lerp(tip,.58).add(V(-.16*breadth,.11*breadth,-.15*breadth));
+      const medium=shade.clone().lerp(color,.57);
+      vertex(grass,elbow.clone().sub(span),medium,u,v+.145,n);
+      vertex(grass,elbow.clone().add(span),medium,u+.25,v+.145,n);
+      grass.index.push(k,k+1,k+2,k+1,k+3,k+2);
+      grass.flex.push(flex*.41,flex*.41);
+      lower+=2;
+    }
+    const normal=n.clone().add(V(.36,.48,lean)).normalize();
+    vertex(grass,tip.clone().sub(span),color,u,v+.25,normal);
+    vertex(grass,tip.clone().add(span),color,u+.25,v+.25,normal);
+    grass.index.push(lower,lower+1,lower+2,lower+1,lower+3,lower+2);
+    grass.flex.push(flex,flex);
   }
 
   function riprap(x, z, rx, rz, height, count, plants) {

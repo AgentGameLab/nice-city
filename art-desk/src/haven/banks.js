@@ -5,7 +5,7 @@ import { mulberry32 } from '../objects/generators-core.js';
 import { quaySide } from './harbor.js';
 import { rockNoise } from './ranges.js';
 import { bankCells } from './water-survey.js';
-import { buildBotany, foliageMaterial } from './botany.js';
+import { buildBotany, foliageMaterial, buildHedgerows } from './botany.js';
 
 function batch(root,material,blades=false) {
   const position=[],color=[],uv=[],indices=[],flex=[],normals=[];
@@ -14,7 +14,7 @@ function batch(root,material,blades=false) {
       position.push(x,y,z);
       color.push(...c);
       if(blades){flex.push(f);normals.push(.19,.97,.15)}
-      else uv.push(u,v);
+      if(!blades || blades==='sprig')uv.push(u,v);
       return position.length/3-1;
     },
     quad(a,b,c,d){indices.push(a,b,c,a,c,d)},
@@ -26,7 +26,8 @@ function batch(root,material,blades=false) {
       attr('position',position,3);attr('color',color,3);
       g.setIndex(indices);
       if(blades){attr('flex',flex,1);attr('normal',normals,3)}
-      else {attr('uv',uv,2);g.computeVertexNormals()}
+      else g.computeVertexNormals();
+      if(uv.length)attr('uv',uv,2);
       const m=new T.Mesh(g,material);
       m.receiveShadow=true;
       m.userData.noCastShadow=true;
@@ -85,6 +86,7 @@ export function makeBanks(scene,tier,commons){
     if(!grid.size)return cells;
     const turf=batch(root,mat('ground')),edge=batch(root,mat('rock'));
     const shoots=batch(root,foliageMaterial(T).blades,true);
+    const creepers=batch(root,foliageMaterial(T).material,'sprig');
     const y=commons.deckM;
     const low=tier==='low',n=low?12:28;
     const road=(x,z)=>Math.min(Math.abs(x+27+2.4*Math.sin(z*.19)),Math.abs(z+39+3*Math.sin(x*.13)),
@@ -95,25 +97,115 @@ export function makeBanks(scene,tier,commons){
         const x=16*(gx+i/n),z=16*(gz+j/n);
         const patch=noise(x*.16,z*.16),dirt=noise(x*.57,z*.57);
         const path=1-T.MathUtils.smoothstep(road(x,z)+dirt*.6,.78,1.93);
-        const a=.45+patch*.82+dirt*.32;
-        const c=[a*(.32+path*1.12+patch*.12),a*(.94+.25*path),a*(.34+.41*path)];
+        const wet=noise(x*.064,z*.079);
+        // Damp hollows, straw at the shoulder and bare patches on the path.
+        const ruts=noise(.46*x-.19*z,.33*z+.22*x);
+        const straw=(1-path)*T.MathUtils.smoothstep(dirt+.34*patch,.81,1.17);
+        const a=(.36+patch*.72+dirt*.36)*(.84+.36*ruts);
+        const c=[a*(.31+path*1.07+patch*.16+wet*.19+.41*straw),a*(.88+.22*path+.14*wet),a*(.29+.39*path+.14*straw)];
         const k=turf.point(x,y,z,c,x+.145*z+.48*patch,z-.145*x+.39*patch);
         if(i&&j)turf.quad(k-n-2,k-n-1,k,k-1);
       }
-      // Feather the cliffs towards the sea. A continuous wet band follows
-      // the chart datum, not the instantaneous position of the camera.
+      // Keep the surveyed deck level. Along unoccupied shores, the bank
+      // slopes seaward through sod, exposed roots, rock and the wet band.
+      const vacant=!used.has(key(gx,gz));
       for(const [dx,dz] of [[-1,0],[1,0],[0,-1],[0,1]]){
         if(grid.has(key(gx+dx,gz+dz)))continue;
-        const steps=low?16:36;
+        const open=vacant&&!used.has(key(gx+dx,gz+dz));
+        const steps=low?22:62;
+        const centreX=16*gx+8+8*dx,centreZ=16*gz+8+8*dz;
+        const verge=u=>{
+          const x=centreX-u*dz,z=centreZ+u*dx;
+          const f=noise(x*.42,z*.47),v=noise(x*.16,z*.138);
+          const head=.22+f*.71+v*.61+noise(x*1.31,z*1.17)*.24;
+          const spread=(open?head:0)*T.MathUtils.smoothstep(8-Math.abs(u),0,.95);
+          return {x,z,f,v,spread};
+        };
         for(let j=0;j<=steps;j++){
-          const u=16*(j/steps-.5),x=16*gx+8+8*dx-u*dz,z=16*gz+8+8*dz+u*dx;
-          const f=noise(x*.43,z*.47),v=noise(x*.13,z*.16);
-          const spread=(.17+f*.51+v*.44)*Math.sin(Math.PI*j/steps);
+          const u=16*(j/steps-.5),{x,z,f,v,spread}=verge(u);
+          const salt=noise(x*1.41,z*1.23);
+          const crown=y-.06-.139*salt;
           let i=0;
-          for(const [alt,r,w] of [[y,0,.76],[3.7-f*.67,.49,.81],[2.24-v*.55,.78,.53],[1.35-f*.48,1.12,.36],[-1.65,1.47,.19]]){
-            const b=w*(.68+f*.51+random()*.28);
-            const k=edge.point(x+dx*r*spread,alt,z+dz*r*spread,[b*.9,b,b*.91],u,alt+v);
-            if(i++ && j)edge.quad(k-6,k-5,k,k-1);
+          for(const [alt,r,w,green] of [[y,0,.72,.89],[crown,.32,.94,.72],
+            [3.31-f*.31,.49,.83,.39],[2.24-v*.42,.81,.59,.2],[1.39-f*.37,1.02,.36,.12],[-1.65,1.23,.19,0]]){
+            const b=w*(.66+f*.51+random()*.24);
+            const k=edge.point(x+dx*r*spread,alt,z+dz*r*spread,
+              [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],u+x*.24+z*.17,alt+.24*v);
+            if(i++ && j)edge.quad(k-7,k-6,k,k-1);
+          }
+        }
+        if(!open)continue;
+        // Angular blocks with worn shoulders and dark, submerged feet.
+        // A belt of smaller fragments breaks up the larger escarpments.
+        const r=mulberry32((gx*38191+gz*3671)^((dx+dz*3)*9871));
+        for(let j=0;j<(low?16:37);j++){
+          const u=(r()-.5)*15.8,{x,z,f,v,spread}=verge(u);
+          const size=(.19+.94*r())*(.51+.71*f);
+          const top=y+(.08+.39*r())*(.39+v)-r()**2*1.79;
+          const centre=spread*(.03+r()*.42);
+          const wide=Math.min(7.99-Math.abs(u),size*.92);
+          const thick=.22+.49*size;
+          const count=low?6:8,phase=r()*Math.PI;
+          const slate=.69+.51*r(),wind=.28*r()-.14;
+          const px=x+dx*centre,pz=z+dz*centre;
+          const cap=edge.point(px,top,pz,[.43,.55,.31],px*1.56+.72*pz,pz*1.31+top*1.37);
+          for(let h=0;h<=count;h++){
+            const a=phase+2*Math.PI*(h%count)/count;
+            const face=Math.sin(a)*thick*(.91+.08*Math.cos(5*a)),run=Math.cos(a)*wide;
+            let i=0;
+            for(const [yy,s,k] of [[.08,1,.21],[1.67,.98,.48],[top-.31,.89,.83],[top-.053,.54,.98]]){
+              const bx=x+dx*(centre+face*s)-dz*run*s,bz=z+dz*(centre+face*s)+dx*run*s;
+              const tint=slate*k*(.78+.32*noise(bx*2,bz*2));
+              const moss=i>=3?.32+.48*v:.17*f;
+              const height=yy+wind*run+face*.17+.043*Math.sin(a*3+phase);
+              const id=edge.point(bx,height,bz,[tint*(.96-.43*moss),tint*(.94+.13*moss),tint*(.92-.56*moss)],
+                bx*1.56+.72*bz,bz*1.31+height*1.37);
+              if(h&&i)edge.quad(id-5,id-4,id,id-1);
+              if(h&&i===3)edge.tri(cap,id-4,id);
+              i++;
+            }
+          }
+        }
+        // Clumps taper out on paths and reach slightly over the water.
+        // Root them on the level deck rather than on the changing tide.
+        for(let i=0;i<(low?128:337);i++){
+          const u=(r()-.5)*15.5,{x,z,f,v}=verge(u);
+          const patch=noise(x*.29+97,z*.27+34);
+          const d=(.11+2.89*patch**1.29)*r()**1.55;
+          const baseX=x-dx*d,baseZ=z-dz*d;
+          if(road(baseX,baseZ)<1.27||r()>.28+patch)continue;
+          const h=(.17+.68*patch**1.35)*(.51+.98*r());
+          const wind=.49*noise(x*.34,z*.27);
+          if(i%3!==0){
+            const a=r()*Math.PI*2;
+            const ax=Math.cos(a)*h*.48,az=Math.sin(a)*h*.48;
+            const u0=Math.floor(r()*4)*.25,v0=r()<.54?.75:.5;
+            const hue=noise(x*.21,z*.24+66);
+            const light=.19+.24*r();
+            const shade=[.041,.049,.015],color=[light*(.63+.33*hue),light,light*.31];
+            const point=(x0,y0,z0,x1,y1,z1)=>{
+              const k=creepers.point(x0-ax,y0,z0-az,shade,u0,v0,0);
+              creepers.point(x0+ax,y0,z0+az,shade,u0+.25,v0,0);
+              creepers.point(x1+ax,y1,z1+az,color,u0+.25,v0+.25,.082*h);
+              creepers.point(x1-ax,y1,z1-az,color,u0,v0+.25,.082*h);
+              creepers.quad(k,k+1,k+2,k+3);
+            };
+            point(baseX,y-.017,baseZ,baseX+dx*h*wind,y+h,baseZ+dz*h*wind);
+            if(d<.44){
+              const drape=verge(u).spread*.54;
+              point(x,y-.002,z,x+dx*drape,y-h*.86,z+dz*drape);
+            }
+          }
+          const autumn=r()<.077;
+          for(let j=0;j<3;j++){
+            const a=r()*Math.PI*2,bx=baseX+.06*Math.cos(a),bz=baseZ+.06*Math.sin(a);
+            const L=h*(.52+.67*r()),side=.014+.017*r();
+            const light=.11+.26*v+.18*r();
+            const k=shoots.point(bx-side,y-.018,bz,[.048,.056,.016],0,0,0);
+            shoots.point(bx+side,y-.018,bz+side,[.035,.044,.021],0,0,0);
+            shoots.point(bx+L*(.22+.31*Math.cos(a)),y+L,bz+.46*L*Math.sin(a),
+              [light*(autumn?1.3:.61+f*.18),light*.94,light*(autumn?.44:.23)],0,0,L*.22);
+            shoots.tri(k,k+1,k+2);
           }
         }
       }
@@ -121,67 +213,93 @@ export function makeBanks(scene,tier,commons){
       // Clear their grass with the shrubs while preserving the walkable soil.
       if(used.has(key(gx,gz)))continue;
       // Short meadow grasses below ankle height, in seeded drifts.
-      for(let i=0;i<(low?178:630);i++){
+      for(let i=0;i<(low?203:551);i++){
         const x=(gx+random())*16,z=(gz+random())*16;
         const d=noise(x*.32,z*.32);
         if(road(x,z)<1.48||random()>.19+d)continue;
-        const f=.34+.44*random(),a=.05+.16*d;
+        const f=.34+.44*random(),a=.07+.19*d;
+        if(i%3===0){
+          const h=(.14+.47*d)*(.61+.88*random());
+          const az=random()*Math.PI*2;
+          const margin=h*.73;
+          const bx=gx*16+T.MathUtils.clamp(x-gx*16,margin,16-margin);
+          const bz=gz*16+T.MathUtils.clamp(z-gz*16,margin,16-margin);
+          const u=.25*Math.floor(random()*4),v=d>.67?.75:.5;
+          const green=noise(x*.43+12,z*.71);
+          const blade=[f*(.34+.19*green),f*.72,f*.19];
+          const left=Math.cos(az)*h*.37,right=Math.sin(az)*h*.37;
+          const k=creepers.point(bx-left,y-.011,bz-right,[.032,.043,.011],u,v,0);
+          creepers.point(bx+left,y-.011,bz+right,[.042,.055,.014],u+.25,v,0);
+          creepers.point(bx+left+h*.204,y+h,bz+right,blade,u+.25,v+.25,h*.106);
+          creepers.point(bx-left+h*.204,y+h,bz-right,blade,u,v+.25,h*.106);
+          creepers.quad(k,k+1,k+2,k+3);
+          continue;
+        }
         for(let j=0;j<4;j++){
-          const h=a*(.5+1.18*random()),u=x+random()*.25,v=z+random()*.25;
-          const k=shoots.point(u-.019,y-.015,v,[.04,.055,.01],0,0,0);
+          const h=a*(.5+1.18*random()),u=Math.min(gx*16+15.81,x+random()*.25),v=Math.min(gz*16+15.71,z+random()*.25);
+          const k=shoots.point(Math.max(gx*16,u-.019),y-.015,v,[.04,.055,.01],0,0,0);
           shoots.point(u+.019,y-.015,v+.02,[.055,.06,.018],0,0,0);
           shoots.point(u+.17*random()-.055,y+h,v+random()*.11,[f*.51,f*.62,f*.19],0,0,h*.28);
           shoots.tri(k,k+1,k+2);
         }
       }
     }
-    turf.finish();edge.finish();shoots.finish();
+    turf.finish();edge.finish();shoots.finish();creepers.finish();
     // Break the geometric rim with small wind-swept pockets. A first publication
     // in that lot clears its pockets without removing the continuous ground.
-    const border=[],windbreak=[];
+    const border=[];
     for(const {gx,gz} of cells){
       if(used.has(key(gx,gz)))continue;
       const rng=mulberry32(1471+gx*1367-gz*349);
       const x=gx*16,z=gz*16;
       const portal=gx<-1 && Math.abs(gz)===1;
-      if(portal||(!low&&rng()<.26)){
-        const sign=Math.sign(gz),r=portal?(gz>0?1.32:14.68):3;
-        border.push([x+3+rng()*8,z+r,.81+rng()*.38,sign*rng()*.16]);
-        if(portal&&!low){
-          border.push([x+13.1,z+r+sign*.15,.78+rng()*.21,-sign*rng()*.32]);
-          border.push([x+2.62,z+r+sign*.46,.71+rng()*.32,sign*rng()*.41]);
+      if((portal&&(!low||gx===-2))||(!low&&rng()<.106)){
+        const sign=Math.sign(gz),r=portal?(gz>0?1.52:14.48):3;
+        border.push([x+4+rng()*8,z+r+.74*rng(),.57+rng()*.44,(rng()-.46)*.98]);
+        if(portal&&!low&&gx===-2){
+          border.push([x+12+rng(),z+r+sign*.18,.94+rng()*.19,Math.PI-sign*rng()*.42]);
+          border.push([x+2.62,z+r+sign*.46,.68+rng()*.29,sign*rng()*.54]);
         }
       }
-      if(!low && (gx===-4 && Math.abs(gz)===1 || gx===-3&&gz===1 || gx===-1&&gz===4 || gx===-2&&gz===-4 || gx===2&&gz===-3)){
-        windbreak.push([x+5.25,z+5.11,.51+rng()*.36,rng()*4]);
-      }
     }
-    function grow(kind,placements){
+    buildHedgerows(T,root,cells.filter(({gx,gz})=>!used.has(key(gx,gz))),y,road,noise,surface,low);
+    function grow(placements){
       if(!placements.length)return;
-      const shrub=buildBotany(T,{kind,seed:14871,tint:'#8d9f67'},surface);
+      const variants=[14871,23193,89501].slice(0,low?1:Math.min(3,placements.length)).map(seed=>
+        buildBotany(T,{kind:'garden',seed,tint:'#e5daab'},surface));
+      const shrub=variants[0];
       const obj=new T.Object3D();
-      for(const m of shrub.children){
+      for(const [part,m] of shrub.children.entries()){
         // A node material can replace the instancing transform when computing
         // wind. Bake each static placement before bending its tips, otherwise
         // rocks appear on the bank while the flowers collect at world zero.
-        const pieces=placements.map(([x,z,k,yaw])=>{
-          obj.position.set(x,y-.012,z);
+        const pieces=placements.map(([x,z,k,yaw],i)=>{
+          // Keep the rotated box (including wind) in this vacant lot so
+          // a neighbouring publisher never inherits a branch indoors.
+          const margin=3.05*k;
+          const inset=t=>{
+            const base=Math.floor(t/16)*16;
+            return Math.min(base+16-margin,Math.max(base+margin,t));
+          };
+          obj.position.set(inset(x),y-.012,inset(z));
           obj.rotation.y=yaw;
           obj.scale.setScalar(k);
           obj.updateMatrix();
-          return m.geometry.clone().applyMatrix4(obj.matrix);
+          return variants[i%variants.length].children[part].geometry.clone().applyMatrix4(obj.matrix);
         });
         const mesh=new T.Mesh(mergeGeometries(pieces),m.material);
         for(const g of pieces)g.dispose();
-        m.geometry.dispose();
+        for(const variant of variants){
+          const original=variant.children[part];
+          original.geometry.dispose();
+          if(original!==m&&!original.material.userData.sharedMaterial)original.material.dispose();
+        }
         mesh.receiveShadow=true;
-        mesh.castShadow=kind==='grove';
-        mesh.userData.noCastShadow=!mesh.castShadow;
+        mesh.userData.noCastShadow=true;
         root.add(mesh);
       }
     }
-    grow('garden',border);
-    grow('grove',windbreak);
+    grow(border);
     return cells;
   }
   return {sync,at:(x,z)=>grid.has(key(Math.floor(x/16),Math.floor(z/16)))?commons.deckM:null,

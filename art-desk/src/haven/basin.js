@@ -1,8 +1,10 @@
+import { marketGoods } from './deliveries.js';
 import { makeBanks } from './banks.js';
 const shorelines=new WeakMap();
 import * as T from 'three';
-import { skyImage } from './daylight.js';
-import { makeRanges } from './ranges.js';
+import { moonBearing } from './moon-sky.js';
+import { skyImage, skyLighting, afterglow } from './daylight.js';
+import { makeRanges, exposeRock } from './ranges.js';
 import { makeTide } from './tide.js';
 
 const skyURL='/art-desk/assets/showcase/haven/atmosphere.hdr';
@@ -17,7 +19,71 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   const tier=quality.preset.tier;
   const ranges=makeRanges(spec.seed,tier);
   root.name='Basin'; root.add(ranges); scene.add(root);
-  const yaw=.59;
+  const yaw=-.178, moonDir=moonBearing(T);
+  let daySky,nightSky;
+  const rotation=scene.environmentRotation.clone();
+  let reflection, prior=scene.environment;
+  const emitters=new Map();
+  // Two small, local HDR captures for nearby turned glass and its frame.
+  // Sample the built neighbourhood once per address. No camera-aligned
+  // reflection layers, and no permanent GPU cost per published lamp.
+  const probes=[];
+  const releaseProbe=probe=>{
+    for(const [m,gain] of probe.materials){
+      m.envMap=null;m.envMapIntensity=gain;m.needsUpdate=true;
+    }
+    probe.materials.clear();
+    probe.item=null;
+  };
+  function reflectLamps(night){
+    if(tier!=='high'||!reflection||!env.renderer.initialized)return;
+    const visible=candidates.filter(a=>a.score<81&&a.root.userData.detail&&a.root.visible&&
+      a.root.children.some(o=>o.material?.userData.mantle)).slice(0,2);
+    for(const probe of probes)if(probe.item&&(!visible.includes(probe.item)||probe.night!==night))releaseProbe(probe);
+    const item=visible.find(a=>!probes.some(probe=>probe.item===a));
+    if(!item)return;
+    let probe=probes.find(p=>!p.item);
+    if(!probe) {
+      const map=new T.CubeRenderTarget(128,{type:T.HalfFloatType});
+      probe={map,eye:new T.CubeCamera(.025,2400,map),materials:new Map()};
+      probes.push(probe);
+    }
+    const renderer=env.renderer;
+    const mrt=renderer.getMRT(),wet=tide.water.visible;
+    probe.eye.position.copy(item.p);
+    try {
+      // Water uses a planar camera of its own. Exclude it from nested
+      // passes and exclude the emitting object from its own radiance.
+      item.root.visible=false;
+      tide.water.visible=false;
+      renderer.setMRT(null);
+      probe.eye.update(renderer,scene);
+    } finally {
+      renderer.setMRT(mrt);
+      item.root.visible=true;
+      tide.water.visible=wet;
+    }
+    probe.item=item;probe.night=night;
+    for(const o of item.root.children){
+      const m=o.material;
+      if(!m?.isMeshStandardMaterial||m.envMap)continue;
+      probe.materials.set(m,m.envMapIntensity);
+      m.envMap=probe.map.texture;
+      m.envMapIntensity=1;
+      m.needsUpdate=true;
+    }
+  }
+  function restoreLamps(){
+    for(const probe of probes)releaseProbe(probe);
+    for(const [m,c] of emitters) {
+      if(c)m.color.copy(c);
+      else {
+        m.emissiveIntensity=m.userData.wickIntensity;
+        if(m.userData.mantle)m.userData.mantle.value=0;
+      }
+    }
+    emitters.clear();
+  }
   const sunDir=new T.Vector3(.87,.385,.167).normalize().applyAxisAngle(up,yaw);
   const tide=makeTide(quality.preset,sunDir,new T.Color(spec.tint));
   root.add(tide.water);
@@ -34,21 +100,38 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   sky.rotation.y=yaw;
   sky.visible=false;
   scene.add(sky);
-  const ready=fetch(skyURL,{signal}).then(r=>{
+  const skyReady=fetch(skyURL,{signal}).then(r=>{
     if(!r.ok) throw Error('Sky map unavailable');
     return r.arrayBuffer();
   }).then(data=>{
     if(signal.aborted)return;
-    sky.material.map=skyImage(T,new Uint8Array(data),1.23);
+    sky.material.map=daySky=skyImage(T,new Uint8Array(data),.83);
+    if(tier!=='low')reflection=skyLighting(T,sky.material.map);
     sky.material.needsUpdate=true;
     sky.visible=true;
   }).catch(e=>{if(!signal.aborted)console.warn('Basin daylight fallback',e.message)});
+  const goods=marketGoods(T,runtime,tier,signal);
+  const ready=Promise.all([skyReady,goods.ready.catch(e=>{
+    if(!signal.aborted)console.warn('Basin stock not loaded',e.message);
+  }),exposeRock(ranges,spec.seed,tier,signal).catch(e=>{
+    if(!signal.aborted){ranges.userData.scanError=e.message;console.warn('Basin cliffs unavailable',e.message);}
+  })]);
   const count=tier==='low'?2:8;
   const bulbs=Array.from({length:count},()=>{
     const bulb=new T.PointLight(0xffb260,0,5,2);
     scene.add(bulb);
     return bulb;
   });
+  if(tier==='high') {
+    const key=bulbs[0];
+    key.castShadow=true;
+    key.shadow.mapSize.set(512,512);
+    key.shadow.normalBias=.003;
+    key.shadow.bias=-.00032;
+    key.shadow.radius=2.4;
+    key.shadow.camera.near=.112;
+    key.shadow.autoUpdate=false;
+  }
   let hulls=[], reactions=[], lastScan=-10, candidates=[],walked=false;
   let blank=null;
   function syncBlankGround() {
@@ -65,6 +148,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   }
   function scan() {
     candidates=[];reactions=[];hulls=[];
+    restoreLamps();
     passageStage.lanes=[];
 
     for(const node of runtime.nodes.values()){
@@ -77,11 +161,16 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       }
       const react=node.content?.userData?.react;
       if(react)reactions.push({react,workId:node.json.meta?.workId});
+      node.content?.traverse?.(o=>{
+        const m=o.material;
+        if(m?.color && Number.isFinite(m.userData.dayGain))emitters.set(m,m.color.clone());
+        else if(m?.userData?.wickIntensity)emitters.set(m,null);
+      });
       const list=node.content?.userData?.lights;
       if(!list?.length||!node.group.visible)continue;
       for(const l of list) {
         const p=node.content.localToWorld(new T.Vector3(l.x,l.y,l.z));
-        candidates.push({p,l,score:0});
+        candidates.push({p,l,root:node.content,score:0});
       }
     }
     syncBlankGround();
@@ -90,6 +179,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   }
   const prevFov=camera.fov;
   function refresh() {
+    goods.refresh();
     scan();
     if(!walked){
       const front=anchor.group.getWorldQuaternion(new T.Quaternion());
@@ -109,30 +199,47 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   const slots=bulbs.map(()=>({item:null,gain:0}));
   function updateLights(t,night) {
     const initial=lastTick<0;
+    for(const [m,c] of emitters) {
+      if(c)m.color.copy(c).multiplyScalar(night?1:m.userData.dayGain);
+      else {
+        const a=t*8.23+m.color.g*17,b=t*5.1-m.color.b*19;
+        const pulse=.61*Math.sin(a+.53*Math.cos(b))+.39*Math.cos(b*2.36);
+        if(m.userData.mantle)m.userData.mantle.value=pulse;
+        m.emissiveIntensity=m.userData.wickIntensity*(night?1:.101)*(1+.081*pulse);
+      }
+    }
+    for(const {l} of candidates)if(l.localGain)l.localGain.value=l.intensity*(night?1.05:l.dayGain);
     const dt=initial ? 1 : T.MathUtils.clamp(t-lastTick,0,.1);
     lastTick=t;
     if(t-lastScan>.12 || t<lastScan) {
       lastScan=t;
-      for(const a of candidates)a.score=a.p.distanceToSquared(camera.position);
-      candidates.sort((a,b)=>a.score-b.score);
+      for(const a of candidates){
+        if(a.l.moving)a.p.set(a.l.x,a.l.y,a.l.z).applyMatrix4(a.root.matrixWorld);
+        a.score=a.p.distanceToSquared(camera.position);
+        const gain=a.l.intensity*(night?1.05:a.l.dayGain??.378)*(a.l.localGain?.22:1);
+        a.projected=(2+a.score)/(.18+Math.sqrt(Math.max(0,gain)));
+      }
+      candidates.sort((a,b)=>a.projected-b.projected);
       for(let i=0;i<candidates.length;i++)candidates[i].wanted=i<slots.length;
       for(const slot of slots)if(slot.item && !candidates.includes(slot.item))slot.item.wanted=false;
     }
     bulbs.forEach((b,i)=>{
       const slot=slots[i];
       if(!slot.item?.wanted){
-        slot.gain=Math.max(0,slot.gain-2.4*dt);
+        slot.gain=Math.max(0,slot.gain-1.71*dt);
         if(slot.gain===0){
           slot.item=candidates.find(a=>a.wanted && !slots.some(s=>s.item===a));
         }
       }
       const a=slot.item;
       if(!a){b.intensity=0;return}
-      if(a.wanted)slot.gain=Math.min(1,slot.gain+dt*1.8);
+      if(a.wanted)slot.gain=Math.min(1,slot.gain+dt*1.17);
+      if(b.castShadow && (!b.position.equals(a.p)||b.distance!==a.l.distance || !b.shadow.map))
+        b.shadow.needsUpdate=true;
       b.position.copy(a.p);
       b.color.set(a.l.color);
       b.distance=a.l.distance;
-      b.intensity=a.l.intensity*(1+.3*night)*(.99+.015*Math.sin(t*3.2+i)+.017*Math.sin(t*6.3-i*.8))*
+      b.intensity=a.l.intensity*(a.l.localGain?.22:1)*(night?1.05:(a.l.dayGain??.378))*(.99+.015*Math.sin(t*3.2+i)+.017*Math.sin(t*6.3-i*.8))*
         T.MathUtils.smoothstep(slot.gain,0,1)*(1-T.MathUtils.smoothstep(a.score,196,676));
     });
   }
@@ -156,9 +263,9 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     }
   },{signal});
 
-  const sunColor=new T.Color('#ffdeaf'),moonColor=new T.Color('#94b6ff');
-  const mist=new T.Color('#8ab0d2'),nightFog=new T.Color('#28445f');
-  const white=new T.Color(1,1,1),blue=new T.Color(.023,.054,.11);
+  const sunColor=new T.Color('#ffdfb4'),moonColor=new T.Color('#94b6ff');
+  const mist=new T.Color('#b1c7d2'),nightFog=new T.Color('#263750');
+  const white=new T.Color(1,1,1);
   // Local, stationary shadow volume. Water and camera motion don't invalidate
   // the sun map. Move the centre in large steps, never slide it with the eye.
   const shadowTarget = new T.Vector3(Infinity,0,Infinity);
@@ -170,7 +277,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       shadowTarget.set(Math.round(p.x/16)*16,Math.round(p.y/20)*20,Math.round(p.z/16)*16);
       s.needsUpdate=true;
     }
-    env.follow(shadowTarget,85);
+    env.follow(shadowTarget,63);
     s.autoUpdate=false;
     if(t>=nextShadow || t<nextShadow-.12) {
       s.needsUpdate=true;
@@ -186,49 +293,63 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     }
     env.sky.dome.visible=!sky.visible;
     sky.position.copy(camera.position);
-    sky.material.color.copy(white).lerp(blue,night).multiplyScalar(1-.44*cloud);
-    env.hemi.color.set('#b4d2ff');
-    env.hemi.groundColor.set('#bb9478');
-    env.hemi.intensity=(1-night*.81)*.86;
-    scene.environmentIntensity=night?.08:.33;
-    if(night && moonBay){
-      env.hemi.intensity=.29;
-      scene.environmentIntensity=.15;
+    if(daySky){
+      if(night && !nightSky)nightSky=afterglow(T,daySky,moonDir,yaw);
+      sky.material.map=night?nightSky:daySky;
     }
-    env.sunDir=sunDir;
-    env.sun.intensity=(night?.63:6.75)*(1-cloud*.69);
+    sky.material.color.copy(white).multiplyScalar(1-.44*cloud);
+    env.hemi.color.set('#bdd4f1');
+    env.hemi.groundColor.set('#cfac8b');
+    if(reflection){
+      if(scene.environment!==reflection)prior=scene.environment;
+      scene.environment=reflection;
+      scene.environmentRotation.set(0,yaw,0);
+    }
+    env.hemi.intensity=night?.145:reflection?.21:.62;
+    scene.environmentIntensity=night?.085:reflection?.552:.45;
+    env.sunDir=night?moonDir:sunDir;
+    env.sun.intensity=(night?.52:6.9)*(1-cloud*.69);
     env.sun.color.copy(sunColor).lerp(moonColor,night);
-    env.sun.shadow.radius=1.6;
+    env.sun.shadow.radius=2.1;
     shadow(t);
     if(recording)env.sun.shadow.needsUpdate=true;
-    env.renderer.toneMappingExposure=1;
-    scene.fog.near=5;
-    scene.fog.far=409-cloud*110;
+    env.renderer.toneMappingExposure=night?1.21:1.09;
+    scene.fog.near=3;
+    scene.fog.far=443-cloud*126;
     scene.fog.color.copy(mist).lerp(nightFog,night);
     tide.water.position.y=env.cityTime?.tideM||0;
     for(const {waterline,start,scale} of hulls)waterline((datum+tide.water.position.y-start)/scale);
     tide.t.value=t;
-    tide.illuminate(env.sun.intensity,env.sun.color);
+    tide.interact(camera.position,t);
+    tide.illuminate(env.sun.intensity,env.sun.color,env.sunDir);
     for(const item of reactions)item.react(item.workId,signals,t);
     updateLights(t,night);
+    reflectLamps(night);
   }
   function dispose(){
     controller.abort();
+    goods.dispose();
+    restoreLamps();
+    for(const probe of probes)probe.map.dispose();
+    if(scene.environment===reflection)scene.environment=prior;
+    scene.environmentRotation.copy(rotation);
+    reflection?.dispose();
     if(env.passageStage===passageStage)delete env.passageStage;
     if(blank)blank.visible=true;
     playMode.walkDeck(null);
     camera.fov=prevFov;camera.updateProjectionMatrix();
     scene.remove(sky,root,...bulbs);
+    for(const bulb of bulbs)bulb.dispose();
     tide.dispose();
     banks?.dispose();
     shorelines.delete(runtime);
     ranges.traverse(o=>{o.geometry?.dispose();o.material?.dispose()});
-    sky.material.map?.dispose();sky.material.dispose();sky.geometry.dispose();
+    nightSky?.dispose();daySky?.dispose();sky.material.dispose();sky.geometry.dispose();
     env.sky.dome.visible=true;
     env.sun.shadow.autoUpdate=true;
     env.apply(env.lastEnv);
   }
-  const look={preset:'cool',saturation:.993,contrast:1.014,vignette:.214};
+  const look={preset:'natural',saturation:.926,contrast:1.016,vignette:.265,coastal:true};
   return {tick,refresh,dispose,anchor,tier,ready,look};
 }
 

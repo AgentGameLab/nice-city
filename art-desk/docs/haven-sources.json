@@ -188,6 +188,216 @@
       "source": "https://polyhaven.com/a/kloofendal_28d_misty_puresky",
       "origin": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_28d_misty_puresky_2k.hdr",
       "sha256": "7adde668fb821069a05e4dcaf09c08ebf2de6503bdd99fd5bdf7bcfddff4236a"
+    },
+    {
+      "file": "rock_face_01.glb",
+      "source": "https://polyhaven.com/a/rock_face_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/rock_face_01/rock_face_01_1k.gltf",
+      "sha256": "2995bba52b71e1bd42930a5f2705bfeb7d064b92154249bc119cd8690de02a7d",
+      "conversion": "Blender 5.1 decimate retaining UV and smooth normals, GLB geometry only",
+      "sourceBuffer": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/rock_face_01/rock_face_01.bin",
+      "sourceBufferSha256": "873eac0319333e92bc96ddeedf8ebf69dc3c68ff1dfe32d8c14ddc165cdb20ac"
+    },
+    {
+      "file": "rock_face_01_diff_1k.jpg",
+      "source": "https://polyhaven.com/a/rock_face_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/rock_face_01/rock_face_01_diff_1k.jpg",
+      "sha256": "41bd26ed2db1332b1ebb4b1326fd8af4d21f0f0eb57b8ea385033115c722cfdb"
+    },
+    {
+      "file": "rock_face_01_nor_gl_1k.jpg",
+      "source": "https://polyhaven.com/a/rock_face_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/rock_face_01/rock_face_01_nor_gl_1k.jpg",
+      "sha256": "9a9d85b9a01f4e24fc9ceec8baf96c019f552bca69591ff544c7a725e28b1d97"
+    },
+    {
+      "file": "rock_face_01_arm_1k.jpg",
+      "source": "https://polyhaven.com/a/rock_face_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/rock_face_01/rock_face_01_arm_1k.jpg",
+      "sha256": "59128c79d207a50a69a38002986135ade3b19642d26158cec141eca41578c9ca"
+    },
+    {
+      "file": "mountainside.glb",
+      "source": "https://polyhaven.com/a/mountainside",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/mountainside/mountainside_1k.gltf",
+      "sha256": "a868cdf0192f357e81436182ac3ed6a9dd17c966f3a4a5c19f82d27ecde20656",
+      "conversion": "Blender 5.1 decimate retaining UV and smooth normals, GLB geometry only",
+      "sourceBuffer": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/mountainside/mountainside.bin",
+      "sourceBufferSha256": "08e4ca60e050045de8224d12d23af84f9406bc558943038114d81e184158d953"
+    },
+    {
+      "file": "mountainside_diff_1k.jpg",
+      "source": "https://polyhaven.com/a/mountainside",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/mountainside/mountainside_diff_1k.jpg",
+      "sha256": "e4613465418060de6b5f536820d04e0e945a88d87168f3fa4ce9da662ebc1696"
+    },
+    {
+      "file": "mountainside_nor_gl_1k.jpg",
+      "source": "https://polyhaven.com/a/mountainside",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/mountainside/mountainside_nor_gl_1k.jpg",
+      "sha256": "1eec8a8f32a2e61fb3ca431ddb1f364ea49cfead59369da3e7466cf7ddcb49e9"
+    },
+    {
+      "file": "mountainside_arm_1k.jpg",
+      "source": "https://polyhaven.com/a/mountainside",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/mountainside/mountainside_arm_1k.jpg",
+      "sha256": "8e81fdefb8c3a64e763d266c3c4025cc4c04287b81f250dc777025a64caf5f75"
+    },
+    {
+      "file": "patina-diff.jpg",
+      "source": "https://polyhaven.com/a/green_metal_rust",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_diff_1k.jpg",
+      "sha256": "4509ab0cb1cf6bf9b9f970450a41f83ebd9bff178006deae568ff34b404856fc"
+    },
+    {
+      "file": "patina-nor_gl.jpg",
+      "source": "https://polyhaven.com/a/green_metal_rust",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_nor_gl_1k.jpg",
+      "sha256": "8ecb28b0ea4026b740ce492e3f606f61a76bdce1f78cb2e29287bf9a56c54a80"
+    },
+    {
+      "file": "patina-rough.jpg",
+      "source": "https://polyhaven.com/a/green_metal_rust",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_rough_1k.jpg",
+      "sha256": "f214f22608dd75aa3e7b4da8bffac97c344cbacbc50f49ba0beb0236701a622c"
+    },
+    {
+      "file": "moss-diff.jpg",
+      "source": "https://polyhaven.com/a/mossy_cobblestone",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/mossy_cobblestone/mossy_cobblestone_diff_1k.jpg",
+      "sha256": "105d6209ff99952ca316e814eebf06c1c3cb244da62184137a97e29aee74b7d7"
+    },
+    {
+      "file": "moss-nor_gl.jpg",
+      "source": "https://polyhaven.com/a/mossy_cobblestone",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/mossy_cobblestone/mossy_cobblestone_nor_gl_1k.jpg",
+      "sha256": "32a128c921cf0311798ebb6c6a766db900a10419233c87cc52f8d226b2aa4cc0"
+    },
+    {
+      "file": "moss-rough.jpg",
+      "source": "https://polyhaven.com/a/mossy_cobblestone",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/mossy_cobblestone/mossy_cobblestone_rough_1k.jpg",
+      "sha256": "d94a7085a300e9dda0725ca935e03fdb2f9f152c6f443ee02f695b3a64287cd6"
+    },
+    {
+      "file": "moss-height.jpg",
+      "source": "https://polyhaven.com/a/mossy_cobblestone",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/mossy_cobblestone/mossy_cobblestone_disp_1k.jpg",
+      "sha256": "263895ce6f099d1ccaf557e9ca1c443c8e49600a7e0ee8bbfa992a3363bee828"
+    },
+    {
+      "file": "cobble-height.jpg",
+      "source": "https://polyhaven.com/a/cobblestone_floor_08",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cobblestone_floor_08/cobblestone_floor_08_disp_1k.jpg",
+      "sha256": "e4784546b938190e7b6c045edad42226c39015cb4546a6d0023292e73148bf4a"
+    },
+    {
+      "file": "wine_barrel_01.glb",
+      "source": "https://polyhaven.com/a/wine_barrel_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/wine_barrel_01/wine_barrel_01_1k.gltf",
+      "sha256": "0e19fbac55bc47e7289da32247d53a6e45acb958799c1d78d4416c163c54a619",
+      "conversion": "Blender 5.1, join components, collapse edges with UVs preserved, GLB geometry only",
+      "sourceBuffer": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/wine_barrel_01/wine_barrel_01.bin",
+      "sourceBufferSha256": "d827c31afed824b923ea9168462c93ab3ad3a88c4a68b155bd35efb1a02cbf00"
+    },
+    {
+      "file": "wine_barrel_01_diff_1k.jpg",
+      "source": "https://polyhaven.com/a/wine_barrel_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wine_barrel_01/wine_barrel_01_diff_1k.jpg",
+      "sha256": "6bea25b4fadda0636b6b7e46e0cc15153eda21ef62c823d5ee2e06a5a7589214"
+    },
+    {
+      "file": "wine_barrel_01_nor_gl_1k.jpg",
+      "source": "https://polyhaven.com/a/wine_barrel_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wine_barrel_01/wine_barrel_01_nor_gl_1k.jpg",
+      "sha256": "86cdb0729b44d1687c75d895e6d0ef650f7580d70f3bcb52bce6fedc5fd79b6f"
+    },
+    {
+      "file": "wine_barrel_01_arm_1k.jpg",
+      "source": "https://polyhaven.com/a/wine_barrel_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wine_barrel_01/wine_barrel_01_arm_1k.jpg",
+      "sha256": "be658e1389dbe8669e847b8fc7df8affdce46d6582f01ac701555b6446a40b9d"
+    },
+    {
+      "file": "wooden_crate_02.glb",
+      "source": "https://polyhaven.com/a/wooden_crate_02",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/wooden_crate_02/wooden_crate_02_1k.gltf",
+      "sha256": "48085228238562b19a0475d37fbde90e66784b58555f7d67c3c5089fb6feff20",
+      "conversion": "Blender 5.1, join components, collapse edges with UVs preserved, GLB geometry only",
+      "sourceBuffer": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/wooden_crate_02/wooden_crate_02.bin",
+      "sourceBufferSha256": "e68e272641f704e5241e4108894f0b97363d511944db8b991a48787d0160ea5e"
+    },
+    {
+      "file": "wooden_crate_02_diff_1k.jpg",
+      "source": "https://polyhaven.com/a/wooden_crate_02",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wooden_crate_02/wooden_crate_02_diff_1k.jpg",
+      "sha256": "a6e57123110d2899af9493c22b1918174f1c96c707e7126ac67738d98ee10c07"
+    },
+    {
+      "file": "wooden_crate_02_nor_gl_1k.jpg",
+      "source": "https://polyhaven.com/a/wooden_crate_02",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wooden_crate_02/wooden_crate_02_nor_gl_1k.jpg",
+      "sha256": "59342f730c9f336950f796ef5e4c3b8c794ce5adbd54d98a2ecb679a7e4ae5e8"
+    },
+    {
+      "file": "wooden_crate_02_arm_1k.jpg",
+      "source": "https://polyhaven.com/a/wooden_crate_02",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wooden_crate_02/wooden_crate_02_arm_1k.jpg",
+      "sha256": "a76af97005a66fe8c7cdcabf20174f06813e6a6d5cd9502157c93a57f3c89d5a"
+    },
+    {
+      "file": "antique_ceramic_vase_01.glb",
+      "source": "https://polyhaven.com/a/antique_ceramic_vase_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/antique_ceramic_vase_01/antique_ceramic_vase_01_1k.gltf",
+      "sha256": "8ed6e2f2b8e99a3b0e924109f9975bfe43840a9857c45e7f4a55acee557b12b9",
+      "conversion": "Blender 5.1, join components, collapse edges with UVs preserved, GLB geometry only",
+      "sourceBuffer": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/antique_ceramic_vase_01/antique_ceramic_vase_01.bin",
+      "sourceBufferSha256": "ff3224b67b0a20e5033e651c405382fbfcc26ceb034f8dc59065ea0e0b6b708e"
+    },
+    {
+      "file": "antique_ceramic_vase_01_diff_1k.jpg",
+      "source": "https://polyhaven.com/a/antique_ceramic_vase_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/antique_ceramic_vase_01/antique_ceramic_vase_01_diff_1k.jpg",
+      "sha256": "8ee51247bf13d76d3d4da3b99ca7d58bc9b14476250800d98385718887dd58de"
+    },
+    {
+      "file": "antique_ceramic_vase_01_nor_gl_1k.jpg",
+      "source": "https://polyhaven.com/a/antique_ceramic_vase_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/antique_ceramic_vase_01/antique_ceramic_vase_01_nor_gl_1k.jpg",
+      "sha256": "98cf0dceb4a95b73f41cb63f26ad6c26cf84ff6ff642bd216f4ce5343cb66cf7"
+    },
+    {
+      "file": "antique_ceramic_vase_01_arm_1k.jpg",
+      "source": "https://polyhaven.com/a/antique_ceramic_vase_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/antique_ceramic_vase_01/antique_ceramic_vase_01_arm_1k.jpg",
+      "sha256": "d4315346ead607ee6dada9e8e3710c0d804f47942056a2548e083133c0f8b5ce"
+    },
+    {
+      "file": "brass_vase_01.glb",
+      "source": "https://polyhaven.com/a/brass_vase_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/brass_vase_01/brass_vase_01_1k.gltf",
+      "sha256": "a66cefcc62ba0f80e25d6fcc51d18fb17d7ccabf1b0838c02ea51dfca22a651d",
+      "conversion": "Blender 5.1, join components, collapse edges with UVs preserved, GLB geometry only",
+      "sourceBuffer": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/brass_vase_01/brass_vase_01.bin",
+      "sourceBufferSha256": "acc32719ee7c42c5b5fd07507a3dd7779e95445754759876bdbc133cebefa8ff"
+    },
+    {
+      "file": "brass_vase_01_diff_1k.jpg",
+      "source": "https://polyhaven.com/a/brass_vase_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/brass_vase_01/brass_vase_01_diff_1k.jpg",
+      "sha256": "346bb95aeb7aaac89ff368c050e511f2e444d7636d1e135f8433a012423474dd"
+    },
+    {
+      "file": "brass_vase_01_nor_gl_1k.jpg",
+      "source": "https://polyhaven.com/a/brass_vase_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/brass_vase_01/brass_vase_01_nor_gl_1k.jpg",
+      "sha256": "dac5267183a708234e2640f89cde45df76c3927bbd5d2b280cb61fd7a4bd63ea"
+    },
+    {
+      "file": "brass_vase_01_arm_1k.jpg",
+      "source": "https://polyhaven.com/a/brass_vase_01",
+      "origin": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/brass_vase_01/brass_vase_01_arm_1k.jpg",
+      "sha256": "b17e947af6e5d2b1f62a3e4953f075ddd6a48f1c11596811fb55ff6b3aab2855"
     }
   ]
 }

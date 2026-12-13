@@ -1,8 +1,9 @@
 import { workshopMesh, BOTH, TAU } from './architecture-mesh.js';
 import { dressQuay } from './foreshore.js';
+import { pavingRelief } from './surfaces.js';
 
 const iron = '#58483b', gilt = '#cb9858', bronze = '#806242';
-const glass = [3.14,1.38,.38];
+const glass = [2.65,1.06,.33];
 export function bridgeHeight(z) {return 4 + .82*(1-z*z/64);}
 
 // The same brushed alloy on the lamps, instrument and resonator. Use
@@ -43,7 +44,11 @@ export function burnish(T,mesh) {
   const {position,uv}=mesh.geometry.attributes;
   for(let i=0;i<position.count;i++){
     const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
-    uv.setXY(i,1.84*x+1.13*z+.29*y,2.3*y-.84*z+.1*x);
+    // Rolled brass has polishing arcs as well as oxide. Break the
+    // repeated diagonal scratches on neighbouring pipes and ferrules.
+    const run=.19*Math.sin(5.13*x+2.806*z)+.13*Math.cos(7*z-1.21*y);
+    const twist=.16*Math.cos(5.8*x+z+1.9*y)+.21*Math.sin(x*2.23-3.64*z);
+    uv.setXY(i,1.84*x+1.13*z+.29*y+run,2.3*y-.84*z+.1*x+twist);
   }
   Object.assign(mesh.material,finishes.get(T),{metalness:.86,roughness:.59,bumpScale:.00064,envMapIntensity:1.18});
 }
@@ -51,7 +56,7 @@ export function burnish(T,mesh) {
 function lamp(m,x,y,z,k=1) {
   const {turn,beam,lights}=m;
   m.at(x,y,z,0,()=>{
-    const ring=(slot,shade,points,cap=true)=>turn(slot,shade,0,0,0,points.map(([y,r,a])=>[k*y,k*r,a]),8,Math.PI/8,cap);
+    const ring=(slot,shade,points,cap=true)=>turn(slot,shade,0,0,0,points.map(([y,r,a])=>[k*y,k*r,a]),16,Math.PI/8,cap);
     ring('brass',iron,[[0,.24],[.08,.24],[.12,.16],[.19,.11],[1.04,.069],[1.09,.113],[1.22,.12],[1.32,.265],[1.36,.265]]);
     ring('brass',gilt,[[.36,.105],[.41,.108],[.425,.076]]);
     ring('lit',glass,[[1.365,.102,.17],[1.49,.116,.49],[1.567,.121,1.63],
@@ -66,8 +71,77 @@ function lamp(m,x,y,z,k=1) {
       const p=r=>Math.cos(i*TAU/6)*r*k,q=r=>Math.sin(i*TAU/6)*r*k;
       beam('brass',iron,[p(.18),1.33*k,q(.18)],[p(.256),1.85*k,q(.256)],.029*k);
     }
-    lights.push({x,y:y+1.56*k,z,color:'#ffae61',intensity:4.1,distance:4.45});
+    lights.push({x,y:y+1.56*k,z,color:'#ffae61',intensity:4.1,distance:4.45,dayGain:.04});
   });
+}
+
+// Turned limestone over a short bed joint. Worn spots at the widest
+// shoulder affect the silhouette and shading but leave the bed seated.
+function finial(m,x,y,z) {
+  const {rand,turn,face,curvedFace}=m;
+  const phase=rand(0,TAU), stone=rand(.81,1.07), high=rand(.915,1.053);
+  turn('grit',stone,x,y,z,[[0,.201,.42],[.031,.201],[.047,.171],[.074,.156],[.083,.168]],21,phase,false);
+  const section=[[.079,.138],[.108,.12],[.133,.121],[.166,.141],[.207,.153],
+    [.248,.153],[.291,.142],[.324,.118],[.35,.086],[.367,.046],[.372,.013]];
+  const count=34;
+  const sample=(i,j)=>{
+    const a=phase+TAU*(j%count)/count, c=Math.cos(a), s=Math.sin(a);
+    const [h,r]=section[i], [p,u]=section[Math.max(0,i-1)], [q,v]=section[Math.min(i+1,section.length-1)];
+    const stain=Math.max(0,.61*Math.cos(3*a+.279*i)+.39*Math.sin(7*a+1.51*i));
+    const gouge=i>0&&i<9 ? .007*Math.max(0,stain-.53)+.0008*(1+Math.cos(5*a+i*.61)) : 0;
+    const radius=r-gouge, chip=Math.max(.42,1-39*gouge);
+    const dx=(q-p)*high,dy=u-v,n=Math.hypot(dx,dy);
+    const moss=Math.max(0,(5-i)/5)*stain;
+    return {
+      p:[x+c*radius,y+h*high,z+s*radius],
+      n:[dx*c/n,dy/n,dx*s/n],
+      tint:[(1-.72*moss)*chip,(1-.48*moss)*chip,(1-.83*moss)*chip],
+    };
+  };
+  for(let j=0;j<count;j++){
+    for(let i=0;i<section.length-1;i++){
+      const q=[sample(i,j),sample(i+1,j),sample(i+1,j+1),sample(i,j+1)];
+      curvedFace('grit',stone,q.map(k=>k.p),q.map(k=>k.n),q.map(k=>k.tint),
+        (_,k)=>[phase+(j+(k>1?1:0))*.036,phase+(i+(k===1||k===2?1:0))*.044]);
+    }
+    face('grit',stone,[sample(10,j).p,[x,y+.373*high,z],sample(10,j+1).p]);
+  }
+}
+
+// Uneven setts, with dressed faces above a continuous mortar bed. Centre
+// heights stay within 12 mm of the analytic walk surface used by the client.
+function setts(m) {
+  const rows=43;
+  for(let j=0;j<rows;j++){
+    const lo=j*16/rows-8, hi=(j+1)*16/rows-8;
+    const count=10+j%2;
+    const edge=i=>{
+      if(!i)return -2.204;
+      if(i===count)return 2.204;
+      const shift=j%2?.49:0;
+      return (i-shift)*.441-2.204+.046*Math.sin(i*6.92+j*1.76);
+    };
+    for(let i=0;i<count;i++){
+      const l=edge(i),r=edge(i+1),k=(l+r)*.5;
+      const age=.5+.5*Math.sin(11*k+4.9*lo+.89*Math.cos(j*3.319));
+      const worn=1-.205*Math.cos(k*3.1);
+      const lum=m.rand(.56,.99)*(.96-.176*Math.max(0,Math.abs(k)-1.22));
+      const tone=[lum*(.588+.235*age),lum*(.72+.163*age),lum*(.83+.16*age)];
+      const h=.011+m.rand(-.004,.014)-.006*Math.exp(-k*k*1.54),bed=[],cap=[];
+      for(const [x,z,dx,dz] of [[l,lo,1,1],[l,hi,1,-1],[r,hi,-1,-1],[r,lo,-1,1]]){
+        const chip=m.rand(.006,.027)*worn*(.67+.63*age);
+        const a=x+dx*chip,b=z+dz*chip*(1+.32*Math.cos(k+j*4.73));
+        bed.push([x+dx*.002,bridgeHeight(z)-.013,z+dz*.002]);
+        cap.push([a,bridgeHeight(b)+h-m.rand(0,.009),b]);
+      }
+      const off=m.rand(.1,4);
+      m.face('grit',tone,cap,[.93,.97,1,.94],off,([x,,z])=>[off+x,z+off]);
+      for(let t=0;t<4;t++) {
+        const n=(t+1)%4;
+        m.face('grit',tone,[bed[t],bed[n],cap[n],cap[t]],[.33,.29,.83,.85],off);
+      }
+    }
+  }
 }
 
 export function buildBridge(T,h,surface) {
@@ -84,7 +158,7 @@ export function buildBridge(T,h,surface) {
     for(let k=1;k<borders.length;k++){
       const x=borders[k-1],x2=borders[k];
       const wear=x=>.72+.39*Math.sin((x+2.58)*Math.PI/5.16)+.046*Math.cos(x*6.1+a);
-      face('cobble',1,[ [x,u,a],[x,v,b],[x2,v,b],[x2,u,a] ],
+      face('cobble',.234,[ [x,u-.008,a],[x,v-.008,b],[x2,v-.008,b],[x2,u-.008,a] ],
         [wear(x),wear(x),wear(x2),wear(x2)],0,([x,,z])=>[z*.93,x*.94]);
     }
     at(0,0,0,-Math.PI/2,()=>{
@@ -128,33 +202,12 @@ export function buildBridge(T,h,surface) {
     for(let i=0;i<7;i++){
       const x=side*2.45,z=(i-3)*2.45,y=top(z);
       box('grit',masonry*rand(.75,1.1),x,y+.48,z,.47,.98,.5,.036);
-      box('stone',rand(.7,1),x,y+.158,z,.555,.25,.6,.025);
-      box('ashlar',rand(.79,.93),x,y+.914,z,.53,.113,.55,.02);
+      box('grit',rand(.53,.76),x,y+.158,z,.555,.25,.6,.025);
+      box('grit',rand(.65,.83),x,y+.914,z,.53,.113,.55,.02);
       box('grit',rand(.92,1.21),x,y+1.01,z,.56,.15,.6,rand(.021,.044));
       turn('brass',i%3===0?bronze:iron,x,y+.82,z,[[0,.36],[.045,.36]],4,Math.PI/4);
       if(i===0||i===6) lamp(m,x,y+1.085,z,.79);
-      else {
-        const height=rand(.175,.234), phase=rand(0,TAU);
-        turn('ashlar',rand(.63,.87),x,y+1.084,z,[[0,.206],[.021,.183],[.029,.17]],9,phase);
-        // The stone's weathered crest is chipped independently of the
-        // square bedding block. The narrow lip grows moss on its damp side.
-        const rim=Array.from({length:13},(_,j)=>{
-          const a=phase+j*TAU/13,c=Math.cos(a),s=Math.sin(a);
-          const point=(r,h)=>[x+c*r,y+1.108+h,z+s*r];
-          const chip=rand(0,1)>.84?.045:rand(0,.016);
-          return [point(rand(.148,.17),0),point(.157-chip*.52,height*.34-chip),
-            point(.102-chip,height*.76-chip*.5),point(rand(.028,.057),height-chip*.23)];
-        });
-        rim.forEach((a,j)=>{
-          const b=rim[(j+1)%rim.length];
-          for(let l=0;l<3;l++){
-            const green=l===0&&rand(0,1)>.45;
-            face('grit',green?'#9b9a62':rand(.83,1.06),[a[l],a[l+1],b[l+1],b[l]],
-              [.79,1,1,.79],phase,([u,v,w])=>[u*1.7+w,v*1.3-w]);
-          }
-          face('grit',1.12,[a[3],[x,y+1.11+height,z],b[3]]);
-        });
-      }
+      else finial(m,x,y+1.084,z);
       if(i===6)continue;
       const end=z+2.45;
       for(const dy of [.24,.86]) beam('wood',1.06,[x,y+dy,z],[x,top(end)+dy,end],.138,.131,.018);
@@ -171,6 +224,7 @@ export function buildBridge(T,h,surface) {
       }
     }
   }
+  setts(m);
   const bridge=m.finish();
   burnish(T,bridge.getObjectByName('bridge-brass'));
   return bridge;
@@ -209,12 +263,18 @@ export function buildQuay(T,h,surface) {
         const n=Math.max(1,Math.round(width/.813)),d=width/n;
         for(let j=0;j<n;j++){
           const x=(j+.5)*d-width/2;
-          box('ashlar',rand(.83,1.18),x,3.889,-.246,d-.008,.222,.479,.025);
-          box('stone',rand(.73,.99),x,3.542,-.228,d-.008,.48,.414,.045);
+          const salt=.5+.5*Math.sin(j*1.894+cx*3.04+cz);
+          const coping=rand(.78,1.18);
+          box('ashlar',coping,x,3.889,-.246-.019*salt,d-.008,.222,.479,.018+.022*salt);
+          box('grit',rand(.67,.94),x,3.542,-.228,d-.008,.48,.413+.017*salt,.035+.016*salt);
           const a=x-d*.5,b=x+d*.5,z=-.102,low=rand(1.53,1.78);
           for(const [bottom,top,l,u] of [[.22,low,.16,.29],[low,low+.265,.29,.69],[low+.265,3.35,.69,.84]]){
+            const tone=(k,v)=>{
+              const wet=Math.max(0,.36+.46*Math.sin(k*2.71+cz)+.17*Math.sin(k*6.713+cx));
+              return [v*(1-.52*wet),v*(1-.25*wet),v*(1-.4*wet)];
+            };
             face('stone',rand(.77,1.05),[[a,bottom,z],[b,bottom,z],[b,top,z],[a,top,z]],
-              [l,l,u,u],0,([x,y])=>[x,y]);
+              [tone(a,l),tone(b,l),tone(b,u),tone(a,u)],0,([x,y])=>[x+cx*.61+cz*.53,y]);
           }
           if(j%6===3){
             turn('wood',.56,x,0,-.091,[[.61,.077],[1.47,.086],[2.67,.086],[2.71,.071]],8);
@@ -238,6 +298,7 @@ export function buildQuay(T,h,surface) {
   });
   const growth=dressQuay(T,m,h,surface);
   const result=m.finish();
+  pavingRelief(T,result.getObjectByName('quay-cobble'),h.seed%3!==0);
   if(growth){result.add(growth);result.userData.havenTick=growth.userData.havenTick;}
   return result;
 }
@@ -253,9 +314,23 @@ export function buildRelic(T,h,surface) {
     turn('lit',[.21,1.52,1.5],0,0,0,[[.91,.26],[.925,.26]],24);
     return m.finish();
   }
-  turn('ashlar',1.35,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],12);
-  turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],32);
-  turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],32);
+  turn('ashlar',1.35,0,0,0,[[0,.54],[.11,.54],[.17,.46],[.24,.43],[.29,.31],[.57,.26],[.65,.43],[.74,.47]],48,0,true,true);
+  turn('brass',gilt,0,0,0,[[.74,.48],[.762,.49],[.782,.49],[.796,.459],[.816,.31],[.822,.26]],48);
+  turn('pottery','#324445',0,0,0,[[.819,.27],[.825,.266],[.836,.24]],40);
+  // Both axles bottom out in the central flanged bearing, clear of the
+  // swept rim. The onyx point seats below the moving leaf pivots.
+  turn('brass',bronze,0,0,0,[[.831,.103],[.849,.104],[.866,.055],[.881,.041],
+    [.988,.03],[1.02,.058],[1.033,.074],[1.069,.065],[1.099,.086],
+    [1.148,.095],[1.154,.094],[1.154,.071],[1.04,.012]],20,0,true,true);
+  // The outer race sits on a shouldered collar. The three meridians
+  // emerge from this rotating bronze seat clear of the enamel dial.
+  turn('brass',bronze,0,0,0,[[.852,.054,.42],[.868,.092,.81],[.882,.098,1.12],
+    [.905,.096,.83],[.924,.075,.61],[.937,.041,.86]],22,0,false,true);
+  turn('brass',gilt,0,0,0,[[.947,.038],[.961,.038]],18,0,false);
+  for(let i=0;i<16;i++){
+    const a=i*2.39996323;
+    turn('brass',i%3?gilt:'#64726a',.091*Math.cos(a),1.152,.091*Math.sin(a),[[0,.011],[.014,.009]],5,a);
+  }
   // Scribed scale follows the turned rim. The teeth and minute marks stay
   // on the same moving brass mesh so they remain registered as it rotates.
   for(let i=0;i<60;i++){
@@ -263,18 +338,18 @@ export function buildRelic(T,h,surface) {
     const tick=(r,t)=>[Math.cos(t)*r,.7985+(.459-r)*.134,Math.sin(t)*r];
     const inner=main?.333:.394;
     face('brass',iron,[tick(inner,a-u),tick(inner,a+u),tick(.445,a+u),tick(.445,a-u)]);
-    if(main)beam('brass',i%15?gilt:bronze,[Math.cos(a)*.45,1.36+Math.sin(a)*.45,0],
-      [Math.cos(a)*.502,1.36+Math.sin(a)*.502,0],.011,.027,.003);
+    if(main)beam('brass',i%15?gilt:bronze,[Math.cos(a)*.42,1.395+Math.sin(a)*.42,0],
+      [Math.cos(a)*.473,1.395+Math.sin(a)*.473,0],.011,.027,.003);
   }
   const apex=[0,1.684,0],nadir=[0,1.045,0];
   const v=(i,y,r)=>[r*Math.cos(TAU*i/9),y,r*Math.sin(TAU*i/9)];
   for(let i=0;i<9;i++){
     const a=v(i,1.408,.154),b=v(i+1,1.408,.154),c=v(i+.5,1.292,.137);
     const light=[1,1,1],fall=m.rand(.27,1.05);
-    face('lit',light,[apex,b,a],[.23,fall*1.16,fall*2.05]);
-    face('lit',light,[a,b,c],[1.38,2.7,fall*.8]);
-    face('lit',light,[a,c,v(i-.5,1.292,.137)],[1.86,fall*1.4,.47]);
-    face('lit',light,[c,nadir,v(i-.5,1.292,.137)],[fall*1.83,.23,fall*.64]);
+    face('lit',light,[apex,b,a],[.74,.68+fall*.31,.81+fall*.15]);
+    face('lit',light,[a,b,c],[.82,1,.78+fall*.19]);
+    face('lit',light,[a,c,v(i-.5,1.292,.137)],[.86,.7+fall*.26,.82]);
+    face('lit',light,[c,nadir,v(i-.5,1.292,.137)],[.78+fall*.15,.61,.84+fall*.13]);
   }
   m.lights.push({x:0,y:1.41,z:-.22,color:h.tint,intensity:8.1,distance:4.6});
   const root=m.finish(),gem=root.children.find(c=>c.name==='relic-lit');
@@ -282,21 +357,21 @@ export function buildRelic(T,h,surface) {
   // A cut, transmitting shell with a small inner source. Keep the local
   // light separate from the gem so reflections on the rings stay legible.
   gem.material=new T.MeshPhysicalMaterial({
-    vertexColors:true,roughness:.105,metalness:.04,transmission:.74,
-    thickness:.181,ior:1.54,attenuationDistance:.36,clearcoat:.59,
-    emissiveIntensity:.153,side:T.FrontSide,
+    vertexColors:true,roughness:.064,metalness:0,transmission:.934,
+    thickness:.386,ior:1.58,attenuationDistance:.83,clearcoat:.16,
+    emissiveIntensity:.031,side:T.FrontSide,
   });
-  const heart=new T.Mesh(new T.IcosahedronGeometry(.066),new T.MeshBasicMaterial());
-  heart.scale.y=1.72;
+  const heart=new T.Mesh(new T.IcosahedronGeometry(.021,1),new T.MeshStandardMaterial({metalness:.76,roughness:.246,emissiveIntensity:.25}));
+  heart.scale.set(.91,2.87,1.22);
   root.add(heart);
   const gears=root.children.find(c=>c.name==='relic-brass');
   burnish(T,gears);
   for(let j=0;j<3;j++) {
-    const ring=new T.Mesh(new T.TorusGeometry(.483+j*.047,j===1?.009:.014,6,63),
+    const ring=new T.Mesh(new T.TorusGeometry(.461+j*.027,j===1?.009:.012,7,69),
       new T.MeshStandardMaterial({color:j===1?bronze:gilt,roughness:.285,metalness:.79}));
-    ring.position.y=1.36;
+    ring.position.y=1.395;
     ring.rotation.y=j*TAU/6;
-    ring.rotation.x=(j-1)*.105;
+    ring.rotation.x=(j-1)*.063;
     ring.castShadow=true;
     burnish(T,ring);
     gears.add(ring);
@@ -307,74 +382,123 @@ export function buildRelic(T,h,surface) {
   flower.position.y=1.35;
   root.add(flower);
   const petal=new T.BufferGeometry();
-  const xyz=[],indices=[],rgb=[];
-  for(let i=0;i<21;i++){
-    const theta=i*2.39996323, r=.54-i*.009, k=i/20;
+  const xyz=[],indices=[],rgb=[],pivots=[];
+  for(let i=0;i<16;i++){
+    const theta=i*2.39996323, r=.527-i*.011+.021*Math.sin(i*2.74), k=i/15;
     const x=Math.cos(theta),z=Math.sin(theta);
-    for(let j=0;j<=6;j++){
-      const v=j/6,f=Math.sin(v*Math.PI)**.48;
+    pivots.push({x,z,first:xyz.length,k});
+    for(let back=0;back<2;back++)for(let j=0;j<=6;j++){
+      const v=j/6,f=Math.sin(v*Math.PI)**.56;
       for(let l=0;l<5;l++){
-        const side=(l-2)*f*(.049+.019*v);
-        const y=(.59*k-.29)*v+.143*f+.155*v**4+side*side*2.17+Math.sin(theta)*side*.44;
+        const side=(l-2)*f*(.031+.023*v+.006*Math.cos(i));
+        const y=(.53*k-.31)*v+.134*f+.119*v**4+side*side*4.06+Math.sin(theta+v)*side*.61
+          +.013*f*Math.cos(4*v+i)-back*(.001+.011*f*(1-.17*Math.abs(l-2)));
         const a=xyz.length/3,q=.21+v*.77+.064*Math.cos(i*1.72+l*3.3);
         xyz.push(x*v*r-z*side,y,z*v*r+x*side);
-        rgb.push(q*(l===2?1:.87),q*(.29+.75*v),q*(.55+.49*v));
-        if(l>0&&j>0)indices.push(a-6,a-5,a,a-6,a,a-1);
+        const g=back?.43:.65+.36*Math.sin(2.97*i+v)*Math.cos(l*.45+v);
+        rgb.push(g*q*(l===2?1.41:.94),g*q*(.51+.6*v),g*q*(.51+.5*v));
+        if(l>0&&j>0) {
+          // The first and last rows taper to points.
+          if(j>1)indices.push(a-6,back?a:a-5,back?a-5:a);
+          if(j<6)indices.push(a-6,back?a-1:a,back?a:a-1);
+        }
+        if(back && j>0 && (l===0||l===4)){
+          const b=a-35;
+          if(l===0)indices.push(b-5,b,a,a,a-5,b-5);
+          else indices.push(b-5,a,b,a,b-5,a-5);
+        }
       }
     }
   }
   petal.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
   petal.setAttribute('color',new T.Float32BufferAttribute(rgb,3));
   petal.setIndex(indices);petal.computeVertexNormals();
+  // Each brass leaf hinges at the collar below the jewel. The outer
+  // leaves lead the inner whorl. Length, thickness and colour stay fixed.
+  let lastStroke=-1;
+  function unfurl(stroke){
+    if(Math.abs(lastStroke-stroke)<.0004)return;
+    lastStroke=stroke;
+    const p=petal.attributes.position;
+    for(const {x,z,first,k} of pivots){
+      const eased=T.MathUtils.smoothstep(stroke,.27*k,.69+.31*k);
+      const tilt=(1-eased)*(1.014-.642*k);
+      const c=Math.cos(tilt),s=Math.sin(tilt);
+      for(let j=first;j<first+70*3;j+=3){
+        const u=xyz[j]*x+xyz[j+2]*z, v=xyz[j+1], w=xyz[j+2]*x-xyz[j]*z;
+        const r=.091+(u*c-v*s)*.465;
+        p.setXYZ(j/3,r*x-z*w*.465,(u*s+v*c)*.465,r*z+x*w*.465);
+      }
+    }
+    p.needsUpdate=true;
+    petal.computeVertexNormals();
+    petal.computeBoundingSphere();
+  }
+  unfurl(0);
   const leaves=new T.Mesh(petal,new T.MeshStandardMaterial({
-    vertexColors:true,side:T.DoubleSide,roughness:.46,emissiveIntensity:.26,
+    vertexColors:true,side:T.DoubleSide,roughness:.364,metalness:.35,emissiveIntensity:.052,
   }));
   flower.name='relic-corolla';
   flower.add(leaves);
-  const motes=new T.InstancedMesh(new T.OctahedronGeometry(.0065),new T.MeshBasicMaterial(),43);
+  const motes=new T.InstancedMesh(new T.OctahedronGeometry(.0046),new T.MeshBasicMaterial(),21);
   motes.frustumCulled=false;
   root.add(motes);
   const pose=new T.Object3D();
   const swatches={sun:'#ffad3c',rain:'#74cbff',gold:'#ffc344',blue:'#6c93ff'};
   let growth=0, bloom=false, last=0;
+  const neutral=new T.Color(1,1,1);
   const light=m.lights[0],goal=new T.Color(h.tint),present=goal.clone();
-  gem.material.color.copy(present);
+  const from=goal.clone(),core=goal.clone(),spill=goal.clone();
+  let start=-5,previous=h.tint;
+  const ease=x=>T.MathUtils.smootherstep(x,0,1);
+  gem.material.color.copy(present).lerp(neutral,.47);
   root.userData.react=(workId,signals)=>{
     const stage=Object.keys(swatches).find(key=>signals?.has(workId+'/'+key));
     if(!stage && !signals?.has(workId+'/seed'))return;
     bloom=stage==='gold'||stage==='blue';
-    goal.set(swatches[stage]||h.tint);
+    const tone=swatches[stage]||h.tint;
+    if(previous!==tone){
+      previous=tone;
+      start=last;
+      from.copy(present);
+      goal.set(tone);
+    }
   };
   root.userData.havenTick=t=>{
     const dt=Math.max(0,Math.min(.1,t-last));last=t;
     growth=T.MathUtils.damp(growth,bloom?1:0,3,dt);
-    present.lerp(goal,1-Math.exp(-5*dt));
-    const y=Math.sin(t*1.6)*.044;
-    light.color=present; light.intensity=(8.1-growth*3.4)*(1+.044*Math.sin(t*2.72));
-    gem.position.y=y+growth*.032;
+    // The core warms before light works through the coloured shell.
+    // Keep the housing neutral until there is energy in the glass.
+    const age=t-start;
+    core.copy(from).lerp(goal,ease(age/.73));
+    present.copy(from).lerp(goal,ease((age-.085)/1.29));
+    spill.copy(from).lerp(goal,ease((age-.21)/1.41));
+    const y=.0016*Math.sin(t*1.6);
+    light.color=spill; light.intensity=(3.25-growth*.94)*(1+.044*Math.sin(t*2.72));
+    gem.position.y=y;
     gem.rotation.y=t*.52;
-    gem.material.color.copy(present);
+    gem.material.color.copy(present).lerp(neutral,.47);
     gem.material.emissive.copy(present);
     gem.material.attenuationColor.copy(present);
-    heart.position.y=1.36+gem.position.y;
-    heart.material.color.copy(present).multiplyScalar(2.26+.39*Math.sin(t*2.72));
+    heart.position.y=1.36+y;
+    heart.material.color.copy(core);
+    heart.material.emissive.copy(core).multiplyScalar(.73+.22*Math.sin(t*2.72));
     heart.rotation.y=-gem.rotation.y;
     gears.rotation.y=t*.108+growth*.9;
-    flower.visible=growth>.005;
-    flower.scale.setScalar(growth * .692);
-    flower.rotation.y=-t*.18+growth*1.03;
-    flower.rotation.x=.23*Math.cos(t*.76);
-    flower.position.y=1.35+y;
+    unfurl(growth);
+    flower.rotation.y=gears.rotation.y;
+    flower.position.y=1.157;
     leaves.material.color.copy(present).multiplyScalar(.53);
     leaves.material.emissive.copy(present);
-    motes.material.color.copy(present).multiplyScalar(4.2);
+    motes.material.color.copy(present).multiplyScalar(2.28);
     for(let i=0;i<motes.count;i++){
       const v=(t*(.22+.07*Math.cos(i))+i*.61803)%1;
       const r=.13+.47*(.5+.5*Math.sin(i*24.9+.75*t));
       const a=i*21.33+t*.36+v;
       pose.position.set(r*Math.cos(a),.82+1.15*v,r*Math.sin(a));
       pose.rotation.set(a,i*.41,v*4+i);
-      pose.scale.setScalar(Math.sin(v*Math.PI)*(.68+growth*.61));
+      pose.scale.set(.54+.41*Math.sin(i*3.51),.49+.55*Math.abs(Math.sin(i*4+1)),.61)
+        .multiplyScalar(Math.sin(v*Math.PI)*(.53+growth*.64));
       pose.updateMatrix();
       motes.setMatrixAt(i,pose.matrix);
     }

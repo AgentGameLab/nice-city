@@ -1,10 +1,11 @@
 // Unified WebGPU/WebGL2 RenderPipeline + adaptive shadow/CSM controller (CONTRACT.md §11).
 // Supports Low (direct AgX), Medium (Bloom + FXAA + 2-CSM), and High (GTAO + Bloom + FXAA + 3-CSM + optional look/outline).
 // Guaranteed driver-safe: any post-FX or CSM failure degrades gracefully to direct AgX forward rendering (never black screen).
+import { diffuseReturn } from './diffuse-return.js';
 import * as THREE from 'three/webgpu';
 import {
   pass, renderOutput, uniform, float, vec2, vec3, vec4,
-  mix, clamp, length, smoothstep, screenUV, luminance, abs, max,
+  mix, clamp, length, smoothstep, screenUV, screenCoordinate, interleavedGradientNoise, luminance, abs, max,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
@@ -44,7 +45,7 @@ function resolveLook(look) {
     || Math.abs(con - 1) > 1e-3
     || vig > 1e-3
     || !!outCfg;
-  return { active, saturation: sat, contrast: con, tint: base.tint, vignette: vig, outline: outCfg, toneMapping };
+  return { coastal:look.coastal===true, active, saturation: sat, contrast: con, tint: base.tint, vignette: vig, outline: outCfg, toneMapping };
 }
 
 export function createRenderPipeline(renderer, scene, camera, initialPreset, options = {}) {
@@ -72,6 +73,22 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   const uInvRes = uniform(new THREE.Vector2(1 / 1280, 1 / 720));
   const uOptics = uniform(new THREE.Vector2(0,0));
   let lensEnabled = false;
+  const previousView=new THREE.Matrix4(), frameTransform=uniform(new THREE.Matrix4());
+  const previousEye=new THREE.Vector3(), previousRotation=new THREE.Quaternion();
+  const sensorPhase=uniform(0);
+  let exposed=false;
+  function meterShutter(){
+    camera.updateMatrixWorld();
+    const moved=previousEye.distanceTo(camera.position);
+    const turn=previousRotation.angleTo(camera.quaternion);
+    const m=frameTransform.value;
+    if(!exposed||turn>.12||moved>.36)m.identity();
+    else m.copy(previousView).multiply(camera.matrixWorld).multiply(camera.projectionMatrixInverse);
+    previousView.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    previousEye.copy(camera.position);
+    previousRotation.copy(camera.quaternion);
+    exposed=true;
+  }
 
   // Thin lens on a 24 mm tall sensor. The circle of confusion is measured
   // in viewport heights. Only compile the gather for optical capture.
@@ -83,22 +100,44 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     }
     if(active!==lensEnabled) {
       lensEnabled=active;
+      exposed=false;
       rebuild();
     }
   }
-  function defocus(color,viewZ) {
+  function defocus(color,viewZ,depth) {
     const invDepth = float(1).div(max(.15,viewZ.negate()));
     const coc = clamp(abs(invDepth.sub(uOptics.x)).mul(uOptics.y),0,.006);
     const radius = vec2(uInvRes.x.div(uInvRes.y),1).mul(coc);
-    let sum=color.rgb;
-    // A continuous spiral keeps small unfocused lights round.
-    const samples=24;
+    // Reproject each visible world point during the exposure. A cut
+    // invalidates the previous matrix. No previous colour frame is reused.
+    const xy=screenUV.mul(vec2(2,-2)).add(vec2(-1,1));
+    const projected=frameTransform.mul(vec4(xy,depth.r,1));
+    const shift=projected.xy.div(projected.w.max(.01)).sub(xy).mul(vec2(.5,-.5));
+    const path=shift.mul(float(1).sub(smoothstep(.029,.07,length(shift))));
+    const near=uniform('float').onRenderUpdate(()=>camera.near);
+    let sum=color.rgb,total=float(1);
+    // Decorrelate neighbouring aperture taps. Reusing one spiral for
+    // the whole sensor prints identical displaced copies of backlit
+    // edges into every large blur disc, especially during a pan.
+    // The orientation is fixed on the sensor between exposures.
+    const angle=interleavedGradientNoise(screenCoordinate).mul(2*Math.PI);
+    const axis=vec2(angle.cos(),angle.sin());
+    const tangent=vec2(axis.y.negate(),axis.x);
+    const jitter=interleavedGradientNoise(screenCoordinate.yx.add(15.74));
+    const samples=32;
     for(let i=1;i<=samples;i++){
-      const a=i*2.39996323,r=Math.sqrt(i/samples);
-      const uv=screenUV.add(vec2(Math.cos(a)*r,Math.sin(a)*r).mul(radius));
-      sum=sum.add(color.sample(uv).rgb);
+      const a=i*2.39996323,r=Math.sqrt((i-.5)/samples);
+      const offset=axis.mul(Math.cos(a)*r).add(tangent.mul(Math.sin(a)*r));
+      const shutter=jitter.add((i*13)%samples).div(samples).sub(.5);
+      const uv=screenUV.add(offset.mul(radius)).add(path.mul(shutter.mul(.46)));
+      // Reject foreground samples from the background disc. The coefficient
+      // uses reciprocal eye depth, so a metre does not look like infinity.
+      const z=depth.sample(uv).r.oneMinus().div(near);
+      const keep=smoothstep(.034,.23,z.sub(invDepth)).oneMinus();
+      total=total.add(keep);
+      sum=sum.add(color.sample(uv).rgb.mul(keep));
     }
-    return vec4(sum.div(samples+1),color.a);
+    return vec4(sum.div(total),color.a);
   }
 
   function syncLookUniforms() {
@@ -171,7 +210,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
       const scenePass = needsDepthSample ? pass(scene, camera, { samples: 0 }) : pass(scene, camera);
       ownedPasses.push(scenePass);
       const sceneColor = scenePass.getTextureNode('output');
-      let hdr = lensEnabled && preset.gtao ? defocus(sceneColor,scenePass.getViewZNode()) : sceneColor;
+      let hdr = lensEnabled && preset.gtao ? defocus(sceneColor,scenePass.getViewZNode(),scenePass.getTextureNode('depth')) : sceneColor;
 
       // Grounded feet and furniture at street level. The occluded area
       // keeps a small amount of cool sky fill instead of the warm key.
@@ -180,8 +219,8 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
         const aoPass = ao(sceneDepth, null, camera);
         ownedPasses.push(aoPass);
         aoPass.resolutionScale = preset.tier === 'high' ? 0.65 : 0.5;
-        aoPass.radius.value = 0.46;
-        aoPass.scale.value = 1.47;
+        aoPass.radius.value = currentLook.coastal ? 0.34 : 0.46;
+        aoPass.scale.value = currentLook.coastal ? 1.82 : 1.47;
         aoPass.thickness.value = 0.70;
         const mask = aoPass.getTextureNode();
         const center = mask.r;
@@ -201,13 +240,14 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
           .mul(float(1).sub(smoothstep(9, 33, distance)));
         const aoColorFactor = mix(vec3(1.0), shadowTint, aoWeight);
         hdr = vec4(hdr.rgb.mul(aoColorFactor), hdr.a);
+        if(currentLook.coastal && preset.tier==='high')hdr=diffuseReturn(camera,scenePass,hdr);
       }
 
       // Medium & High tiers: HDR Bloom wired directly into outputNode graph (r186 requirement)
       if (preset.bloom) {
-        const bloomStrength = preset.tier === 'high' ? 0.26 : 0.22;
+        const bloomStrength = currentLook.coastal ? 0.104 : preset.tier === 'high' ? 0.26 : 0.22;
         const bloomRadius = preset.tier === 'high' ? 0.48 : 0.42;
-        const bloomPass = bloom(hdr, bloomStrength, bloomRadius, 0.92);
+        const bloomPass = bloom(hdr, bloomStrength, bloomRadius, currentLook.coastal ? 1.28 : 0.92);
         ownedPasses.push(bloomPass);
         hdr = hdr.add(bloomPass);
       }
@@ -240,7 +280,12 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
         const tonemapped = renderOutput(hdr);
         const antiAlias = fxaa(tonemapped);
         ownedPasses.push(antiAlias.textureNode, antiAlias);
-        rp.outputNode = antiAlias;
+        if(currentLook.coastal && preset.tier==='high'){
+          // Independent sub-code-value noise in the mids and shadow toe.
+          const grain=interleavedGradientNoise(screenCoordinate.add(sensorPhase)).sub(.5);
+          const energy=smoothstep(.32,.96,luminance(antiAlias.rgb)).oneMinus().mul(.011).add(.004);
+          rp.outputNode=vec4(antiAlias.rgb.add(grain.mul(energy)),antiAlias.a);
+        }else rp.outputNode = antiAlias;
       } else {
         rp.outputColorTransform = true;
         rp.outputNode = hdr;
@@ -320,7 +365,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
 
   function setLook(look) {
     const next = resolveLook(look);
-    const needsRebuild = (next.active !== currentLook.active)
+    const needsRebuild = (next.coastal !== currentLook.coastal) || (next.active !== currentLook.active)
       || (!!next.outline !== !!currentLook.outline)
       || (next.toneMapping !== currentLook.toneMapping);
     currentLook = next;
@@ -338,6 +383,8 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   function render() {
     if (pipeline) {
       try {
+        if(lensEnabled)meterShutter();
+        sensorPhase.value=(sensorPhase.value+13.37)%1024;
         pipeline.render();
         return;
       } catch (err) {

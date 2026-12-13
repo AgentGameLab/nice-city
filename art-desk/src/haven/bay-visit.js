@@ -180,7 +180,7 @@ export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,m
   return {
     status:passage.status,owns,intercept,acknowledge,visuals,
     step(dt) {
-      sky?.step(opened && !replayUntil);
+      sky?.step(opened && !replayUntil,dt);
       passage.tick(dt);
       timeout-=dt;
       if(timeout<=0){update();timeout=.1}

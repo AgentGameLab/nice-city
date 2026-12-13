@@ -1,7 +1,9 @@
+export const moonBearing=T=>new T.Vector3(-.203,.444,-1).normalize();
+
 // A distant body with a varying terminator, plus a fixed field of stars.
 // The tide drives its phase. No screen space geometry or camera-facing quads.
 export function moonSky(T,scene,camera,env) {
-  const sphere=new T.SphereGeometry(45,88,64);
+  const sphere=new T.SphereGeometry(12,88,64);
   const n=sphere.attributes.normal;
   const colour=new T.BufferAttribute(new Float32Array(n.count*3),3);
   const stone=new Float32Array(n.count);
@@ -9,7 +11,7 @@ export function moonSky(T,scene,camera,env) {
   const body=new T.Mesh(sphere,new T.MeshBasicMaterial({vertexColors:true,fog:false}));
   body.renderOrder=202;
   const {sin,cos,sqrt}=Math;
-  const light=new T.Vector3(), dir=new T.Vector3(-.203,.444,-1).normalize();
+  const light=new T.Vector3(), dir=moonBearing(T);
   const tangent=new T.Vector3(1,0,-.203).normalize();
   for(let i=0;i<n.count;i++){
     const x=n.getX(i),y=n.getY(i),z=n.getZ(i);
@@ -24,7 +26,7 @@ export function moonSky(T,scene,camera,env) {
   for(let i=0;i<stars.count;i++){
     const y=(i+.5)/stars.count,r=sqrt(1-y*y),a=2.39996323*i;
     dummy.position.set(cos(a)*r,y,sin(a)*r).multiplyScalar(1610);
-    dummy.scale.setScalar(.32+1.36*((i*.61803399)%1)**9);
+    dummy.scale.setScalar(.28+.86*((i*.61803399)%1)**9);
     dummy.updateMatrix();
     stars.setMatrixAt(i,dummy.matrix);
   }
@@ -33,19 +35,21 @@ export function moonSky(T,scene,camera,env) {
   body.position.copy(dir).multiplyScalar(1250);
   scene.add(heavens);
   let phase=-1;
-  function step(opened) {
+  function step(opened,dt=0) {
     heavens.visible=!!env.cityTime?.night;
     if (!heavens.visible) return;
     heavens.position.copy(camera.position);
-    const next=opened?1:Math.round((.46+.26*(env.cityTime.tideM||0)/1.9)*80)/80;
+    const target=opened?1:.46+.26*(env.cityTime.tideM||0)/1.9;
+    const move=Math.max(0,Math.min(.1,dt))*.0135;
+    const next=phase<0?target:phase+T.MathUtils.clamp(target-phase,-move,move);
     if(next===phase)return;
     phase=next;
     const f=2*phase-1;
     light.copy(dir).multiplyScalar(-f).addScaledVector(tangent,sqrt(1-f*f));
     for(let i=0;i<n.count;i++){
       const t=light.x*n.getX(i)+light.y*n.getY(i)+light.z*n.getZ(i);
-      const l=stone[i]*(.025+1.48*sqrt(Math.max(0,t))+.52*Math.min(1,Math.max(0,t*15)));
-      colour.setXYZ(i,l*.81+.012,l*.951+.049,l*1.12+.109);
+      const l=stone[i]*(.012+2.61*sqrt(Math.max(0,t))+.76*Math.min(1,Math.max(0,t*15)));
+      colour.setXYZ(i,l*.81+.254,l*.951+.341,l*1.12+.437);
     }
     colour.needsUpdate=true;
   }

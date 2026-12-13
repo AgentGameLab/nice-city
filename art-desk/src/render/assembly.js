@@ -2,11 +2,55 @@ import { scanned } from '../haven/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
-function surface(T, part, level) {
-  const slices = Math.max(6, Math.round(part.segments * PACK_CAPABILITIES.levels[level]));
-  if (part.form === 'block') return new T.BoxGeometry(...part.size);
+function surface(T, part, level, finish, refinement) {
+  const chosen=refinement?.get(part);
+  const slices = chosen?.sides??Math.max(6, Math.round(part.segments * PACK_CAPABILITIES.levels[level]));
+  if (part.form === 'block') {
+    const box=new T.BoxGeometry(...part.size);
+    if(finish==='wood'||finish==='plank') {
+      const {position,normal,uv}=box.attributes;
+      for(let i=0;i<position.count;i++){
+        const face=Math.abs(normal.getX(i))>.5?0:Math.abs(normal.getY(i))>.5?1:2;
+        const a=(face+1)%3,b=(face+2)%3,swap=part.size[b]>part.size[a];
+        uv.setXY(i,position.getComponent(i,swap?b:a),position.getComponent(i,swap?a:b));
+      }
+    }
+    return box;
+  }
   if (part.form === 'lathe') {
-    return new T.LatheGeometry(part.points.map(v => new T.Vector2(...v)), slices);
+    const points=part.points.map(v=>new T.Vector2(...v));
+    // Centred differences on a monotone run, clamped at a shoulder.
+    // The cut profile stays inside its author-supplied box.
+    if(chosen?.insert){
+      const refined=[];
+      for(let i=0;i<points.length-1;i++){
+        const a=points[i],b=points[i+1];
+        refined.push(a);
+        if(!chosen.insert.has(i))continue;
+        const p=points[i-1]??a,q=points[i+2]??b;
+        const r=(9*(a.x+b.x)-p.x-q.x)/16;
+        refined.push(new T.Vector2(Math.max(Math.min(a.x,b.x),Math.min(Math.max(a.x,b.x),r)),(a.y+b.y)/2));
+      }
+      refined.push(points.at(-1));
+      return new T.LatheGeometry(refined,slices);
+    }
+    // A ring on the axis contributes only one real triangle per sector.
+    // Reinvest those zero-area faces in the curved outline where the
+    // replacement divides exactly. Every submitted LOD keeps its cost.
+    const pairs=2*(points.length-1);
+    const refined=slices*pairs/(pairs-2);
+    if(points.length>2&&slices>=18&&points[0].x===0&&points.at(-1).x===0
+      && Number.isInteger(refined)&&refined<=96) {
+      const g=new T.LatheGeometry(points,refined);
+      const ids=g.index.array, closed=[];
+      for(let i=0;i<ids.length;i+=3){
+        const side=i/3%pairs;
+        if(side!==0&&side!==pairs-1)closed.push(ids[i],ids[i+1],ids[i+2]);
+      }
+      g.setIndex(closed);
+      return g;
+    }
+    return new T.LatheGeometry(points,slices);
   }
   // A ring at every authored control point, no spline overshoot outside the paid proxy.
   const path = part.points.map(v => new T.Vector3(...v));
@@ -44,16 +88,48 @@ function surface(T, part, level) {
   return g;
 }
 
+// Reallocate only within an assembly's prepaid near mesh. One less side
+// on a fine wire pays for a smoother chimney. Copies count at both ends.
+// Distant silhouettes, contact points, LOD billing and proxies stay intact.
+function refineWicks(pack){
+  const chosen=new Map();
+  let credit=0;
+  for(const p of pack.parts){
+    if(p.form!=='rail'||p.radius>.009||p.segments<6)continue;
+    chosen.set(p,{sides:p.segments-1});
+    credit+=2*(p.points.length-1)*p.copies.length;
+  }
+  let spent=0;
+  for(const p of pack.parts){
+    if(p.form!=='lathe'||pack.materials[p.slot].finish!=='wick'||p.points.length<4||
+       p.points.some(([r,h],i)=>r<=0||i>0&&h<=p.points[i-1][1]))continue;
+    const fee=2*p.segments*p.copies.length;
+    const intervals=p.points.slice(1).map(([x,y],i)=>[i,Math.hypot(x-p.points[i][0],y-p.points[i][1])]);
+    const n=Math.min(intervals.length,Math.floor((credit-spent)/fee));
+    if(n<1)continue;
+    const insert=new Set(intervals.sort((a,b)=>b[1]-a[1]).slice(0,n).map(v=>v[0]));
+    chosen.set(p,{insert,sides:p.segments});
+    spent+=fee*n;
+  }
+  return spent?chosen:null;
+}
+
 // Static instances share one draw per material even across different surface types.
 export function bakeLevel(T, pack, level) {
   const groups = new Map();
+  const refinement=level===0?refineWicks(pack):null;
   for (const part of pack.parts) {
     let list = groups.get(part.slot);
     if (!list) groups.set(part.slot, list = []);
-    const template = surface(T, part, level);
+    const template = surface(T, part, level, pack.materials[part.slot].finish,refinement);
     for (const copy of part.copies) {
       const scale = copy.scale ?? 1;
-      list.push(template.clone().scale(scale,scale,scale).rotateY((copy.yaw ?? 0) * Math.PI / 180).translate(...copy.p));
+      const instance=template.clone();
+      if(part.form==='block' && ['wood','plank'].includes(pack.materials[part.slot].finish)){
+        const uv=instance.attributes.uv, [a,b,c]=copy.p;
+        for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*scale+a-.21*c,uv.getY(i)*scale+b+1.71*c);
+      }
+      list.push(instance.scale(scale,scale,scale).rotateY((copy.yaw ?? 0) * Math.PI / 180).translate(...copy.p));
     }
     template.dispose();
   }
@@ -75,17 +151,73 @@ function finishMap(T,finish) {
     for(let j=0;j<128;j++)for(let i=0;i<128;i++){
       const v=j/127,theta=i/128*2*Math.PI;
       const grain=.016*Math.sin(317*theta+j*191)*Math.sin(i*49-j*3);
-      const heat=Math.exp(-((v-.435-.023*Math.cos(theta*3))**2)*13.7);
-      const core=Math.exp(-((v-.386)**2)*75-.95*(1+Math.cos(theta*4)));
-      const g=.087+heat*.64+grain+core*.25;
+      const sway=.021*Math.cos(theta*3)+.024*Math.sin(theta+v*4);
+      const heat=Math.exp(-((v-.393-sway)**2)*7.3);
+      const core=Math.exp(-((v-.386)**2)*59-1.3*(1+Math.cos(theta+v*4)));
+      const patina=.59+.12*Math.cos(theta*3+v)+.14*Math.cos(theta*2-v)+.043*Math.sin(theta*47+v*6);
+      const soot=Math.sin(12*theta+v*1.3+Math.sin(theta*6-v*3))*Math.cos(theta*29+7*v);
+      const g=Math.min(1,Math.max(0,.042+heat*.37*patina+grain+core*.28+.059*soot));
       rgba.set([255*g,255*g**1.28,255*g**1.88,255],(j*128+i)*4);
     }
     diffuser=new T.DataTexture(rgba,128,128);
-    diffuser.magFilter=diffuser.minFilter=T.LinearFilter;
+    diffuser.magFilter=T.LinearFilter;
+    diffuser.minFilter=T.LinearMipmapLinearFilter;
+    diffuser.generateMipmaps=true;
     diffuser.wrapS=T.RepeatWrapping;
     diffuser.needsUpdate=true;
   }
-  return {map:diffuser,emissiveMap:diffuser};
+  return {map:diffuser,emissiveMap:diffuser,bumpMap:diffuser,bumpScale:.00058};
+}
+
+// Ray distance to a warm, upright light inside a turned diffuser. Compute
+// this after object transforms so the hot region follows the view through
+// the shell. Separate rays keep the narrow flame and the broader mantle.
+function lightMantle(T,material,geometry) {
+  if(!T.TSL?.cameraPosition || !T.MeshPhysicalNodeMaterial)return;
+  geometry.computeBoundingBox();
+  const center=geometry.boundingBox.getCenter(new T.Vector3());
+  const size=geometry.boundingBox.getSize(new T.Vector3());
+  if(Math.min(size.x,size.y,size.z)<.001)return;
+  const {positionLocal,modelWorldMatrixInverse,cameraPosition,vec4,vec3,dot,materialEmissive,
+    materialReference,uniform}=T.TSL;
+  if(!modelWorldMatrixInverse)return;
+  const p=positionLocal.sub(vec3(...center.toArray())).div(vec3(...size.toArray()));
+  const eye=modelWorldMatrixInverse.mul(vec4(cameraPosition,1)).xyz;
+  const ray=positionLocal.sub(eye).div(vec3(...size.toArray()));
+  const curl=uniform(0);
+  const kernel=(radius,height,shift,lean)=>{
+    const scale=vec3(radius,height,radius);
+    const o=p.sub(vec3(curl.mul(lean).add(.136),shift,-.151)).div(scale),d=ray.div(scale).normalize();
+    const miss=o.sub(d.mul(dot(o,d).min(0)));
+    return dot(miss,miss).negate().exp();
+  };
+  const warm=kernel(.26,.294,-.024,.012).mul(.26)
+    .add(kernel(.043,.089,-.056,.027).mul(5.2))
+    .add(kernel(.027,.076,.046,.068).mul(2.4));
+  material.userData.mantle=curl;
+  material.emissiveNode=materialEmissive.add(vec3(1,.626,.236).mul(warm)
+    .mul(materialReference('emissiveIntensity','float')));
+  material.clearcoat=.73;
+  material.clearcoatRoughness=.079;
+  material.roughness=.236;
+  material.envMapIntensity=1.53;
+}
+
+// A painted alloy can share the same calibrated finish as its glass.
+// Keep the author's base colour. Use photographed pits as loss of paint,
+// down to a rough brown substrate, rather than a second tint over the model.
+function weatheredMetal(T,m,slot){
+  const scan=scanned(T,'patina');
+  const {materialColor,uv,texture,mix,smoothstep,vec2,vec3,normalMap}=T.TSL;
+  const p=uv().add(vec2(slot*.327,slot*.419));
+  const coat=texture(scan.map,p).rgb;
+  const bare=smoothstep(.002,.062,coat.r.sub(coat.g.mul(.589)));
+  const roughness=texture(scan.roughnessMap,p).g;
+  const wear=coat.g.mul(13.1).add(.15).min(1.52);
+  m.colorNode=mix(materialColor.rgb.mul(wear),vec3(.32,.128,.04).mul(wear),bare);
+  m.metalnessNode=bare.oneMinus().mul(m.metalness);
+  m.roughnessNode=mix(roughness.mul(.74).add(m.roughness*.19),.78,bare);
+  m.normalNode=normalMap(texture(scan.normalMap,p),vec2(.89));
 }
 
 export function buildAssembly(params, T) {
@@ -93,18 +225,27 @@ export function buildAssembly(params, T) {
   if (!result.ok) throw new Error(result.code);
   const group = new T.Group();
   const { pack, size } = params;
+  const lantern=pack.materials.some(m=>m.finish==='wick');
   let current = 2;
   for (const { slot, geometry } of bakeLevel(T, pack, current)) {
     const m = pack.materials[slot];
-    const material = new T.MeshPhysicalMaterial({
+    const painted=lantern && !m.finish && m.metalness>=.55 && T.TSL?.normalMap;
+    const Finish=((painted||m.finish==='wick') && T.MeshPhysicalNodeMaterial)||T.MeshPhysicalMaterial;
+    const material = new Finish({
       ...finishMap(T,m.finish),
       color: m.color, roughness: m.roughness ?? 0.65, metalness: m.metalness ?? 0,
       emissive: m.color, emissiveIntensity: m.emit ?? 0, clearcoat: m.clearcoat ?? 0,
     });
+    if(painted)weatheredMetal(T,material,slot);
+    if(m.finish==='wick' && m.emit>0){
+      material.userData.wickIntensity=m.emit;
+      if(pack.parts.filter(p=>p.slot===slot).reduce((n,p)=>n+p.copies.length,0)===1)
+        lightMantle(T,material,geometry);
+    }
     if(m.finish==='wick' && m.emit>0 && !group.userData.lights){
       geometry.computeBoundingBox();
       const c=geometry.boundingBox.getCenter(new T.Vector3());
-      group.userData.lights=[{x:c.x,y:c.y,z:c.z,color:m.color,intensity:m.emit*.41,distance:2.3}];
+      group.userData.lights=[{x:c.x,y:c.y,z:c.z,color:m.color,intensity:m.emit*.41,dayGain:.06,distance:2.3}];
     }
     const obj = new T.Mesh(geometry, material);
     obj.castShadow = obj.receiveShadow = true;

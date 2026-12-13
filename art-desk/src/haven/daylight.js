@@ -22,6 +22,64 @@ export function readSky(bytes) {
   return {data,width,height};
 }
 
+// Mirror the sphere's longitude into Three's equirectangular convention.
+// Limit the direct solar disc: it is already sampled by the shadowed key.
+export function skyLighting(T,sky) {
+  const w=512,h=256,data=new Uint16Array(w*h*4);
+  const src=sky.image, {toHalfFloat:encode,fromHalfFloat:decode}=T.DataUtils;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const offset=(i+w*j)*4;
+    const k=((w-1-i)*4+2+(j*4+2)*src.width)*4;
+    for(let c=0;c<3;c++)data[offset+c]=encode(Math.min(2.3,decode(src.data[k+c]))*(j>h*.5?.28:1));
+    data[offset+3]=0x3c00;
+  }
+  const t=new T.DataTexture(data,w,h,T.RGBAFormat,T.HalfFloatType);
+  t.mapping=T.EquirectangularReflectionMapping;
+  t.colorSpace=T.LinearSRGBColorSpace;
+  t.flipY=true;
+  t.wrapS=T.RepeatWrapping;
+  t.magFilter=t.minFilter=T.LinearFilter;
+  t.needsUpdate=true;
+  return t;
+}
+
+// Reuse only the measured cloud modulation. A new vertical profile and a
+// lunar aureole replace the solar disc, including in the water reflection.
+export function afterglow(T,day,bearing,yaw) {
+  const w=1024,h=512,data=new Uint16Array(w*h*4);
+  const dir=bearing.clone().applyAxisAngle(new T.Vector3(0,1,0),-yaw);
+  const {toHalfFloat:pack,fromHalfFloat:read}=T.DataUtils;
+  for(let y=0;y<h;y++){
+    const theta=(y+.5)*Math.PI/h;
+    const up=Math.cos(theta),flat=Math.sin(theta);
+    const twilight=.017+.142*Math.exp(-Math.abs(up)*3.82);
+    for(let x=0;x<w;x++){
+      const phi=(x+.5)*2*Math.PI/w;
+      const d=1-(dir.y*up+flat*(dir.z*Math.sin(phi)-dir.x*Math.cos(phi)));
+      const j=(x+y*w)*4;
+      const cloud=read(day.image.data[4*(2*x+2*y*day.image.width)+1]);
+      // The broad aureole is scattered light. Break up its edge with
+      // measured high-cloud variation but retain a small clear core.
+      const column=cloud/(.21+cloud);
+      const veil=Math.sin(16*phi+5*Math.sin(7*theta))+Math.cos(41*theta-7*phi)+
+        .56*Math.sin(109*theta+15*phi+2.41*Math.cos(phi*22));
+      const v=twilight*(.61+.57*column+.034*veil*flat);
+      const scatter=(.41+.78*column+.157*veil*flat);
+      const corona=.047*(.021*scatter/(.027+d)+(.64+.36*scatter)*.065/(.005+14*d));
+      data[j]=pack(.28*v+.62*corona);
+      data[j+1]=pack(.57*v+.83*corona);
+      data[j+2]=pack(v+corona);
+      data[j+3]=0x3c00;
+    }
+  }
+  const t=new T.DataTexture(data,w,h,T.RGBAFormat,T.HalfFloatType);
+  t.colorSpace=T.LinearSRGBColorSpace;
+  t.flipY=true;t.wrapS=T.RepeatWrapping;
+  t.magFilter=t.minFilter=T.LinearFilter;
+  t.needsUpdate=true;
+  return t;
+}
+
 export function skyImage(THREE, bytes, gain) {
   const {data,width,height}=readSky(bytes);
   const pixels=new Uint16Array(data.length);

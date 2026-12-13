@@ -45,16 +45,29 @@ app.whenReady().then(async()=>{
    if(id==='moon_organ'||start<34)await play(player,id,event,t);
  }
  const win=new BrowserWindow({x:-4600,y:28,width:W,height:H,useContentSize:true,show:false,frame:false,webPreferences:{backgroundThrottling:false,contextIsolation:true,nodeIntegration:false,sandbox:true}});
- const wc=win.webContents,js=code=>wc.executeJavaScript(code,true);
- const waitFor=async c=>{const e=Date.now()+45000;while(Date.now()<e){if(await js('!!('+c+')'))return;await sleep(160)}throw Error('wait '+c)};
+ const wc=win.webContents;
+ const bounded=async request=>{
+   let timer;
+   try {
+     return await Promise.race([request,new Promise((_,reject)=>{
+       timer=setTimeout(()=>reject(Error('Renderer response timeout')),90000);
+     })]);
+   } finally {clearTimeout(timer)}
+ };
+ const js=code=>bounded(wc.executeJavaScript(code,true));
+ wc.on('render-process-gone',(_e,details)=>{
+   console.error('FAIL Renderer lost',details.reason);
+   app.exit(1);
+ });
+ const waitFor=async (c,timeout=45000)=>{const e=Date.now()+timeout;while(Date.now()<e){if(await js('!!('+c+')'))return;await sleep(160)}throw Error('wait '+c)};
  const problems=new Set();
- wc.on('console-message',(_e,...args)=>{const m=String(args[0]?.message||args[1]);if(/Uncaught|TypeError|validation error|invalid shader|failed to compile|not loaded|invalid texture|device lost/i.test(m)&&problems.size<5){problems.add(m.slice(0,250));console.log('ERROR',m.slice(0,250))}});
+ wc.on('console-message',(_e,...args)=>{const m=String(args[0]?.message||args[1]);if(/Uncaught|TypeError|validation error|invalid shader|failed to compile|not loaded|invalid texture|device lost|Basin cliffs unavailable|Basin daylight fallback/i.test(m)&&problems.size<5){problems.add(m.slice(0,250));console.log('ERROR',m.slice(0,250))}});
  wc.setWindowOpenHandler(()=>({action:'deny'}));
  wc.session.webRequest.onBeforeRequest((d,cb)=>cb({cancel:/^https?:/.test(d.url)&&!d.url.startsWith(city.origin+'/')}));
  win.setBounds({x:-4600,y:28,width:W,height:H});win.showInactive();
  try{
-   await win.loadURL(city.url.replace('quality=high','quality='+quality));
-   await waitFor("window.artDesk?.basin && artDesk.env.cityTime && !document.getElementById('nc-preloader')?.offsetWidth");
+   await bounded(win.loadURL(city.url.replace('quality=high','quality='+quality)));
+   await waitFor("window.artDesk?.basin && artDesk.env.cityTime && !document.getElementById('nc-preloader')?.offsetWidth",180000);
    await js('artDesk.basin.ready.then(()=>true)');
    await js(`(()=>{const c=document.getElementById('view');c.style.setProperty('width','${W}px','important');c.style.setProperty('height','${H}px','important')})()`);
    await waitFor(`document.querySelector('#view').width===${W}&&document.querySelector('#view').height===${H}`);
@@ -67,9 +80,12 @@ app.whenReady().then(async()=>{
      await sleep(500);
    };
    if(start<34&&end>31)await aim(true);
-   const record=(t,grab,dt=1/24)=>js(`(()=>{const a=artDesk;a.exposeFrame(...${JSON.stringify(at(t))},${dt},3.8);return ${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null})()`);
+   const record=(t,grab,dt=1/24)=>js(`(()=>{const a=artDesk;a.exposeFrame(...${JSON.stringify(at(t))},${dt},${t>=26&&t<36?3.8:t>=8&&t<14?5.1:4.5});return ${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null})()`);
    for(let i=0;i<15;i++)await record(start,false);
    await sleep(450);
+   // A readback drains pending pipeline and reflector compilation. The first
+   // *kept* frame must see exactly the same targets as the next one.
+   for(let j=0;j<3;j++)await record(start,true,0);
    const timelog=[],t0=Date.now();
    const stats=await js('(()=>{const {drawCalls,triangles,backend,viewport,dpr}=artDesk.stats();return {drawCalls,triangles,backend,viewport,dpr}})()');
    for(let i=Math.round(start*fps);i<Math.round(end*fps);i++){

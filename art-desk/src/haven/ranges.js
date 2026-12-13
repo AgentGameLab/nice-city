@@ -26,9 +26,9 @@ const { smoothstep } = T.MathUtils;
 // saddles of the inner islands, revealing a second shore and the alpine divide.
 // Shore and end radii, relief (metres), azimuth samples, rows, tree count.
 const bands = [
-  [88, 169, 37, 624, 29, 4530],
-  [174, 249, 68, 670, 18, 1500],
-  [254, 384, 101, 885, 13, 0],
+  [88, 169, 26, 1088, 27, 6120],
+  [174, 249, 47, 1458, 20, 2380],
+  [254, 384, 96, 2048, 16, 0],
 ];
 
 // A distant tree is a small volume of forked, overlapping branch sprays.
@@ -95,9 +95,75 @@ function needleTexture() {
   return sprays;
 }
 
+// A distant ridge spans several hundred metres. Integrate extinction
+// through the clearer air above the valley instead of fading the entire
+// massif to a single colour at scene.fog.far. The same optical density
+// drives its terrain and trees, including in the reflected camera.
+function mountainAir() {
+  const { uniform, output, mix, smoothstep: smooth, vec4, vec3, positionView,
+    positionWorld, cameraPosition, attribute, diffuseColor } = T.TSL;
+  const fallback = new T.Color('#aac4d8');
+  const fog = uniform(fallback).onRenderUpdate(({scene}) => scene.fog?.color ?? fallback);
+  const reach = uniform(443).onRenderUpdate(({scene}) => scene.fog?.far ?? 443);
+  const column = attribute('hollow','float');
+  const height = smooth(2,79,positionWorld.y.add(cameraPosition.y.mul(.39)));
+  const d = positionView.length().div(reach);
+  const opticalDepth = d.mul(d.mul(.52).add(.61)).mul(
+    mix(1.09,.59,height).add(column.mul(1.33)));
+  const transmission = opticalDepth.negate().exp();
+  const haze = fog.mul(mix(vec3(1.04,1.015,.96),vec3(.79,.91,1.08),height));
+  // Diffuse light scattered back from the surrounding slopes. The valley
+  // floor sees a smaller slice of sky than an exposed headwall.
+  const bounce = diffuseColor.rgb.mul(fog).mul(height.mul(.29).add(.076));
+  return material => {
+    material.fog=false;
+    material.outputNode=vec4(mix(haze,output.rgb.add(bounce),transmission),output.a);
+  };
+}
+
+// Use the circumferential neighbours at roughly 5 m and 14 m. Sampling
+// by metres instead of column count keeps the same gullies at lower LOD.
+// Positive shelter indicates a hollow beneath the local horizon.
+function weatherSlope(positions,colors,hollows,base,count,stride,noise) {
+  const altitude = p => positions[3*p+1];
+  for(let i=0;i<=count;i++)for(let j=0;j<stride;j++){
+    const p=base+i*stride+j, x=positions[3*p],y=altitude(p),z=positions[3*p+2];
+    const scale=count/(TAU*Math.hypot(x,z));
+    const relief = m => {
+      const k=max(1,Math.round(m*scale));
+      const left=base+((i-k+count)%count)*stride+j, right=base+((i+k)%count)*stride+j;
+      return (.5*(altitude(left)+altitude(right))-y)/m;
+    };
+    const hollow = smoothstep(.59*relief(5)+.41*relief(14),-.38,.42);
+    const uphill = j+1<stride ? p+1 : p, downhill = j ? p-1 : p;
+    const pitch = abs(altitude(uphill)-altitude(downhill))/max(.01,
+      Math.hypot(positions[3*uphill]-positions[3*downhill],positions[3*uphill+2]-positions[3*downhill+2]));
+    const ledge = 1-smoothstep(pitch,.84,2.9);
+    const rain = noise(x*.069+18,z*.069);
+    const run = noise(x*.021+32,z*.025-71);
+    const erosion = noise(x*.153+y*.046,z*.167);
+    const mist = 1-smoothstep(y+8*rain,5,58);
+    hollows.push(mist*(.19+.47*hollow+.61*run));
+    const turf = smoothstep(rain+.28*hollow,.41,.91)*ledge*(1-smoothstep(y+14*run,33,58));
+    const shore = .39+.61*smoothstep(y,-.4,5.1);
+    const cracks = .54+.4*rain+.42*erosion;
+    const light = shore*cracks*(1.31-.79*hollow);
+    const clay = smoothstep(run+.4*rain,.59,1.21);
+    const sheltered = hollow*.42 + ledge*.58;
+    // Snow collects in lee gullies and on sloping shelves, with exposed
+    // rock on steeper faces and streaks of scree cutting the lower edge.
+    const melt = y+32*(run-.5)+15*(erosion-.5)+23*(sheltered-.5);
+    const snow = smoothstep(melt,57,85)*(.12+.88*ledge);
+    const rock = light*(1-snow);
+    colors.push(rock*(.198+.069*clay-.126*turf)+.738*snow,
+      rock*(.218+.021*clay-.082*turf)+.803*snow,
+      rock*(.248-.046*clay-.167*turf)+.864*snow);
+  }
+}
+
 function forestBatch(rand) {
-  const pos = [], colors = [], normals = [], uv = [], index = [];
-  function plant(x, y, z, height, shade) {
+  const pos = [], colors = [], normals = [], uv = [], index = [], hollows=[];
+  function plant(x, y, z, height, shade, pocket) {
     const turn = TAU * rand(), radius = height * (.143 + .109 * rand());
     const lean = height * (rand() - .31) * .13;
     const hue = rand(), k = shade * (.77 + .54 * rand());
@@ -120,6 +186,7 @@ function forestBatch(rand) {
         normals.push(side * cos(a) * .8, .6, side * sin(a) * .8,
           side * cos(a) * .6, .8, side * sin(a) * .6);
         uv.push(u, 0, u, 1);
+        hollows.push(pocket,pocket*.93);
       }
       index.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
     }
@@ -130,6 +197,7 @@ function forestBatch(rand) {
     g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
     g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+    g.setAttribute('hollow',new T.Float32BufferAttribute(hollows,1));
     g.setIndex(index);
     const material = new T.MeshLambertNodeMaterial({
       map: needleTexture(), alphaTest: .37, vertexColors: true, side: T.DoubleSide,
@@ -143,14 +211,14 @@ function forestBatch(rand) {
 export function makeRanges(seed, tier) {
   const root = new T.Group(), noise = rockNoise(seed), low = tier === 'low';
   const rand = mulberry32(seed), forest = forestBatch(rand);
-  const pos = [], rgb = [], tex = [], indices = [];
+  const pos = [], rgb = [], tex = [], indices = [], crests = [], hollows = [];
   const bearing = (noise(13, 33) - .5) * .57;
   for (const [band, spec] of bands.entries()) {
     const [inner, outer, relief, segments, rows, quota] = spec;
-    const count = low ? Math.floor(segments * .61) : segments;
+    const count = low ? Math.floor(segments * .33) : segments;
     const steps = low ? Math.ceil(rows * .65) : rows;
     const base = pos.length / 3, stride = steps + 1;
-    const trees = low ? Math.floor(.44 * quota) : quota;
+    const trees = low ? Math.floor(.32 * quota) : quota;
     const wrap = 5 * Math.round((inner + outer) * Math.PI / 5);
     for (let i = 0; i <= count; i++) {
       const a = (i % count) / count * TAU, dx = sin(a), dz = -cos(a);
@@ -160,39 +228,45 @@ export function makeRanges(seed, tier) {
       const main = .64 * arc(3.7, 13) + .36 * arc(7.4, 67);
       const saddle = .204 * (arc(13.4, 84) - .5) + .08 * (arc(31.6, 23) - .5)
         + .049 * (arc(63.9, 115) - .5) + .018 * (arc(141.6, 26) - .5);
-      const crest = .46 + .26 * (arc(6, 163) - .5);
+      const crest = .476 + .204 * (arc(6, 163) - .5) + .041 * (arc(19, 24) - .5);
       const edge = inner + (outer - inner) * arc(3.4, 77) * .16;
       const span = outer - edge;
-      const profile = [.06, .26, .48][band] + .36 * headland + .84 * (main - .33);
+      const shoulder=arc(2.3,174)*.61+arc(4.5,36)*.39;
+      const profile = [.06, .18, .26][band] + .25*headland + .65*(main-.4) + .69*(shoulder-.37);
       let v = 0;
       for (let j = 0; j <= steps; j++) {
         // More samples on the exposed escarpment, but preserve its reverse
         // slope and the completely submerged ends of each cross section.
-        const u = j / steps;
-        const f = u < .74 ? crest * (u / .74) : crest + (1 - crest) * (u - .74) / .26;
+        // Match the two tangents at the summit. The reverse face has fewer
+        // rows, so crowd those rows nearer the crest to avoid a broad
+        // averaged normal that catches sunlight along the entire skyline.
+        const peak = Math.round(steps * .7);
+        const f = j < peak ? crest * (1-(1-j/peak)**1.19)
+          : crest + (1-crest)*((j-peak)/(steps-peak))**1.53;
         const r = edge + span * f, x = dx * r, z = dz * r;
         const s = f < crest ? f / crest : (1 - f) / (1 - crest);
-        const ridge = Math.pow(max(0, s), .77);
+        if (j === peak) crests.push(pos.length/3);
+        const ridge = Math.pow(max(0, s), 1.26) * (1 + .068 * sin(s * Math.PI));
+        // Narrow channels fork and veer down the face. Work in metres in
+        // both axes, so the same angular crease cannot run from the top to
+        // the water and no high-frequency ridge exceeds the sample density.
         const gully = noise(x * .033, z * .041 + 17) - .5;
-        const warp = arc(8.4, 31 + f * .9) * .69 + .21 * f;
-        let erosion = 0, freq = 8.6, weight = .121;
-        for (let k = 0; k < 5; k++) {
-          const n = noise(dx * freq + warp + 51 * band, dz * freq + f * freq * .132 + 28 * k);
-          erosion += weight * (.49 - abs(2 * n - 1));
-          freq *= 2.07;
-          weight *= .54;
-        }
-        const ledge = sin(8 * f * Math.PI + 3 * arc(5, 17)) * (.021 + arc(9, 3) * .017);
-        const spur = saddle * ridge ** 2 + .22 * gully * (1 - ridge ** 2);
-        const y = relief * (ridge * max(.024, profile + spur) + (erosion + ledge) * sqrt(ridge)) - 4;
-        const moisture = noise(x * .069 + 18, z * .069);
-        const scree = .31 + .83 * moisture + .19 * arc(47, 41);
-        const wet = .4 + .6 * smoothstep(y, -.4, 5.1);
-        const turf = smoothstep(moisture + erosion, .38, .85) * (1 - smoothstep(y, 29, 56));
-        const snow = smoothstep(y - erosion * 164 + moisture * 29 + 19 * gully, 79, 114);
-        const shade = wet * scree * (.85 + 1.3 * erosion);
-        rgb.push(shade * (.68 - .42 * turf) + 3.42 * snow,
-          shade * (.86 - .19 * turf) + 4.08 * snow, shade * (1.05 - .63 * turf) + 4.57 * snow);
+        const run = arc(7.4, 32) - .5;
+        const shift = (f-crest)*(9*run+8*gully);
+        const px=x+dz*shift, pz=z-dx*shift;
+        const flute = noise(px*.068+73,pz*.059-11)-.5;
+        const fan = noise(px*.177+27,pz*.181-63)-.5;
+        const ridgelet = 1-abs(2*noise(dx*21+f*run*2,dz*21+51*band+f*gully*2)-1);
+        const incision = -.032*ridgelet**3 + .009 + .035*flute + .025*fan;
+        const ledge = sin(7*f*Math.PI+3.4*arc(5,17)+gully)*(.002+.008*arc(9,3));
+        // The incoming folds cross the coast obliquely. Sampling the
+        // divide along meridians alone leaves vertical ribs when viewed
+        // from the basin. Use metres in the plane of the massif instead.
+        const foldX=x+.68*z+12*gully,foldZ=z-.37*x+6*flute;
+        const fold=(scale,offset)=>.5-abs(noise(foldX*scale+offset,foldZ*scale)-.5)*2;
+        const bluff=.334*fold(.014,3)+.158*fold(.039,83)+.046*fold(.093,12);
+        const spur=saddle*ridge**5*.55+.21*gully*(1-ridge**2)+bluff;
+        const y=relief*(ridge*max(.024,profile+spur)+(incision+ledge)*sqrt(ridge))-4;
         if (j) v += Math.hypot(y - pos.at(-2), x - pos.at(-3), z - pos.at(-1));
         tex.push(wrap * i / count + 2.1 * arc(11, f * 4), v + 2.6 * arc(9, f * 3));
         pos.push(x, y, z);
@@ -202,6 +276,9 @@ export function makeRanges(seed, tier) {
         }
       }
     }
+
+    drain(pos,base,count,stride);
+    weatherSlope(pos,rgb,hollows,base,count,stride,noise);
 
     // Sample the actual triangles, not a second height function: larger
     // branches stay attached even as the low-detail tessellation changes.
@@ -214,15 +291,17 @@ export function makeRanges(seed, tier) {
       const t = sqrt(rand()), k = rand() * t;
       const point = axis => pos[a + axis] * (1 - t) + pos[b + axis] * k + pos[c + axis] * (t - k);
       const y = point(1);
-      if (y < .5 || y > 42) continue;
+      if (y < .5 || y > 53) continue;
       const x = point(0), z = point(2);
       const grove = noise(x * .068, z * .068) * .65 + noise(x * .17, z * .17) * .35;
       const run = Math.hypot(pos[b] - pos[c], pos[b + 2] - pos[c + 2]);
       const slope = abs(pos[b + 1] - pos[c + 1]) / run;
-      if (slope > 1.96 || grove < .26 + rand() * .26 + slope * .084) continue;
+      const pocket=hollows[a/3]*(1-t)+hollows[b/3]*k+hollows[c/3]*(t-k);
+      if (slope > 1.71 || grove+.083*pocket < .33 + rand() * .25 + slope * .095) continue;
       const shelter = noise(x * .037 - 13, z * .039 + 9) * (1 - smoothstep(y, 21, 42));
-      const height = (1.37 + 3.63 * rand()) * (.61 + .54 * grove + .53 * shelter);
-      forest.plant(x, y - height * .17, z, height, .59 + .73 * grove + .13 * shelter);
+      const height = (1.18 + 3.88 * rand()) * (.47 + .51 * grove + .55 * shelter)
+        * (1 - smoothstep(y, 24, 56) * .69);
+      forest.plant(x, y - height * .17, z, height, .59 + .73 * grove + .13 * shelter,pocket);
       planted++;
     }
   }
@@ -230,8 +309,18 @@ export function makeRanges(seed, tier) {
   geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('color', new T.Float32BufferAttribute(rgb, 3));
   geometry.setAttribute('uv', new T.Float32BufferAttribute(tex, 2));
+  geometry.setAttribute('hollow',new T.Float32BufferAttribute(hollows,1));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  // Long triangles on the far side of a divide must not turn the
+  // inward-facing ridge into a sunlit stripe. Match its visible shoulder.
+  const normal = geometry.attributes.normal;
+  const n = new T.Vector3(), shoulder = new T.Vector3();
+  for (const k of crests) {
+    shoulder.fromBufferAttribute(normal,k-1);
+    n.fromBufferAttribute(normal,k).lerp(shoulder,.79).normalize();
+    normal.setXYZ(k,n.x,n.y,n.z);
+  }
   // Keep the measured rock texture at the waterline. Resolve the alpine
   // terrain into larger exposed faces and snow fields above the tree line.
   const stone = scanned(T, 'rock');
@@ -242,13 +331,149 @@ export function makeRanges(seed, tier) {
   const { mix, smoothstep: smooth, materialColor, materialNormal, materialRoughness,
     normalViewGeometry, positionLocal, vec3, uv, texture } = T.TSL;
   const distance = smooth(96, 296, positionLocal.xz.length());
-  const outcrop = texture(stone.map, uv().yx.mul(.032).add(positionLocal.xz.mul(.017))).rgb;
-  const albedo = mix(materialColor.rgb, outcrop, .42);
-  const lowMist = smooth(5, 74, positionLocal.y).oneMinus();
-  const haze = distance.mul(lowMist.mul(.24).add(.38));
-  material.colorNode = mix(albedo, vec3(.162, .199, .247), haze);
-  material.normalNode = mix(materialNormal, normalViewGeometry, distance.mul(.64).add(.13)).normalize();
+  // Preserve measured grain and a second oblique layer at outcrop scale.
+  // The elevation tint is a reflectance. Modulate around unity instead of
+  // multiplying it by another near-black reflectance in deep shade.
+  const slopeUV=uv().yx.mul(.031).add(positionLocal.xz.mul(.043));
+  const stratum=texture(stone.map,slopeUV).g;
+  const breaks=texture(stone.map,uv().mul(.089).add(slopeUV.yx)).g;
+  const coarse = smooth(.047,.33,stratum.mul(.65).add(breaks.mul(.35)));
+  const detail = materialColor.g.mul(1.52).add(.842);
+  material.colorNode = vec3(detail.mul(coarse.mul(.66).add(.76)).min(1.29));
+  material.normalNode = mix(materialNormal, normalViewGeometry, distance.mul(.67).add(.17)).normalize();
   material.roughnessNode = mix(materialRoughness, .91, .74);
-  root.add(new T.Mesh(geometry, material), forest.mesh());
+  const trees=forest.mesh(), air=mountainAir();
+  air(material);
+  air(trees.material);
+  root.add(new T.Mesh(geometry, material),trees);
   return root;
+}
+
+// Bed real, UV-preserving rock meshes in the inward slopes. Each scan spans
+// a strip of the terrain rather than a camera bearing. Its free boundaries
+// turn into the hillside, never into the sky, a street or a buildable cell.
+export function bedrock(root,scan,band,seed) {
+  const terrain=root.children[0].geometry.attributes.position;
+  const [, , ,cols,rows]=bands[band];
+  const stride=rows+1,peak=Math.round(.7*rows);
+  const base=bands.slice(0,band).reduce((v,[,,,n,r])=>v+(n+1)*(r+1),0);
+  const random=mulberry32(seed+7043*band);
+  const position=[],shade=[],humidity=[],tex=[],ids=[];
+  const count=band===2?13:18;
+  const src=scan.attributes.position,uv=scan.attributes.uv;
+  scan.computeBoundingBox();
+  const {min,max:hi}=scan.boundingBox;
+  const offset=(i,j)=>base+((i%cols+cols)%cols)*stride+j;
+  const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),d=new T.Vector3();
+  const here=new T.Vector3(),tangent=new T.Vector3(),rise=new T.Vector3(),normal=new T.Vector3();
+  for(let l=0;l<count;l++){
+    const col=Math.round((l+.23+random()*.54)*cols/count);
+    const start=(.06+.32*random())*peak, finish=(.75+.245*random())*peak;
+    const top=terrain.getY(offset(col,peak));
+    if(top<(band===2?21:6))continue;
+    const span=(.29+.62*random())*cols/count;
+    const strength=(band===2?11:6)*(.84+.42*random());
+    const first=position.length/3,tint=.78+random()*.38;
+    for(let k=0;k<src.count;k++){
+      const u=(src.getX(k)-min.x)/(hi.x-min.x),v=(src.getY(k)-min.y)/(hi.y-min.y);
+      const rake=.147*(v-.5)+.036*sin(7*v+l)+.019*sin(23*v+.17*l);
+      const x=col+span*(u-.5+rake),y=start+(finish-start)*v;
+      const i=Math.floor(x),j=Math.floor(y),f=x-i,g=y-j;
+      a.fromBufferAttribute(terrain,offset(i,j));b.fromBufferAttribute(terrain,offset(i+1,j));
+      c.fromBufferAttribute(terrain,offset(i,j+1));d.fromBufferAttribute(terrain,offset(i+1,j+1));
+      if(f+g<1){
+        tangent.subVectors(b,a);rise.subVectors(c,a);
+        here.copy(a).addScaledVector(tangent,f).addScaledVector(rise,g);
+      }else{
+        tangent.subVectors(d,c);rise.subVectors(d,b);
+        here.copy(d).addScaledVector(tangent,f-1).addScaledVector(rise,g-1);
+      }
+      const angle=x*TAU/cols;
+      normal.set(-sin(angle),.58,cos(angle)).normalize();
+      const boundary=smoothstep(Math.min(u,1-u,v,1-v),.015,.22);
+      const exposed=(src.getZ(k)-min.z)/(hi.z-min.z);
+      const fractured=.14*sin(13*u+v*19+.7*l)+.05*sin(37*v+17*u);
+      const delta=boundary*(.49+.67*exposed+fractured)-.41;
+      here.addScaledVector(normal,strength*delta);
+      position.push(...here.toArray());
+      const light=tint*(.56+.56*boundary)*(.71+.41*v);
+      shade.push(.81*light,.887*light,.984*light);
+      humidity.push((1-smoothstep(here.y,5,58))*(.24+.29*(1-boundary)));
+      tex.push(uv.getX(k),uv.getY(k));
+    }
+    for(const k of scan.index.array)ids.push(first+k);
+  }
+  const geo=new T.BufferGeometry();
+  for(const [name,size,data] of [['position',3,position],['uv',2,tex],['color',3,shade],['hollow',1,humidity]])
+    geo.setAttribute(name,new T.Float32BufferAttribute(data,size));
+  geo.setIndex(ids);geo.computeVertexNormals();
+  return geo;
+}
+
+export async function exposeRock(root,seed,tier,signal){
+  if(tier!=='high')return;
+  const {loadGltfCached}=await import('../objects/gltf-loader.js');
+  const loader=new T.TextureLoader();
+  const folder='art-desk/assets/showcase/haven/';
+  await Promise.all(['rock_face_01','mountainside'].map(async(name,i)=>{
+    const asset=await loadGltfCached(folder+name+'.glb');
+    if(signal.aborted)return;
+    const maps=[];
+    let mesh;
+    try {
+      const files=await Promise.allSettled(['diff','nor_gl','arm'].map(async(slot,k)=>{
+        const t=await loader.loadAsync('/'+folder+name+'_'+slot+'_1k.jpg');
+        t.flipY=false;t.anisotropy=4;
+        if(!k)t.colorSpace=T.SRGBColorSpace;
+        maps[k]=t;
+      }));
+      if(signal.aborted)return;
+      const missing=files.find(f=>f.status==='rejected');
+      if(missing)throw missing.reason;
+      const shape=bedrock(root,asset.scene.children[0].geometry,i+1,seed);
+      const rock=new T.MeshStandardNodeMaterial({map:maps[0],normalMap:maps[1],
+        roughnessMap:maps[2],vertexColors:true,normalScale:new T.Vector2(.71,.71)});
+      mountainAir()(rock);
+      rock.addEventListener('dispose',()=>maps.forEach(t=>t.dispose()));
+      mesh=new T.Mesh(shape,rock);
+      mesh.name=name;
+      root.add(mesh);
+    }finally{
+      if(!mesh)maps.forEach(t=>t.dispose());
+    }
+  }));
+}
+
+// Route a rainfall pulse down the measured slopes. The azimuth samples
+// are closer together than the radial ones. Compare gradients per metre,
+// then spread part of each cut across its banks. No water crosses a saddle
+// uphill. The last meridian duplicates the first only for the UV seam.
+function drain(pos,base,count,stride) {
+  const total=count*stride, start=base*3+1;
+  const flow=new Float32Array(total).fill(1), bed=new Float32Array(total);
+  const at=i=>pos[start+i*3];
+  const order=Uint32Array.from({length:total},(_,i)=>i);
+  order.sort((i,j)=>at(j)-at(i));
+  const column=(i,delta)=>(i+total+delta*stride)%total;
+  for(const i of order){
+    const h=at(i),j=i%stride;
+    if(h<=0||!j||j===stride-1)continue;
+    const x=start+3*i;
+    let best=0,sink=-1;
+    for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+      if(!dx&&!dz)continue;
+      const k=column(i,dx)+dz, y=start+3*k;
+      const len=Math.sqrt((pos[x-1]-pos[y-1])**2+(pos[x+1]-pos[y+1])**2);
+      const grade=(h-at(k))/max(.1,len);
+      if(grade>best){best=grade;sink=k;}
+    }
+    if(sink>=0)flow[sink]+=flow[i];
+    const discharge=Math.log1p(flow[i]-1);
+    bed[i]=Math.min(4.8,.73*discharge*sqrt(best))*smoothstep(h,1,13);
+  }
+  for(let i=0;i<total;i++){
+    const a=column(i,-1), b=column(i,1), c=column(i,-2), d=column(i,2);
+    pos[start+3*i]-=.46*bed[i]+.29*(bed[a]+bed[b])+.13*(bed[c]+bed[d]);
+  }
+  for(let j=0;j<stride;j++)pos[start+3*(total+j)]=at(j);
 }

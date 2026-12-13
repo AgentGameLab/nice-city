@@ -13,6 +13,26 @@ const hooks = registerHooks({ resolve(name, context, next) {
 const { buildAssembly } = await import('../../src/render/assembly.js');
 hooks.deregister();
 
+test('one near diffuser can reuse fine wire triangles without overspending any LOD',async()=>{
+  const {dressFurniture,harborLots}=await import('../../tools/harbor-recipe.mjs');
+  const {params}=dressFurniture(harborLots()).get('p_0_1').ops.find(({node})=>node.id==='bay_lantern').node;
+  const group=buildAssembly(params,T),camera=new T.PerspectiveCamera();
+  const budget=inspectAssembly(params);
+  for(const z of [4,32,60,4]){
+    camera.position.z=z;
+    group.userData.updateDetail(camera);
+    const level=group.userData.detail.level;
+    const tris=group.children.reduce((sum,m)=>sum+m.geometry.index.count/3,0);
+    assert.ok(tris<=budget.trianglesByLevel[level]);
+    assert.ok(group.userData.proxy.containsBox(new T.Box3().setFromObject(group,true)));
+    if(level===0){
+      const mantle=group.children.find(m=>m.material.userData.wickIntensity);
+      const y=new Set(Array.from(mantle.geometry.attributes.position.array).filter((_,i)=>i%3===1));
+      assert.ok(y.size>params.pack.parts.find(p=>params.pack.materials[p.slot].finish==='wick').points.length);
+    }
+  }
+});
+
 test('an external assembly pays the measured near geometry even when viewed at distance', () => {
   const params = tideClock(), result = inspectAssembly(params);
   const group = buildAssembly(params,T);

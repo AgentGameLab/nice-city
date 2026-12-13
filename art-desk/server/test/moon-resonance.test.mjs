@@ -15,7 +15,8 @@ test('organ and beacon stay inside their cells with indexed unit-normal geometry
   for(const [kind,w,h,d,maxTris,maxBatches] of [['organ',3,3,1.6,20000,14],['beacon',4,5,3,22000,16]]){
     const g=build(kind);
     let triangles=0;
-    assert.equal(g.userData.lights.length,0);
+    assert.equal(g.userData.lights.length,kind==='organ'?2:0);
+    for(const socket of g.userData.lights)assert.equal(socket.intensity,0);
     for(const {geometry} of g.children){
       const a=geometry.attributes;
       const index=geometry.index;
@@ -32,6 +33,12 @@ test('organ and beacon stay inside their cells with indexed unit-normal geometry
     assert.ok(g.children.length<=maxBatches);
     for(const [i,n] of notes.entries()){
       excite(g,n,i+1,i);
+      if(kind==='organ'){
+        const [reed,rail]=g.userData.lights;
+        assert.equal(reed.x,(i-1)*.806);
+        assert.ok(reed.intensity>0 && reed.intensity<=1.86);
+        assert.equal(rail.intensity>0,i>0);
+      }
       const {min,max}=new T.Box3().setFromObject(g,true);
       assert.ok(min.x>=-w/2&&max.x<=w/2&&min.z>=-d/2&&max.z<=d/2);
       assert.ok(min.y===0&&max.y<=h);

@@ -4,7 +4,11 @@ import { test } from 'node:test';
 import * as T from '../../vendor/three/build/three.core.js';
 import { buildArchitecture } from '../../src/haven/architecture.js';
 
-const caps={lodge:[5,12,48000],house:[4,12,21000],spire:[3.5,20,26000]};
+import { HAVEN_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
+const caps=Object.fromEntries(['lodge','house','spire'].map(k=>{
+  const {size,triangles}=HAVEN_CAPABILITIES.components[k];
+  return [k,[size[0]/2,size[1],triangles]];
+}));
 function build(kind,seed=4931,tint='#d2ac83') {
   const g=buildArchitecture(T,{kind,seed,tint},(name,options)=>{
     assert.equal(options.vertexColors,true);

@@ -7,6 +7,8 @@ import {harborLots, dressFurniture} from './harbor-recipe.mjs';
 import {HAVEN_CAPABILITIES, LIFE_LIMITS, inspectAssembly, validateSceneGeometry} from './wishdesk-contract.mjs';
 import {readSky} from '../src/haven/daylight.js';
 import {buildQuay,buildBridge,buildRelic,buildBoat,bridgeHeight,quayDeck} from '../src/haven/harbor.js';
+import { unload } from '../src/haven/deliveries.js';
+import {buildTideway} from '../src/haven/tideway-mesh.js';
 import {buildBotany} from '../src/haven/botany.js';
 import {buildArchitecture} from '../src/haven/architecture.js';
 
@@ -102,6 +104,42 @@ test('harbor: finite mesh attributes and actual resource usage for every authore
   }
 });
 
+test('delivered cargo fits actual recipe limits, including the shuttered shop',()=>{
+  const stock=new Map();
+  for(const key of ['wine_barrel_01','wooden_crate_02','antique_ceramic_vase_01','brass_vase_01']){
+    const path=new URL('../assets/showcase/haven/'+key+'.glb',import.meta.url);
+    const data=readFileSync(path);
+    const src=JSON.parse(data.toString('utf8',20,20+data.readUInt32LE(12)));
+    assert.equal(src.meshes.length,1);
+    assert.equal(src.meshes[0].primitives.length,1);
+    const p=src.meshes[0].primitives[0],pos=src.accessors[p.attributes.POSITION];
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute('position',new T.Float32BufferAttribute([...pos.min,...pos.max],3));
+    geometry.setIndex(new T.Uint16BufferAttribute(new Uint16Array(src.accessors[p.indices].count),1));
+    stock.set(key,{geometry,material:new T.MeshStandardMaterial()});
+  }
+  const seen=new Set();
+  for(const kind of ['lodge','tideway','house'])for(const seed of kind==='house'?[0,2,3]:[4931]){
+    const root=(kind==='tideway'?buildTideway:buildArchitecture)(T,{kind,seed,tint:'#a68c51'},surface);
+    const list=unload(T,root,stock,kind,seed);
+    for(const {mesh,hull} of list){
+      seen.add(mesh.name);
+      const b=new T.Box3().setFromObject(mesh);
+      assert.ok(Math.abs(b.min.y-(hull?0:2.482))<.001);
+      if(hull)assert.ok(hull.maxX<-.88||hull.minX>.39);
+    }
+    let tris=0,draws=0;
+    root.traverse(o=>{
+      if(!o.isMesh)return;
+      tris+=(o.geometry.index||o.geometry.attributes.position).count/3*(o.isInstancedMesh?o.count:1);
+      draws+=Math.max(1,o.geometry.groups.length);
+    });
+    const cap=HAVEN_CAPABILITIES.components[kind];
+    assert.ok(tris<=cap.triangles&&draws<=cap.drawCalls);
+  }
+  assert.deepEqual(seen,new Set(stock.keys()));
+});
+
 test('harbor: both banks join the bridge and the shore cutouts cannot be walked',()=>{
   for (const z of [-8,8])assert.equal(bridgeHeight(z),4);
   assert.ok(bridgeHeight(0)>4);
@@ -123,7 +161,14 @@ test('harbor: server visual signals affect only their bound work and are reversi
     return r.lights[0].color.getHexString();
   };
   assert.equal(set('b/gold'),'61faff');
+  const gem=root.getObjectByName('relic-lit');
+  const blade=root.getObjectByName('relic-corolla').children[0];
+  const tip=()=>new T.Vector3().fromBufferAttribute(blade.geometry.attributes.position,32);
+  const hinge=()=>new T.Vector3().fromBufferAttribute(blade.geometry.attributes.position,2);
+  const folded=tip(), span=folded.distanceTo(hinge());
   assert.equal(set('a/gold'),'ffc344');
+  assert.ok(gem.visible && gem.scale.equals(new T.Vector3(1,1,1)));
+  assert.ok(tip().distanceTo(folded)>.14 && Math.abs(tip().distanceTo(hinge())-span)<1e-5);
   // Check the complete swing against the innermost gold ring at full bloom.
   const corolla=root.getObjectByName('relic-corolla').children[0];
   const pos=corolla.geometry.attributes.position;
@@ -138,6 +183,7 @@ test('harbor: server visual signals affect only their bound work and are reversi
   assert.ok(reach>.32 && reach<.46,String(reach));
   assert.equal(set('a/blue'),'6c93ff');
   assert.equal(set('a/seed'),'61faff');
+  assert.ok(folded.distanceTo(tip())<.001);
 });
 
 test('harbor: shipped files match the CC0 inventory and the sky decoder rejects truncated data',()=>{

@@ -1,3 +1,6 @@
+import { limewash } from './limewash.js';
+import { floralMaterial } from './botany-planter.js';
+
 // Emit the static structure directly into one indexed buffer per finish.
 // The working coordinates are metres. Each façade uses its outward normal as local +z.
 export const TAU = 2 * Math.PI;
@@ -63,9 +66,10 @@ function handFinish(T,slot) {
       const grain=Math.sin(x*17.41+y*31.73+Math.cos(x*y*13.81)*7);
       if(glass) {
         // Slowly wandering ripples from the draw, with fine parallel cords.
-        const warp=4*u+v+.57*Math.cos(3*v);
-        data.set([128+19*Math.sin(warp)+6*Math.cos(31*u+v)+grain,
-          128+13*Math.sin(v*2-u)+4*Math.sin(warp)+grain,252,255],i*4);
+        const wave=1.7*Math.cos(3*v-u)+.8*Math.sin(5*u-2*v);
+        const warp=2*u+v+.57*Math.cos(3*v)+wave;
+        data.set([128+11*Math.sin(warp)+4*Math.cos(19*u+v+wave)+grain,
+          128+8*Math.sin(v*2-u+.86*wave)+3*Math.sin(warp)+grain,252,255],i*4);
       } else {
         const spots=Math.sin(6*u+4*v+Math.sin(17*v-2*u))*Math.cos(4*v-5*u);
         const value=225+11*grain+17*spots-29*Math.max(0,Math.cos(51*v+u)-.9)*10;
@@ -76,13 +80,13 @@ function handFinish(T,slot) {
   }
   const map=new T.DataTexture(finishes.get(key),size,size);
   map.wrapS=map.wrapT=T.RepeatWrapping;
-  map.repeat.setScalar(glass?1.64:4.35);
+  map.repeat.setScalar(glass?.62:4.35);
   map.minFilter=T.LinearMipmapLinearFilter;
   map.magFilter=T.LinearFilter;
   map.generateMipmaps=true;
   map.needsUpdate=true;
   const properties=glass?{
-    normalMap:map,roughness:.155,metalness:.08,transparent:true,opacity:.292,
+    normalMap:map,roughness:.116,metalness:.156,transparent:true,opacity:.356,
     depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
   }:{
     map,roughnessMap:map,roughness:brass?.389:glaze?.247:.696,metalness:brass?.73:0,
@@ -105,6 +109,7 @@ export function workshopMesh(T, h, surface) {
   }
 
   const batches = new Map();
+  const endGrain=new Map();
   const flames=[];
   function flicker(foot,phase,draw,slot='lit',drift=0) {
     const first=batches.get(slot)?.positions.length || 0;
@@ -131,6 +136,20 @@ export function workshopMesh(T, h, surface) {
     [origin,c,s] = prev;
   }
 
+  // Weathering noise belongs to each object's local coordinates. No clock,
+  // parcel ID or camera dependence, including after a placement is rotated.
+  const seed=h.seed??0;
+  const season = (seed%997)*.18;
+  function weather(x,y,z,slot) {
+    const salt = y<.8 ? Math.max(0,1-y/.8) : 0;
+    const wash = .34*Math.sin(1.91*x+.81*z+season)+.48*Math.sin(2.64*z-1.3*y+season)
+      +.179*Math.cos(5.91*x-3.3*z+1.87*y);
+    const streak = Math.cos(8.97*(x+.739*z)+.34*y+season);
+    const stain=Math.max(0, .64*wash+.22*streak+.37*salt);
+    const factor=slot==='wall'?.39:.25;
+    return [1-factor*stain,1-factor*.81*stain,1-factor*1.13*stain];
+  }
+
   // UVs follow the member's long axis, so end grain does not run across a brace.
   // Supply corner weights for undercuts, projecting eaves and furniture contacts.
   function face(slot, shade, points, weights, offset=0, uvAt) {
@@ -144,18 +163,41 @@ export function workshopMesh(T, h, surface) {
     const p0 = points[0], u = sub(points[1],p0), w = length(u);
     // A masonry scan has horizontal courses. Unlike the grain of long timber
     // members, they must not follow the tallest axis of a pier or chimney.
+    if(!uvAt && slot==='glass'){
+      const [a,b,c]=place(points[0]);
+      const roll=+Math.sin(5.37*a+6.11*c+season);
+      uvAt=([x,y,z])=>[x+.43*z+.17*y*roll+a*1.27+b,y+c-.079*roll*x+season];
+    }
+    if(!uvAt && slot==='wall') {
+      const [x,y,z]=cross(u,sub(points[2],p0));
+      if(Math.hypot(x,z)>Math.abs(y)) uvAt=([a,b,d])=>[(a*z-d*x)/Math.hypot(x,z)+season,b];
+    }
     if(!uvAt && (slot==='stone'||slot==='ashlar')) {
       const [nx,ny,nz]=cross(u,sub(points[2],p0)),lateral=Math.hypot(nx,nz);
-      if(lateral>Math.abs(ny)) uvAt=([x,y,z])=>[(x*nz-z*nx)/lateral+offset,y];
+      // Unit-length tangent and binormal even on a pitched face. A plain
+      // x/y projection smears courses on the bearings of a shallow arch.
+      if(lateral>.00000001) {
+        const norm=Math.hypot(lateral,ny);
+        // Decide the cut of each stone in building space, even when the
+        // same window bay has been placed facing a different direction.
+        const [a,b,c]=place(p0);
+        const cut=Math.sin(a*2.47+c*3.52+b*.911+season);
+        const scale=.92+.184*cut;
+        uvAt=([x,y,z])=>[(x*nz-z*nx)/lateral*scale+offset+.91*cut+season,
+          (lateral*y-ny*(x*nx+z*nz)/lateral)/norm+.24*cut];
+      }
     }
     const [r,g,b] = rgb(shade);
     for (let i=0; i<points.length; i++) {
       const p = place(points[i]);
       const a = weights ? weights[i] : 1;
       positions.push(...p);
-      if (Array.isArray(a)) colors.push(r*a[0],g*a[1],b*a[2]);
+      if(!Array.isArray(a) && (slot==='wall' || slot==='stone' || slot==='ashlar' || slot==='wood' || slot==='grit')) {
+        const [l,m,n]=weather(...p,slot);
+        colors.push(r*a*l,g*a*m,b*a*n);
+      } else if (Array.isArray(a)) colors.push(r*a[0],g*a[1],b*a[2]);
       else colors.push(r*a,g*a,b*a);
-      if (uvAt) uv.push(...uvAt(points[i]));
+      if (uvAt) uv.push(...uvAt(points[i],i));
       else if (i<2) uv.push(offset+i*w,offset*.39);
       else {
         const v = sub(points[i],p0);
@@ -166,8 +208,8 @@ export function workshopMesh(T, h, surface) {
   }
 
   // Smooth a swept profile without rounding adjoining cut edges or end caps.
-  function curvedFace(slot,shade,points,normals,weights) {
-    face(slot,shade,points,weights);
+  function curvedFace(slot,shade,points,normals,weights,uvAt) {
+    face(slot,shade,points,weights,0,uvAt);
     const batch=batches.get(slot), first=batch.positions.length/3-points.length;
     normals.forEach(([x,y,z],i)=>{
       (batch.curved??=[]).push([first+i,x*c+z*s,y,z*c-x*s]);
@@ -210,6 +252,18 @@ export function workshopMesh(T, h, surface) {
     }
     face(slot,shade,a.reverse(),undefined,off);
     face(slot,shade,b,undefined,off+size);
+    if((slot==='wood'||slot==='plank')&&T.TSL&&Math.min(w,d)>.023) {
+      // Crosscuts expose the rings. Register local tangent coordinates on
+      // both ends; the two ends share the same eccentric heartwood.
+      if(!endGrain.has(slot))endGrain.set(slot,[]);
+      const start=batches.get(slot).positions.length/3-2*a.length;
+      const u=.54*w*Math.sin(off*18),v=.61*d*Math.cos(off*37);
+      const rows=endGrain.get(slot);
+      profile.forEach(([x,y],i)=>{
+        const coord=[x+u,y+v,.88+.16*Math.cos(off*9)];
+        rows.push([start+a.length-1-i,...coord],[start+a.length+i,...coord]);
+      });
+    }
   }
   function box(slot,shade,x,y,z,w,h,d,bevel=0,contact=.88) {
     if (h>w && h>=d) beam(slot,shade,[x,y-h/2,z],[x,y+h/2,z],w,d,bevel,contact);
@@ -237,9 +291,12 @@ export function workshopMesh(T, h, surface) {
       const low=rings[r-1], high=rings[r], a=profile[r-1][2]??1, b=profile[r][2]??1;
       for (let i=0;i<sides;i++) {
         const j=(i+1)%sides;
-        face(slot,shade,[low[i],low[j],high[j],high[i]],[a,a,b,b],x+i*TAU*profile[r][1]/sides);
+        const lathe=slot==='ashlar' ? ([px,py,pz],k)=>[
+          (i+Number(k===1||k===2))*3/sides+season,py+.23*Math.hypot(px-x,pz-z)
+        ]:undefined;
+        face(slot,shade,[low[i],low[j],high[j],high[i]],[a,a,b,b],x+i*TAU*profile[r][1]/sides,lathe);
       }
-      if (slot==='pottery' || slot==='brass' || slot==='glaze') {
+      if (smooth || slot==='pottery' || slot==='brass' || slot==='glaze') {
         const batch=batches.get(slot);
         const dh=profile[r][0]-profile[r-1][0],dr=profile[r][1]-profile[r-1][1];
         const theta=phase+Math.atan2(s,c);
@@ -334,7 +391,12 @@ export function workshopMesh(T, h, surface) {
         });
       }
       let material;
-      if (slot==='lit') material = new T.MeshBasicMaterial({vertexColors:true});
+      if (slot==='lit' || slot==='window') {
+        material=new T.MeshBasicMaterial({vertexColors:true});
+        if(slot==='window') material.userData.dayGain=.148;
+        else if(['bridge','tideway','ferry','house','spire'].includes(h.kind)) material.userData.dayGain=.082;
+        else if(h.kind==='lodge') material.userData.dayGain=.341;
+      }
       else if(slot==='ember') {
         const FireMaterial=T.MeshBasicNodeMaterial || T.MeshBasicMaterial;
         material=new FireMaterial({vertexColors:true,transparent:true,
@@ -346,12 +408,32 @@ export function workshopMesh(T, h, surface) {
           material.opacityNode=normalViewGeometry.dot(positionViewDirection).abs().pow(1.63);
         }
       }
+      else if (slot==='wall' && ['lodge','house','spire','tideway'].includes(h.kind)) material=limewash(T);
+      else if (slot==='floral') material=floralMaterial(T);
       else if (slot==='wool') material = runner(T);
       else if (slot==='glass' || slot==='pottery' || slot==='brass' || slot==='glaze') material=handFinish(T,slot);
       else material = surface(slot,{color:'#ffffff',vertexColors:true});
+      if(endGrain.has(slot)&&material.map&&T.MeshStandardNodeMaterial) {
+        const attr=new T.BufferAttribute(new Float32Array(positions.length),3);
+        for(const [i,u,v,w] of endGrain.get(slot))attr.setXYZ(i,u,v,w);
+        g.setAttribute('crosscut',attr);
+        const {attribute,materialColor,sin,cos,mix,smoothstep}=T.TSL;
+        const q=attribute('crosscut','vec3');
+        const lathe=q.xy.length().mul(q.z).mul(787)
+          .add(sin(q.x.mul(213)).mul(.77)).add(cos(q.y.mul(52)).mul(1.3));
+        const ring=sin(lathe).mul(.5).add(.5).pow(3);
+        const weight=smoothstep(0,.68,q.z);
+        const cut=new T.MeshStandardNodeMaterial({map:material.map,roughness:material.roughness,
+          roughnessMap:material.roughnessMap,normalMap:material.normalMap,vertexColors:true});
+        cut.normalScale.copy(material.normalScale);
+        cut.colorNode=materialColor.rgb.mul(mix(1,ring.mul(-.39).add(.836),weight));
+        cut.userData.managed=true;
+        material.dispose();
+        material=cut;
+      }
       const mesh = new T.Mesh(g,material);
       mesh.name = h.kind+'-'+slot;
-      mesh.castShadow = mesh.receiveShadow = slot!=='lit' && slot!=='glass' && slot!=='ember';
+      mesh.castShadow = mesh.receiveShadow = slot!=='lit' && slot!=='window' && slot!=='glass' && slot!=='ember';
       group.add(mesh);
     }
     if(updates.length) group.userData.react=(_id,_signals,time=0)=>{
@@ -359,5 +441,5 @@ export function workshopMesh(T, h, surface) {
     };
     return group;
   }
-  return {rand,at,place,face,curvedFace,slab,beam,box,turn,arch,flicker,flue,block,lights,finish,tint:h.tint||'#ffffff'};
+  return {seed,kind:h.kind,rand,at,place,face,curvedFace,slab,beam,box,turn,arch,flicker,flue,block,lights,finish,tint:h.tint||'#ffffff'};
 }

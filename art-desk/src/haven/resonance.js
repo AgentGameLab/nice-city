@@ -1,10 +1,11 @@
 import { BOTH, TAU, workshopMesh } from './architecture-mesh.js';
 import { burnish } from './harbor.js';
+import { localLamps } from './lamplight.js';
 
 const bronze='#785334', gilding='#ddb16b', brass='#c7934d', iron='#362f27', patina='#487571';
 const notes=['low','mid','high'];
 // Linear radiance. Shape and height identify a note even without hue or sound.
-const light=[[3.6,1.54,.39],[.29,2.17,2.36],[1.82,2.3,3.31]];
+const light=[[2.94,1.33,.42],[.58,1.32,1.45],[1.36,1.51,1.85]];
 const notesAt=(signals,id)=>!signals || !id ? -1 : notes.findIndex(n=>signals.has(id+'/'+n));
 function lampsAt(signals,id) {
   if (signals && id) for(let i=7;i>0;i--) if(signals.has(id+'/lamps_'+i)) return i;
@@ -23,17 +24,17 @@ function luminous(T,h,surface,name,draw) {
 // A narrow dark throat and a worn labium interrupt the straight barrel.
 function pipe(m,x,z,base,height,r,front) {
   const {turn,box,rand}=m;
-  const metal=front ? gilding : brass;
+  const metal=front ? (x<-.3?'#d0aa70':x>.3?'#bf894d':gilding) : brass;
   turn('brass',bronze,x,base,z,[[0,r*.62],[.083,r*.62],[.11,r*.84],[.18,r*.84]],12);
   turn('brass',metal,x,base,z,[
     [.16,r*.95,.58],[.19,r*1.07],[.24,r*1.07],[.26,r,.65],
     [height-.16,r,rand(.74,.98)],[height-.06,r*1.12],[height-.041,r*1.24],
     [height-.012,r*1.24],[height,r*1.16],[height-.003,r*1.04,.57],
     [height-.094,r*.94,.15],[height-.21,r*.92,.04],
-  ],front?24:12,0,false);
-  turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],12);
+  ],front?30:14,0,false);
+  turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],9);
   for(const y of [.282,height-.175]){
-    turn('brass',patina,x,base+y,z,[[0,r*1.04],[.01,r*1.095],[.044,r*1.095],[.05,r*1.04]],12);
+    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],12,0,false);
   }
   if(front){
     // A lap joint, dark solder line and hammered rivets run between the two
@@ -44,7 +45,7 @@ function pipe(m,x,z,base,height,r,front) {
       box('brass',iron,.009,.338+length/2,r+.002,.003,length,.004);
       for(let i=0;i<7;i++){
         const y=.36+(length-.045)*i/6;
-        box('brass',gilding,0,y,r+.006,.011,.012,.008,.003);
+        box('brass',gilding,0,y,r+.006,.011,.012,.008);
       }
     });
     for(const y of [.356,height-.204]){
@@ -63,35 +64,83 @@ function pipe(m,x,z,base,height,r,front) {
 
 // The lighthouse has a local repeater on the near side of the keyboard. Each
 // Fresnel lens sits on a brass foot, with a dark hood to preserve contrast at noon.
-function lampRail(T,h,surface,m){
+function lampRail(T,h,surface,m,sources){
   const ports=[];
   let previous;
   for(let i=0;i<7;i++){
     const j=(i-3)/3, x=j*1.128, y=.734-.201*j*j,z=.605-.038*j*j;
     const joint=[x,y-.123,z];
-    if(previous)m.beam('brass',gilding,previous,joint,.044,.045,.007);
+    sources.push({x,y,z:z+.036,color:'#ffbb67',intensity:0,dayGain:1,distance:.82});
+    if(previous)m.beam('brass',gilding,previous,joint,.044,.045);
     previous=joint;
-    m.beam('brass',bronze,[x,y-.146,.369],joint,.058,.053,.008);
-    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],12);
-    m.turn('brass',patina,x,y,z,[[.091,.104],[.103,.139],[.135,.11],[.162,.032]],12);
+    m.beam('brass',bronze,[x,y-.146,.369],joint,.058,.053);
+    const angle=.34*i, salt=.91+.12*Math.cos(i*3.1+.2);
+    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],20,angle);
+    m.turn('brass',i%3===0?'#5d796c':patina,x,y,z,[[.091,.104,.56],[.103,.139,salt],[.135,.11],[.162,.032]],28,angle,true,true);
     m.turn('brass',gilding,x,y,z,[[.149,.027],[.176,.034],[.196,.009]],8);
     for(const side of BOTH)m.box('brass',gilding,x+.11*side,y,z,.016,.192,.021,.005);
-    ports.push(luminous(T,h,surface,'organ-port-'+i,({turn})=>{
+    const port=luminous(T,h,surface,'organ-port-'+i,({turn})=>{
       turn('lit',1,x,y,z,[[-.089,.081,.35],[-.047,.102,.74],[-.014,.096],[0,.112],
-        [.015,.096],[.062,.102,.72],[.099,.078,.32]],16);
-    }));
+        [.015,.096,1.27],[.062,.102,.59],[.099,.078,.24]],24,0,true,true);
+    });
+    // The opal glass stays reflective when the reed goes dark. Its
+    // projected filament is shortest through the rim, fuller at the centre.
+    if(T.TSL && T.MeshPhysicalNodeMaterial) {
+      const {normalViewGeometry,positionViewDirection,materialColor,vertexColor,positionLocal}=T.TSL;
+      const shell=new T.MeshPhysicalNodeMaterial({vertexColors:true,roughness:.24,clearcoat:.79,clearcoatRoughness:.16});
+      shell.colorNode=materialColor.rgb.mul(.073);
+      const path=normalViewGeometry.dot(positionViewDirection).abs().pow(.74);
+      const hot=positionLocal.y.sub(y+.007*Math.cos(i*6.91)).abs().mul(17).oneMinus().max(0).pow(2);
+      shell.emissiveNode=materialColor.rgb.mul(vertexColor().rgb).mul(path.mul(hot.mul(.89).add(.76)).add(.32));
+      port.material.dispose();
+      port.material=shell;
+    }
+    ports.push(port);
   }
   return ports;
+}
+
+// The projecting nose takes foot traffic and salt. Two staggered beds,
+// recessed pointing, individual dressed corners and a spalled top arris.
+function footing({box,face,rand},width,depth,lo,hi,count){
+  box('stone',.34,0,(lo+hi)/2,0,width-.102,hi-lo-.008,depth-.105,.01);
+  for(const side of BOTH){
+    let left=-width/2;
+    for(let j=1;j<=count;j++){
+      const right=j===count?width/2:-width/2+width*(j+rand(-.18,.18))/count;
+      const x=(left+right)/2,z=side*depth/4;
+      const w=(right-left)/2-.003,d=depth/4-.003;
+      const taper=rand(.018,.042),tone=rand(.76,1.14),wear=rand(.011,.024);
+      const corners=[[-w+taper,d],[-w*.61,d],[w*.21,d],[w-taper,d],
+        [w,d-taper],[w,-d+taper],[w-taper,-d],[.17*w,-d],[-.35*w,-d],
+        [-w+taper,-d],[-w,-d+taper],[-w,d-taper]];
+      const chip=corners.map(()=>rand(.55,1.6));
+      const ring=(y,b,slope=0)=>corners.map(([a,c],k)=>[
+        x+a*(1-b*chip[k]/w),y+(slope+(y===lo?0:.007))*(chip[k]-1),z+c*(1-(b+.012)*chip[k]/d)]);
+      const top=hi+rand(-.003,.001);
+      const rows=[ring(lo,.013),ring(lo+.019,0,.009),ring(top-wear,.002,-wear),ring(top,wear)];
+      const shades=[.37,.72,.91,1.08];
+      for(let k=1;k<4;k++)for(let a=0;a<corners.length;a++){
+        const b=(a+1)%corners.length, base=rows[k-1],cap=rows[k];
+        face('stone',tone,[base[a],base[b],cap[b],cap[a]],
+          [shades[k-1],shades[k-1],shades[k],shades[k]]);
+      }
+      const lid=rows[3];
+      for(let a=0;a<lid.length;a++)face('stone',tone,[[x,top,z],lid[a],lid[(a+1)%lid.length]],
+        [.71,1.08,1.08],0,([a,,b])=>[a,b]);
+      left=right;
+    }
+  }
 }
 
 function organ(T,h,surface) {
   const m=workshopMesh(T,h,surface);
   const {box,turn,beam,arch,rand}=m;
   const reeds=[];
-  const ports=lampRail(T,h,surface,m);
+  const sources=[],ports=lampRail(T,h,surface,m,sources);
   m.block(-1.37,1.37,-.59,.634);
-  box('stone',1,0,.088,0,2.86,.176,1.32,.027);
-  box('stone',.62,0,.2,0,2.708,.103,1.164,.02);
+  footing(m,2.86,1.32,0,.165,6);
+  footing(m,2.708,1.164,.163,.251,5);
   box('wood',.85,0,.64,-.076,2.53,.798,.9,.018);
   for(const s of BOTH){
     const x=s*1.285;
@@ -117,7 +166,7 @@ function organ(T,h,surface) {
     for (const s of BOTH) {
       beam('brass',bronze,[x+s*.277,1.135,-.324],[x,1.624,-.324],.038,.035,.009);
       pipe(m,x+s*.254,-.243,1.059,height-(s===1?.384:.3),.069,false);
-      box('brass',bronze,x+s*.365,.556,.42,.034,.224,.065,.009);
+      box('brass',bronze,x+s*.365,.556,.42,.034,.224,.065);
       turn('brass',brass,x+s*.365,.669,.428,[[0,.028],[.023,.028],[.077,.005]],8);
     }
     pipe(m,x,-.061,1.059,height,r,true);
@@ -145,7 +194,7 @@ function organ(T,h,surface) {
       box('lit',1,x,1.487,-.061+r+.01,r*1.146,.046,.017);
       box('lit',1,x,1.191,.586,.344,.009,.047);
       const length=height-.873;
-      box('lit',1,x,1.672+length/2,-.061+r+.025,.065,length,.014,.006);
+      box('lit',1,x,1.672+length/2,-.061+r+.025,.026,length,.014,.006);
       for(let j=0;j<=i;j++){
         const y=1.739+j*.096;
         turn('lit',1,x,y,-.061,[[0,r*1.013],[.025,r*1.024]],20);
@@ -160,14 +209,29 @@ function organ(T,h,surface) {
   const keys=body.getObjectByName('organ-pottery').material;
   keys.roughness=.41;
   body.add(...reeds,...ports);
+  localLamps(T,body,sources);
+  // Two ordinary sockets, pooled with all other authored lights. The note
+  // colours the sounding pipe and the seven pilot lamps spill onto the quay.
+  const reed={moving:true,x:0,y:1.58,z:.36,color:new T.Color(),intensity:0,distance:2.8};
+  const rail={x:0,y:.62,z:.86,color:'#ffb45d',intensity:0,distance:3.67};
+  body.userData.lights.push(reed,rail);
   return {body,update(note,lit,t,attack){
+    rail.intensity=lit*.226;
+    if(note<0)reed.intensity=0;
     for(let i=0;i<3;i++){
-      const gain=note===i ? 1.08+attack*1.73 : .089;
+      const gain=note===i ? .68+attack*.93 : .021;
+      if(note===i){
+        reed.color.setRGB(...light[i]).multiplyScalar(.57);
+        reed.x=(i-1)*.806;
+        reed.intensity=.67+attack*1.19;
+      }
       reeds[i].material.color.setRGB(...light[i]).multiplyScalar(gain);
     }
     for(let i=0;i<7;i++){
       const color=ports[i].material.color;
-      if(i<lit)color.setRGB(2.71,1.071,.187).multiplyScalar(1+.055*Math.sin(t*2.15-i*.513));
+      const power=1+.071*Math.sin(t*2.15-i*.513)+.117*Math.cos(i*4.01);
+      if(sources[i].localGain)sources[i].localGain.value=i<lit?.384*power:0;
+      if(i<lit)color.setRGB(2.54,1.014+.119*Math.sin(4.61*i),.207).multiplyScalar(power);
       else color.setRGB(.113,.139,.143);
     }
   }};

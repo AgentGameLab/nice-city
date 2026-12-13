@@ -1,7 +1,7 @@
 import { workshopMesh, BOTH, TAU } from './architecture-mesh.js';
 
 const bronze='#9f7444', hemp='#ab8b59';
-const stations=28, draft=.47, mast=.56;
+const stations=46, draft=.47, mast=.56;
 const breadth=t=>.063+1.477*Math.pow(Math.max(0,1-Math.abs(t)**1.86),.81)*(1-.074*t);
 // Rising sheer, raked stem and stern. The bottom remains immersed along its
 // length. Every strake, the deck and the inside of the rail share stations.
@@ -18,15 +18,49 @@ function hullPoint(t,s,j,inside=false) {
     t*(3.61+.958*v**1.55),
   ];
 }
+// Interpolate along a bent strake. Keep the true hard lip between planks,
+// rather than a hard edge every time the hull crosses a modelling station.
+function strakeNormal(t,sign,j,lining=false) {
+  const p=hullPoint(t,sign,j,lining),q=hullPoint(t,sign,j+1,lining);
+  const a=hullPoint(Math.max(-1,t-.002),sign,j,lining);
+  const b=hullPoint(Math.min(1,t+.002),sign,j,lining);
+  const up=q.map((n,i)=>n-p[i]),forward=b.map((n,i)=>n-a[i]);
+  const x=up[1]*forward[2]-up[2]*forward[1];
+  const y=up[2]*forward[0]-up[0]*forward[2];
+  const z=up[0]*forward[1]-up[1]*forward[0];
+  const k=(lining?-sign:sign)/Math.hypot(x,y,z);
+  return [x*k,y*k,z*k];
+}
 function plankHull(m) {
   const {face,beam,box,rand}=m;
   const top=levels.length-1;
   const plankUV=([,y,z])=>[z,y];
   const deckUV=([x,,z])=>[z,x];
+  // Sweep each continuous moulding through the same rings as the hull.
+  // End caps belong at the two stems only. Shared corners remove the open
+  // mitres and wedge-shaped glints of independent straight rails.
+  function moulding(slot,shade,j,w,h,bevel,side,a,b) {
+    const outline=bevel
+      ? [[w,-h+bevel],[w,h-bevel],[w-bevel,h],[-w+bevel,h],[-w,h-bevel],[-w,-h+bevel],[-w+bevel,-h],[w-bevel,-h]]
+      : [[w,-h],[w,h],[-w,h],[-w,-h]];
+    function ring(t) {
+      const [x,y,z]=hullPoint(t,side,j);
+      return outline.map(([u,v])=>[x+u,y+v,z]);
+    }
+    const p=ring(a),q=ring(b),length=p.length;
+    for(let k=0;k<length;k++) {
+      const n=(k+1)%length;
+      face(slot,shade,[p[k],p[n],q[n],q[k]],undefined,0,
+        ([x,y,z])=>[z,(k+1)*.314+x*.79+y*.88]);
+    }
+    if(a===-1)face(slot,shade,p.reverse());
+    if(b===1)face(slot,shade,q);
+  }
   const wet=[.17,.22,.256,.275,.415,.869,1,.91,.81,.96,1,.74];
   const timbers=levels.map(()=>rand(.725,1.059));
   for(let i=0;i<stations;i++) {
-    const a=i*2/stations-1,b=(i+1)*2/stations-1;
+    const station=k=>{const t=k*2/stations-1;return t*(1.24-.24*t*t)};
+    const a=station(i),b=station(i+1);
     for(const s of BOTH) {
       const A=(j,k)=>hullPoint(a,s,j,k), B=(j,k)=>hullPoint(b,s,j,k);
       for(let j=0;j<top;j++) {
@@ -35,20 +69,22 @@ function plankHull(m) {
         const moisture=t=>1-Math.max(0,1-Math.abs(j-4)*.24)*(.15+.16*Math.sin(t*19+s)+.116*Math.cos(t*35));
         const factors=[wet[j]*.87*moisture(a),wet[j+1]*moisture(a),wet[j+1]*moisture(b),wet[j]*.87*moisture(b)];
         if(s<0) {planks.reverse();factors.reverse();}
-        face('wood',shade,planks,factors,0,plankUV);
+        const na=strakeNormal(a,s,j),nb=strakeNormal(b,s,j);
+        m.curvedFace('wood',shade,planks,s>0?[na,na,nb,nb]:[nb,nb,na,na],factors,plankUV);
         if(j>=5) {
           // A separate inset skin avoids the competing diagonals of a flipped
           // non-planar quad showing through the outside at grazing angles.
           const lining=[A(j,true),B(j,true),B(j+1,true),A(j+1,true)];
-          face('plank',.635,s>0?lining:lining.reverse(),undefined,0,plankUV);
+          const c=strakeNormal(a,s,j,true),d=strakeNormal(b,s,j,true);
+          m.curvedFace('plank',.635,s>0?lining:lining.reverse(),[c,d,d,c],undefined,plankUV);
         }
       }
       const rim=[A(top),A(top,true),B(top,true),B(top)];
       face('wood',1.16,s>0?rim:rim.reverse(),undefined,0,deckUV);
-      beam('wood',1.13,A(top),B(top),.116,.127,.018);
-      beam('wood',.65,A(7),B(7),.051,.056);
-      beam('brass',bronze,A(9),B(9),.034,.046);
-      if(i%2===0 && i>1) {
+      moulding('wood',1.13,top,.058,.0635,.018,s,a,b);
+      moulding('wood',.65,7,.0255,.028,0,s,a,b);
+      moulding('brass',bronze,9,.017,.023,0,s,a,b);
+      if(i%3===0 && i>1) {
         beam('wood',.862,A(5,true),A(8,true),.079,.091,.011);
         beam('wood',.968,A(8,true),A(11,true),.081,.091,.011);
         const [x,y,z]=A(9);
@@ -121,21 +157,21 @@ function deckGear(m) {
     const a=TAU*i/6;
     beam('metal',.62,[.105*Math.cos(a),1.733,z+.105*Math.sin(a)],[.136*Math.cos(a),2.026,z+.136*Math.sin(a)],.016);
   }
-  m.lights.push({x:0,y:1.889,z,color:'#ffae58',intensity:2.3,distance:3.5});
+  m.lights.push({x:0,y:1.889,z,color:'#ffae58',intensity:2.3,distance:3.5,dayGain:.08});
 }
 
 function canvasPoint(fore,u,v) {
   const b=Math.sin(Math.PI*u),a=Math.sin(Math.PI*v);
   const twist=(fore?.233:-.482)*u*v;
   if(fore) return [
-    .055+twist-.269*b*a,
+    .055+twist-.418*b*(.41+.59*a)-.029*b*Math.cos(v*23+u*(2+v*6))-.058*a*(1-u),
     6.119-v*3.589-.11*u*v-.104*a*b,
     .881+u*(.069+2.723*v)+.169*v,
   ];
   return [
-    -.091+twist-.521*b*a-.108*u-.089*u*a,
+    -.091+twist-.638*b*(.25+.75*a)-.108*u-.089*u*a-.041*b*Math.cos(v*26-u*(5+v*6))-.052*a*u*u,
     5.698-3.29*v+u*(.684-.637*v)-.145*b*a,
-    .396-u*(1.926+1.707*v)-.041*v+.107*a*b,
+    .396-u*(1.926+1.707*v)-.041*v+.107*a*b+.096*a*u,
   ];
 }
 
@@ -196,7 +232,8 @@ function canvasWeave(T) {
 function sails(T,h,surface) {
   const xyz=[],uv=[],colors=[],index=[],weight=[],phase=[],seams=[];
   const edge=new T.Color(h.tint).toArray();
-  const steps=12,rows=14;
+  const steps=34,rows=43;
+  const leech=[];
   for(const fore of [false,true]) {
     for(let i=0;i<steps;i++) for(let j=0;j<rows;j++) {
       const start=xyz.length/3;
@@ -204,15 +241,18 @@ function sails(T,h,surface) {
       const stripe=trim?edge:fore?[.918,.832,.658]:[1,.892,.721];
       for(const [a,b] of [[0,0],[1,0],[1,1],[0,1]]) {
         const u=(i+a)/steps,v=(j+b)/rows,p=canvasPoint(fore,u,v);
-        const flutter=Math.sin(Math.PI*u)*Math.sin(Math.PI*v);
-        const shade=(.79+.194*flutter)*((i+a)%3===0?.91:1);
+        const flutter=Math.sin(Math.PI*u)*(.37+.63*Math.sin(Math.PI*v));
+        const shade=(.78+.204*flutter+.057*Math.sin(8*u-3*v))*(1-.061*Math.pow(Math.cos(23*u+1.5*v),8));
         xyz.push(...p);
         uv.push(u*3,v*3.5);
         const joint=((fore?rows+1:0)+j+b)*(steps+1)+i+a;
         (seams[joint]??=[]).push(weight.length);
         colors.push(...stripe.map(x=>x*shade));
-        weight.push(flutter*(fore?.137:.212));
-        phase.push(3*u+4*v+(fore?1.75:0));
+        weight.push(flutter*(fore?.141:.188));
+        // Only the loose edge can luff. Head, clew, tack, luff and
+        // the knots on the mast retain the rigging's authored positions.
+        leech.push(Math.sin(Math.PI*v)**.85*(fore?1-u:u)**2.3*(fore?.63:1));
+        phase.push(3*u+4*v+.34*Math.sin(7*v-u)+(fore?1.75:0));
       }
       index.push(start,start+1,start+2,start,start+2,start+3);
     }
@@ -236,6 +276,12 @@ function sails(T,h,surface) {
   const cloth=surface('wall',{color:'#fff4e1',vertexColors:true,roughness:1}).clone();
   const map=canvasWeave(T);
   cloth.map=map;
+  cloth.normalMap=null;
+  cloth.roughnessMap=null;
+  cloth.emissiveMap=map;
+  cloth.emissive.setRGB(.073,.054,.031);
+  cloth.bumpMap=map;
+  cloth.bumpScale=.0016;
   cloth.addEventListener('dispose',()=>map.dispose());
   cloth.side=T.DoubleSide;
   cloth.forceSinglePass=true;
@@ -243,14 +289,26 @@ function sails(T,h,surface) {
   mesh.name='boat-linen';
   mesh.castShadow=mesh.receiveShadow=true;
   function wind(t) {
-    const p=g.attributes.position;
+    const p=g.attributes.position,albedo=g.attributes.color;
+    const pressure=.45+.38*Math.sin(.91*t)+.17*Math.sin(2.41*t+.35);
     for(let i=0;i<p.count;i++) {
-      const gust=.78*Math.sin(1.85*t+phase[i])+.22*Math.sin(3.43*t+2.72*phase[i]);
-      const ripple=.19*Math.sin(5.31*t-3.5*phase[i]);
-      p.setX(i,xyz[3*i]+weight[i]*(gust+ripple));
-      p.setY(i,xyz[3*i+1]+weight[i]*ripple*.71);
+      // A light headsail fills first. The heavier main filters the high
+      // frequencies of the same gust and loses tension in the wake.
+      const jib=i>=p.count/2;
+      const clock=jib?t:t-.36,fold=phase[i],u=uv[i*2]/3,v=uv[i*2+1]/3.5;
+      const curl=jib?7.53*t+v*12.31-u*4.53:4.37*t-v*7.71-u*9.35;
+      const gust=.74*Math.sin(1.37*clock+fold*.54)+.26*Math.sin((jib?3.92:2.37)*t+fold*1.83);
+      const ripple=(jib?.168:.097)*Math.sin(curl)*(.31+.69*(1-pressure));
+      const pulse=.29+.71*Math.cos(t*(jib?1.82:1.11)+fold*.41)**4;
+      const edge=leech[i]*(.058*gust+.092*pulse*Math.sin(curl+fold*.63));
+      p.setX(i,xyz[3*i]+weight[i]*(gust+ripple)+edge);
+      p.setY(i,xyz[3*i+1]+weight[i]*ripple*.71-.18*edge);
+      p.setZ(i,xyz[3*i+2]+.29*edge+.11*weight[i]*ripple);
+      const gather=1-(.02+leech[i]*.117)*Math.max(0,-Math.sin(curl))**3*(1-pressure);
+      albedo.setXYZ(i,colors[3*i]*gather,colors[3*i+1]*gather,colors[3*i+2]*gather);
     }
     p.needsUpdate=true;
+    albedo.needsUpdate=true;
     smooth();
   }
   return {mesh,wind};
@@ -303,7 +361,7 @@ function wash(T) {
       position.setX(i,x+s*offset*Math.sqrt(taper));
       position.setY(i,.013+(k===1?.012:0)+.009*swell+.006*foam);
       const crest=Math.max(0,.28+.21*swell+.363*foam);
-      const bright=row===0?.58-.083*foam:crest*(.455-.086*row);
+      const bright=row===0?.58-.083*foam:crest*(.409-.091*row);
       color.setW(i,k===1?Math.min(.818,bright)*Math.pow(taper,.25):0);
     }
     position.needsUpdate=true;
@@ -319,6 +377,8 @@ export function buildBoat(T,h,surface) {
   rig(m);
   const root=new T.Group(),hull=m.finish(),cloth=sails(T,h,surface),water=wash(T);
   root.name=h.kind;
+  const wick=hull.getObjectByName('boat-lit');
+  if(wick)wick.material.userData.dayGain=.13;
   hull.add(cloth.mesh);
   root.add(hull,water.mesh);
   root.userData.lights=m.lights;
@@ -334,10 +394,10 @@ export function buildBoat(T,h,surface) {
   };
   root.userData.havenTick=t=>{
     seconds=t+phase;
-    heel=.023*Math.sin(seconds*.92);
+    heel=.031*Math.sin(seconds*.92)+.005*Math.cos(seconds*1.64);
     heave=.038*Math.sin(seconds*1.17)+.013*Math.sin(seconds*2.03);
     hull.rotation.z=heel;
-    hull.rotation.x=.009*Math.sin(seconds*.66);
+    hull.rotation.x=.013*Math.sin(seconds*.78)+.004*Math.cos(seconds*1.55);
     cloth.wind(seconds);
     place();
   };

@@ -1,51 +1,64 @@
 import { BOTH, TAU } from './architecture-mesh.js';
-import { awning, herbBox, shutters } from './architecture-street.js';
+import { awning, herbBox, shutters, rainwater } from './architecture-street.js';
 
-// Preserve the timber joinery, but give each room a distinct lamp and curtains.
-// The glass is in front of the drapes, behind the outside muntins. Derive the
-// room from the window order without advancing the house's construction seed.
+// The reveal, side curtains, panes and furnishings occupy separate planes.
+// A single light source behind each window falls off across the whole opening,
+// instead of restarting a gradient on each pane or every new wall.
 export function roomWindows(sash) {
-  let room=0;
   return (m,x,y,z,w,h,detail,open=false)=>{
     if(open) return sash(m,x,y,z,w,h,detail,true);
-    const k=room++;
-    const heat=[
-      [.638,.237,.061],[.124,.105,.081],[.397,.236,.122],
-      [.144,.193,.208],[.942,.47,.165],[.218,.104,.055],[.45,.272,.132],
-    ][(k*3+2)%7];
-    const lamp=.57+.21*Math.cos(1.74*k+x*1.3);
-    const curtain=k%4!==1;
-    let pane=0;
+    const [u,v,d]=m.place([x,y,z]);
+    const key=u*7.315+v*3.29+d*2.67+(m.seed%473)*.821;
+    const pick=k=>.5+.5*Math.sin(key+k*3.191+Math.sin(k*7.358));
+    const cold=pick(4)<.358;
+    const heat=cold?[.054,.072,.091]:[.87,.367+.088*pick(8),.105+.046*pick(2)];
+    const source=.23+.56*pick(19);
+    const level=(cold?.43:1)*(.57+.49*pick(7));
+    const fall=([a,b])=>{
+      const dx=(a-x)/w+.5-source,dy=(b-y)/h-.38;
+      return level*(.068+1/(1+18*dx*dx+11*dy*dy));
+    };
     const face=(slot,shade,points,weights,offset,uvAt)=>{
       if(slot!=='lit') return m.face(slot,shade,points,weights,offset,uvAt);
-      const row=pane%3, side=pane++<3?-1:1;
-      const gain=(side*(k%2?1:-1)<0?.69:1)*(row===2?.59:1);
-      const tint=heat.map(c=>c*gain);
-      m.face('lit',tint,points,weights.map(v=>lamp*v+.043));
-      // The glazing reflects the sky more strongly near the top reveal.
-      m.face('glass',row===2?'#bed4da':'#768e91',
-        points.map(([u,v])=>[u,v,z+.116]),[.32,.39,.74,.71]);
+      m.face('window',heat,points,points.map(fall));
+      const tilt=.0017*Math.sin(points[0][0]+points[0][1]*3.71);
+      m.face('glass','#8fa9b3',points.map(([a,b],i)=>[a,b,z+.118+tilt*(i%2)]),
+        points.map(([,b])=>.32+.48*(b-y)/h));
     };
     sash({...m,face},x,y,z,w,h,detail,false);
-    if(k%3===2) {
-      // Ink bottles on the inner ledge, between the drape and the daylight.
-      for(const sign of BOTH) {
-        const high=sign>0?.197:.139;
-        m.turn('glaze',sign>0?'#453731':'#4d645b',x+sign*w*.143,y,z+.074,
-          [[0,.032,.4],[.064,.039],[high-.062,.037],[high-.026,.017],[high,.021]],8);
-      }
+    // A single occupied room per house may light the outside edge of its
+    // sill. This uses the same finite pool of local lights as the street.
+    if(!cold && m.kind==='house' && !m.lights.length && y<2) {
+      const [a,b,c]=m.place([x+w*(source-.5),y+.37*h,z+.318]);
+      m.lights.push({x:a,y:b,z:c,color:'#efb372',intensity:level*1.54,distance:2.83,dayGain:.035});
     }
-    if(!curtain) return;
     for(const side of BOTH) {
-      const depth=z+.05, edge=x+side*w*.495;
-      const span=w*(side<0?.133:.201)*(.92+.39*Math.sin(k*2.77+side));
-      const hem=[.82,.38,.6,1.11];
-      for(let j=0;j<3;j++) for(let i=0;i<4;i++) {
-        const p=(r,t)=>[edge-side*span*hem[r]*(t/4),y+h*r/3,depth+(t%2)*.029];
-        const drape=[p(j,i),p(j,i+1),p(j+1,i+1),p(j+1,i)];
-        if(side>0) drape.reverse();
-        const fold=i%2?.65:.97;
-        m.face('lit',heat.map(c=>c*(k%3===0?.163:.071)),drape,[.47,fold,fold,.47]);
+      const edge=x+side*w*.498;
+      const span=w*(.126+.374*pick(side*3));
+      const hem=[.96,.694,.574,.839,1];
+      const drape=(j,i)=>{
+        const ripple=.5+.5*Math.cos(i*2.677+j*.136);
+        return [edge-side*span*hem[j]*i/10,y+.019+(h-.019)*(j/4),
+          z+.047+.029*ripple+.013*Math.sin(i*.87+j*.673)];
+      };
+      const dye=pick(6)<.27?'#7d7670':pick(6)<.66?'#a28e77':'#7b6859';
+      for(let j=0;j<4;j++) for(let i=0;i<10;i++) {
+        const q=[drape(j,i),drape(j,i+1),drape(j+1,i+1),drape(j+1,i)];
+        if(side>0) q.reverse();
+        m.face('pottery',dye,q,q.map(([,b,a])=>.36+12*(a-z-.037)*(.6+.32*Math.sin((b-y)*Math.PI/h))));
+      }
+      const outside=x+side*(w/2+.014);
+      // The far jamb is dark even when the glass catches the sky.
+      m.box('wood',.54,outside,y+h/2,z+.084,.054,h,.166,.007,.53);
+    }
+    if(pick(10)>.44) {
+      const hand=pick(11)>.5?1:-1;
+      m.box('wood',.74,x,y+.009,z+.077,w,.034,.089);
+      for(let i=0;i<(pick(16)<.5?1:3);i++) {
+        const high=.117+.149*pick(20+i),a=x+hand*(w*.174-.105*i);
+        const r=.026+.014*pick(24+i);
+        m.turn('glaze',['#453731','#4d645b','#935334'][i],a,y+.026,z+.076,
+          [[0,r*.84,.4],[high*.321,r],[high*.68,r],[high*.85,r*.54],[high,r*.61]],10);
       }
     }
   };
@@ -165,11 +178,11 @@ function loggia(m,w,belt) {
   for(const s of BOTH) {
     for(let i=0;i<5;i++) box('wood',m.tint,x0+s*(i+.5)*.169,1.292,.192,.164,2.565,.091,.011);
     for(const y of [.288,2.166]) {
-      box('metal',.646,x0+s*.48,y,.256,.73,.076,.045,.01);
+      box('metal','#7c6858',x0+s*.48,y,.256,.73,.076,.045,.01);
       for(const a of [.181,.69]) box('brass','#debf74',x0+s*a,y,.293,.043,.043,.032,.009);
     }
     box('ashlar',1.09,x0+s*.957,1.373,.117,.202,2.746,.372,.015);
-    box('metal',.76,x0+s*.179,1.334,.269,.089,.165,.079,.011);
+    box('metal','#7c6858',x0+s*.179,1.334,.269,.089,.165,.079,.011);
     arch('brass','#dcaf6c',x0+s*.179,1.242,.321,.078,.087,.023,.032,13,0,TAU);
   }
   box('ashlar',1.12,x0,2.661,.091,2.276,.191,.421,.014);
@@ -178,10 +191,10 @@ function loggia(m,w,belt) {
     const r=.61,y=1.972;
     box('wood',.63,x,1.346,.04,r*2,1.257,.219);
     const glass=[[x-r,.732,.158],[x+r,.732,.158],[x+r,y,.158],[x-r,y,.158]];
-    face('lit',x<-1?'#c6894d':'#74583e',glass,
+    face('window',x<-1?'#bf8037':'#74583e',glass,
       [.36,.63,.33,.09]);
     face('glass','#86a7af',glass.map(([u,v,z])=>[u,v,z+.009]),[.3,.38,.72,.72]);
-    face('lit',x<-1?'#80512a':'#533928',Array.from({length:10},(_,j)=>[x+Math.cos(j*Math.PI/9)*r,y+Math.sin(j*Math.PI/9)*r,.158]));
+    face('window',x<-1?'#80512a':'#533928',Array.from({length:10},(_,j)=>[x+Math.cos(j*Math.PI/9)*r,y+Math.sin(j*Math.PI/9)*r,.158]));
     for(const dx of [-.32,0,.32]) box('wood',.71,x+dx,1.36,.181,.062,1.241,.083);
     for(let i=1;i<6;i++) {
       const a=TAU*i/12;
@@ -278,6 +291,7 @@ export function waterfrontHouse(m,type,{sash:timberSash,portal,gallery}) {
   if(market) block(-w,w,d,d+.615);
   if(inn) block(-2.58,2.58,d,d+.93);
   const lip=market?.412:.441;
+  if(!inn) rainwater(m,w,d,eave-.177,.498);
   tiledRoof(m,w+lip,d+.498,eave,height,-w+(market?-.289:.799),w-(inn?.27:1.293),market?-.75:.227);
   if(market || inn) {
     for(const side of BOTH) dormer(m,side*w*.49,eave+.365,market?1.942:2.494,sash);

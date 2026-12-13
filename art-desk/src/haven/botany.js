@@ -14,7 +14,7 @@ export function foliageMaterial(T) {
   const time = uniform(0);
   const material = new T.MeshStandardNodeMaterial({
     map: foliageAtlas(T), vertexColors: true, side: T.DoubleSide, roughness: .88,
-    alphaTest: .31,
+    alphaTest: .39,
   });
   material.name = 'haven-foliage';
   material.userData = { managed: true, sharedMaterial: true };
@@ -124,39 +124,69 @@ export function buildBotany(THREE, h, surface) {
     }
   }
 
-  // Fold each blade lengthwise. Differently tilted halves catch alternating
-  // strips of skylight as the viewer moves around the clump.
+  // Trace the arc of a blade through its stem, broad shoulder and curling
+  // tip. The twist at each station also changes the sky seen by its faces.
   function rosette(p, size, count) {
     const phase = detail() * TAU;
     for (let j = 0; j < count; j++) {
       const a = phase + j * 2.4 + detail() * .32;
       const reach = size * (.23 + detail() * .56);
       const height = size * (.55 + detail() * .56);
-      const mid = around(p, a, reach * .35, height * .57);
-      const tip = around(p, a + detail() * .21, reach, height * (1 - .65 * reach / size));
-      const span = radial(a + Math.PI / 2).multiplyScalar(size * (.035 + .067 * detail()));
-      const ridge = mid.clone().add(V(0, span.length() * .47, 0));
-      const color = C(0x598549).lerp(C(detail() < .15 ? 0xd4aa68 : 0xacbc61), detail());
-      const n = radial(a + Math.PI, 1.33).normalize();
-      const bend = height * .096;
-      const k = shoots.point(p, n, color.clone().multiplyScalar(.31), .5, 0, 0);
-      for (const sign of [-1, 1]) {
-        const normal = n.clone().addScaledVector(span, sign * .51 / span.length()).normalize();
-        shoots.point(mid.clone().addScaledVector(span, sign), normal, color, (sign + 1) / 2, .5, bend * .34);
+      const width = size * (.031 + .042 * detail());
+      const dip = .21 + .79 * reach / size, twist = (detail()-.5)*1.29;
+      const color = C(0x52763b).lerp(C(detail() < .15 ? 0xd4aa68 : 0x96a94a), detail());
+      const n = radial(a + Math.PI, .54).normalize();
+      const k = shoots.point(p, n, color.clone().multiplyScalar(.21), .5, 0, 0);
+      for (let i = 1; i < 5; i++) {
+        const t = i / 5, angle = a + .32*t*twist;
+        const q = around(p, angle, reach * t**1.61, height * t * (1.42 - dip*t));
+        const span = radial(angle + Math.PI / 2, twist*t).normalize();
+        const normal = radial(angle, 1).multiplyScalar(dip*t*2-1.42);
+        normal.y = Math.max(.28, reach/height*1.61*t**.61);
+        normal.normalize();
+        const light = color.clone().multiplyScalar(.32 + .78 * t);
+        const r = width * sin(Math.PI * t) ** .74;
+        for (const sign of [-1,1]) {
+          const side = normal.clone().addScaledVector(span, sign*.34 - twist*t).normalize();
+          shoots.point(q.clone().addScaledVector(span, r*sign), side, light,
+            (sign+1)/2, t, height*.094*t*t);
+        }
+        const v = k + i*2;
+        if (i === 1) shoots.indices.push(k, v - 1, v);
+        else shoots.quad(v - 3, v - 1, v, v - 2);
       }
-      shoots.point(ridge, n, color.clone().multiplyScalar(1.22), .5, .5, bend * .34);
-      shoots.point(tip, V(0, 1, 0), color.clone().lerp(C(0xe0c478), .27), .5, 1, bend);
-      shoots.indices.push(k, k + 1, k + 3, k, k + 3, k + 2, k + 1, k + 4, k + 3, k + 3, k + 4, k + 2);
+      const tip = around(p, a+.32*twist, reach, height*(1.42-dip));
+      shoots.point(tip, radial(a,.94).normalize(), color.clone().lerp(C(0xc8ac63), .2),
+        .5, 1, height * .094);
+      shoots.indices.push(k + 7, k + 9, k + 8);
     }
   }
 
-  function spray(p, q, span, n, tile, color, bend) {
+  let ridges = h.kind==='grove' ? 1710 : h.kind==='crag' ? 362 : 0;
+  function spray(p, q, span, n, tile, color, bend, anchor = 0, fork = false) {
     const u = (tile % 4) * .25, v = (tile >> 2) * .25;
     const base = color.clone().multiplyScalar(.61);
     const side = span.clone().normalize().multiplyScalar(.37);
     const left = n.clone().sub(side).normalize(), right = n.clone().add(side).normalize();
-    const i = leaves.point(p.clone().sub(span), left, base, u, v, 0);
-    leaves.point(p.clone().add(span), right, base, u + .25, v, 0);
+    const i = leaves.point(p.clone().sub(span), left, base, u, v, anchor);
+    if(fork && ridges>0){
+      // Drape the side shoots below the midrib. The midrib stays attached
+      // to the wood while the thinner ends twist in wind above the branch.
+      ridges--;
+      const ridge = n.clone().multiplyScalar(span.length()*.64);
+      const tip = q.clone().addScaledVector(span,.17*cos(p.y*6.7+q.z)).add(ridge);
+      const fold = span.clone().multiplyScalar(.85);
+      fold.y += .41*span.length()*sin(p.x*7+q.y);
+      leaves.point(p,n,base,u+.125,v,anchor);
+      leaves.point(p.clone().add(span),right,base,u+.25,v,anchor);
+      leaves.point(q.clone().sub(fold),left,color,u,v+.25,bend);
+      leaves.point(tip,n,color.clone().multiplyScalar(1.24),u+.125,v+.25,bend*.87);
+      leaves.point(q.clone().add(fold),right,color,u+.25,v+.25,bend);
+      leaves.quad(i,i+1,i+4,i+3);
+      leaves.quad(i+1,i+2,i+5,i+4);
+      return;
+    }
+    leaves.point(p.clone().add(span), right, base, u + .25, v, anchor);
     leaves.point(q.clone().add(span), right, color, u + .25, v + .25, bend);
     leaves.point(q.clone().sub(span), left, color, u, v + .25, bend);
     leaves.quad(i, i + 1, i + 2, i + 3);
@@ -206,7 +236,9 @@ export function buildBotany(THREE, h, surface) {
 
   function spruce(p, height, levels, shoots, drift) {
     const path = [], radii = [], radius = height * range(.013, .018);
-    const lean = range(-.18, .18), hue = C(0x4c7352).lerp(C(0x859151), rng() * .57);
+    const lean = range(-.38, .38), hue = C(0x375d49).lerp(C(0x7d8143), rng() * .63);
+    const lost = range(.09,.31), sweep = range(.04,.23), crown = range(.67,1.14);
+    const leanAngle=angle();
     for (let i = 0; i <= levels; i++) {
       const t = i / levels;
       path.push(V(p.x + drift * t ** 1.6 + sin(t * 7) * height * .008,
@@ -218,30 +250,35 @@ export function buildBotany(THREE, h, surface) {
     const whorl = angle();
     for (let i = 2; i < levels; i++) {
       const t = i / levels, tip = t > .78;
-      const reach = height * (.015 + .239 * (1 - t) ** .73) * range(.88, 1.09);
+      const reach = height * (.018 + .238 * (1 - t) ** crown) * range(.65, 1.18);
+      // Shade kills whole whorls on the sheltered side. Keep a visible
+      // cambium and branch stubs through gaps in the older lower limbs.
+      const bare = t<lost || (t<.72 && rng()<.094);
       for (let j = 0; j < 5; j++) {
         const a = whorl + i * 2.4 + j * TAU / 5 + range(-.27, .27);
-        const dead = t < .27 && rng() < .38;
-        const length = reach * range(.75, 1.13) * (dead ? .29 : 1);
+        const dead = bare || (t < .72 && rng() < .31*(1-t)+.065);
+        const length = reach * range(.69, 1.19) * (dead ? range(.08,.38) : 1)
+          * (1 + sweep * cos(a - leanAngle));
         const root = path[i].clone().lerp(path[i + 1], rng() * .46);
-        const pitch = -.29 + .43 * t + range(-.14, .14);
-        const elbow = around(root, a, .55 * length, length * pitch * .78);
+        const pitch = -.33 + .49 * t + range(-.21, .18);
+        const elbow = around(root, a, .55 * length, length * (pitch * .78 - .058));
         const end = around(root, a + range(-.11, .11), length,
-          length * (pitch + (dead ? -.14 : .1)) + (tip ? height * .022 : 0));
+          length * (pitch + (dead ? -.14 : .184)) + (tip ? height * .022 : 0));
         limb([root, elbow, end], [length * .025, length * .014, .003], 4);
         if (dead) continue;
-        const bough = hue.clone().lerp(C(0x88994a), .26 * t).multiplyScalar(range(.65, 1.16));
+        const bough = hue.clone().lerp(C(0x88994a), .21 * t).multiplyScalar(range(.61, 1.19)*(.67+.51*t));
         for (let s = 0; s < shoots; s++) {
-          const u = (s + rng()) / shoots;
+          const u = .119 + .881*(s + rng()) / shoots;
           const from = u < .55 ? root.clone().lerp(elbow, u / .55) : elbow.clone().lerp(end, (u - .55) / .45);
           const side = s % 2 ? 1 : -1;
           const az = a + side * range(.67, 1.64) * (1 - .68 * u);
-          const len = (length * .46 + height * .046) * range(.73, 1.13) * (1 - .36 * u);
-          const fall = range(-.91, .21) + .21 * u + (tip ? .34 : 0);
+          const len = (length * .294 + height * .027) * range(.59, 1.38) * (1 - .34 * u);
+          const fall = range(-.97, .27) + .23 * u + (tip ? .34 : 0);
           const to = around(from, az, len * (.84 - .28 * Math.abs(fall)), fall * len);
-          const span = radial(az + Math.PI / 2, range(-1.12, 1.12)).multiplyScalar(.4 * len);
+          const span = radial(az + Math.PI / 2, range(-1.16, 1.16)).multiplyScalar(.258 * len);
           const color = bough.clone().multiplyScalar((.61 + .69 * u) * range(.79, 1.21));
-          spray(from, to, span, radial(az, 1.65).normalize(), Math.floor(rng() * 4), color, len * .063);
+          spray(from, to, span, radial(az, 1.21+fall*.47).normalize(), Math.floor(rng() * 4),
+            color, len * .084,0,h.kind==='grove' ? s%3!==1 : s%6===1);
         }
       }
     }
@@ -258,15 +295,18 @@ export function buildBotany(THREE, h, surface) {
     const trunk = [p, V(-.07, .65, 0), V(.08, 1.7, -.08), V(.41, 2.67, -.2),
       V(.43, 3.75, -.05), V(.16, 4.88, -.2), V(.38, 6.1, -.24), V(.57, 7.2, .04)];
     limb(trunk, [.62, .45, .39, .36, .29, .21, .15, .03], 13);
-    const phase = angle();
+    const phase = angle(), spanX = range(.79,1.26), spanY=range(.72,1.29);
+    const wind = range(.03,.34);
     for (let i = 0; i < 12; i++) {
       const start = trunk[2 + Math.floor(i * .42)];
-      const a = i * 2.4 + phase, reach = range(1.55, 2.46) * (1 - .41 * i / 12);
-      const elbow = around(start, a + range(-.32, .32), reach * .46, range(.63, 1.3));
+      const a = i * 2.4 + phase, reach = range(1.29, 2.64) * (1 - .41 * i / 12)
+        * spanX * (1 + wind*cos(a));
+      const elbow = around(start, a + range(-.32, .32), reach * .46, range(.53, 1.38) * spanY);
       const knee = around(elbow, a - .23, reach * .38, range(.29, .78));
-      const end = around(knee, a + .34, reach * .16, range(.51, 1.11));
+      const end = around(knee, a + .34, reach * .16, range(.31, 1.21) * spanY);
       limb([start, elbow, knee, end], [.18, .123, .078, .037], 8);
-      const hue = C(0x719447).lerp(C(0xb9bd57), rng() * .72);
+      const hue = C(0x58834a).lerp(C(0xb2ae52), rng() * .71)
+        .multiplyScalar(.72+.39*i/11);
       for (let j = 0; j < 6; j++) {
         const base = j < 2 ? elbow : j < 4 ? knee : end;
         const az = a + range(.29, 1.72) * (j % 2 ? 1 : -1);
@@ -278,13 +318,14 @@ export function buildBotany(THREE, h, surface) {
           const node = k < 2 ? crook : fork;
           const tip = around(node, b, range(.45, .95), range(-.02, .89));
           limb([node, tip], [.021, .003], 3);
-          for (let l = 0; l < 14; l++) {
+          for (let l = 0; l < 11; l++) {
             const theta = angle();
             const from = node.clone().lerp(tip, range(.25, 1.03));
-            const len = range(.58, 1.05), pitch = range(-.71, .85);
+            const len = range(.37, .82), pitch = range(-.77, .86);
             const to = around(from, theta, len * sqrt(1 - pitch * pitch), len * pitch);
             const span = radial(theta + Math.PI / 2, range(-.96, .96)).multiplyScalar(.43 * len);
-            const color = hue.clone().multiplyScalar(range(.74, 1.36) * (.89 + .35 * pitch));
+            const sun = Math.min(1, Math.hypot(to.x, to.z)*.19 + to.y*.068);
+            const color = hue.clone().multiplyScalar(range(.78, 1.36) * (.98 + .28 * pitch) * (.41+.72*sun));
             spray(from, to, span, radial(theta, 1.4 + pitch).normalize(), 4 + Math.floor(rng() * 4),
               color, len * .078);
           }
@@ -296,15 +337,15 @@ export function buildBotany(THREE, h, surface) {
   function grove() {
     if (h.seed & 1) broadleaf(V(0, 0, 0));
     else {
-      spruce(V(-.74, 0, -.75), range(10.5, 12.3), 24, 24, range(.23, .99));
-      spruce(V(1.63, 0, .99), range(6.8, 9.65), 19, 21, range(.12, .58));
-      spruce(V(-2.26, 0, 1.5), range(3.8, 6.45), 15, 15, range(.12, .63));
+      spruce(V(-.74, 0, -.75), range(10.5, 12.3), 22, 22, range(.23, .99));
+      spruce(V(1.63, 0, .99), range(5.9, 9.45), 17, 19, range(.12, .58));
+      spruce(V(-2.26, 0, 1.5), range(2.7, 5.96), 14, 14, range(.12, .63));
     }
     for (let i = 0; i < 48; i++) {
       const base = around(V(0, 0, 0), angle(), range(.5, 3.43), 0);
       const size = range(.24, .82);
       litter(base, size * .73, 12);
-      rosette(base, size, 9);
+      rosette(base, size, 7);
       for (let j = 0; j < 18; j++) {
         tuft(around(base, angle(), rng() * .6, 0), size * range(.39, 1.05), j % 4 === 0);
       }
@@ -319,6 +360,7 @@ export function buildBotany(THREE, h, surface) {
     const lean = large ? height * .079 : 0;
     const cap = V(p.x + lean, p.y + height, p.z);
     const pale = C(0xc9cfe3).lerp(C(0x8394b4), rng()).multiply(tint);
+    if (h.kind === 'garden') pale.lerp(C(0xe8d6b7), .37);
     const moss = C(0x839c56).lerp(C(0x425d3e), rng());
     const corners = [];
     for (let j = 0; j < sides; j++) {
@@ -430,13 +472,32 @@ export function buildBotany(THREE, h, surface) {
     const bend = height * .081;
     const stem = C(0x6c8435);
     const point = (pos, c, w = bend) => flowers.point(pos, null, c, .012, .012, w);
-    for (let j = 0; j < 2; j++) {
-      const theta = a + j * Math.PI / 2;
-      const k = point(around(p, theta, -.003, 0), stem, 0);
-      point(around(p, theta, .003, 0), stem, 0);
-      point(around(tip, theta, .002, 0), stem);
-      point(around(tip, theta, -.002, 0), stem);
-      flowers.quad(k, k + 1, k + 2, k + 3);
+    const elbow=around(p.clone().lerp(tip,.53),a+1.74,height*.068*sin(a*2.3),0);
+    const along=t=>t<.53?p.clone().lerp(elbow,t/.53):elbow.clone().lerp(tip,(t-.53)/.47);
+    const edge=(q,r,theta,amount)=>{
+      const k=point(around(q,theta,-r,0),stem,bend*amount);
+      point(around(q,theta,r,0),stem,bend*amount);
+      return k;
+    };
+    // Two twisted ribbons meet on the stem's elbow. Two extra faces per
+    // plant also cover the underside of the flared receptacle.
+    const foot=edge(p,.0043,a,0),joint=edge(elbow,.0031,a+.79,.53),end=edge(tip,.0023,a+1.15,1);
+    flowers.quad(foot,foot+1,joint+1,joint);
+    flowers.quad(joint,joint+1,end+1,end);
+    for(const theta of [a,a+1.57]){
+      const k=point(around(tip,theta,.014,.002),stem);
+      point(around(tip,theta,-.014,.002),stem);
+      point(around(tip,theta,0,-.023),stem);
+      flowers.indices.push(k,k+1,k+2);
+    }
+    // Paired bracts remain attached to the stem as it bends. Their base
+    // flex must interpolate the same two wind anchors as the stem.
+    for (const t of [.39,.68]) {
+      const theta = a + (t<.5 ? 0 : Math.PI);
+      const root = along(t);
+      const q = around(root,theta,.139*height,.113*height);
+      spray(root,q,radial(theta+Math.PI/2).multiplyScalar(height*.061),
+        radial(theta,1.2).normalize(),12+tile,C(0x839649),bend*(t+.13),bend*t);
     }
     const radius = range(.024, .053), tilt = range(.04, .87);
     const color = tint.clone().multiplyScalar(range(.69, 1.06));
@@ -445,7 +506,9 @@ export function buildBotany(THREE, h, surface) {
     for (const r of [.24, .61, 1]) {
       for (let j = 0; j < 8; j++) {
         const theta = j * TAU / 8 + a;
-        const rise = r * cos(theta - a) * tilt + r ** 2 * range(.08, .41);
+        const cup=tile===0?.64:tile===2?.22:.47;
+        const rise = r * cos(theta - a) * tilt + r ** 1.44 * (cup+range(-.23,.23))
+          + .17*sin(3*theta+a)*r + .09*cos(5*theta)*r*r;
         const q = around(tip, theta, radius * r, radius * rise);
         const k = flowers.point(q, null, color, u + .25 * r * cos(theta), v + .25 * r * sin(theta), bend);
         const next = j === 7 ? k - 7 : k + 1;
@@ -461,13 +524,13 @@ export function buildBotany(THREE, h, surface) {
       return V(2.07 * d * cos(a), 0, 1.08 * d * sin(a));
     };
     for (let j = 0; j < 20; j++) {
-      const d = range(.083, .37);
+      const d = range(.068, .236);
       slab(bank(), d, d * range(.53, 1), d * range(.69, 1.23), 7, false);
     }
-    for (let j = 0; j < 72; j++) {
+    for (let j = 0; j < 52; j++) {
       const base = bank(), size = range(.14, .49);
       litter(base, size * .85, 12);
-      rosette(base, size * 1.17, 7);
+      rosette(base, size * 1.11, 6);
       for (let k = 0; k < 13; k++) {
         const p = around(base, angle(), rng() * .32, 0);
         const edge = Math.hypot(p.x / 2.43, p.z / 1.34);
@@ -509,4 +572,126 @@ export function buildBotany(THREE, h, surface) {
     minZ: (p.z - r) * scale, maxZ: (p.z + r) * scale,
   }));
   return group;
+}
+
+// Roadside growth is part of a vacant environment. Assemble all of it into
+// two batches. Positions stay in the owner's cell even at peak gust, and
+// planting uses a local stream so a new house cannot change another grove.
+export function buildHedgerows(T,root,cells,y,road,noise,surface,low) {
+  if(!cells.length)return;
+  const canopy=new Batch(), wood=new Batch();
+  const V=(x,y,z)=>new T.Vector3(x,y,z);
+  const local=(a,d,h=0)=>V(cos(a)*d,h,sin(a)*d);
+  function twig(p,q,r,top,color,sides) {
+    const dir=q.clone().sub(p).normalize();
+    const side=dir.clone().cross(V(0,0,1)).normalize(),cross=dir.clone().cross(side);
+    for(let j=0;j<=sides;j++) {
+      const a=TAU*j/sides;
+      const normal=side.clone().multiplyScalar(cos(a)).addScaledVector(cross,sin(a));
+      const k=wood.point(p.clone().addScaledVector(normal,r),normal,color,a*r,p.y*1.8);
+      wood.point(q.clone().addScaledVector(normal,top),normal,color,a*r,q.y*1.8);
+      if(j)wood.quad(k-2,k,k+1,k-1);
+    }
+  }
+  function frond(p,q,width,a,tile,color) {
+    const span=local(a,width,.21*width*sin(a*5));
+    const n=local(a+1.57,.44,.9).normalize();
+    const u=(tile%4)*.25, v=(tile>>2)*.25;
+    const base=color.clone().multiplyScalar(.43);
+    const bend=Math.min(.089,.1*p.distanceTo(q));
+    const k=canopy.point(p.clone().sub(span),n,base,u,v,0);
+    canopy.point(p.clone().add(span),n,base,u+.25,v,0);
+    canopy.point(q.clone().add(span),n,color,u+.25,v+.25,bend);
+    canopy.point(q.clone().sub(span),n,color,u,v+.25,bend);
+    canopy.quad(k,k+1,k+2,k+3);
+  }
+  for(const {gx,gz} of cells) {
+    const random=mulberry32(74129^gx*127^gz*2213);
+    const range=(a,b)=>a+(b-a)*random(),angle=()=>random()*TAU;
+    const origin=V(gx*16+8,y-.024,gz*16+8);
+    function stand(p,h,pine) {
+      const yaw=angle();
+      const trunk=p.clone().add(local(yaw,h*range(.012,.096),h));
+      const bark=new T.Color(pine?0x957253:0xbeae88).multiplyScalar(range(.61,1.16));
+      const leaf=new T.Color(pine?0x456346:0x668044)
+        .lerp(new T.Color(pine?0x79855b:0xb89c51),random()*.72);
+      const r=h*range(.012,.017);
+      twig(p,trunk,r,.006,bark,6);
+      const limbs=pine?22:15;
+      const reach=range(.151,.215), rise=range(.21,.39);
+      for(let i=0;i<limbs;i++) {
+        const t=.18+.76*(i+random())/limbs,a=yaw+i*2.4+range(-.46,.46);
+        const start=p.clone().lerp(trunk,t);
+        const length=h*reach*range(.68,1.2)*(pine?(1-t)**.67:1-.67*t);
+        const end=start.clone().add(local(a,length,h*(pine?range(-.067,.049):rise*(1-.48*t))));
+        twig(start,end,.32*r,.003,bark,3);
+        const n=low?6:pine?13:15;
+        for(let j=0;j<n;j++) {
+          const side=a+range(-1.69,1.69);
+          const len=pine?.45*length+h*.054:range(.092,.151)*h;
+          const base=start.clone().lerp(end,range(.17,1));
+          const q=base.clone().add(local(side,(pine?.78:.68)*len,
+            len*(pine?range(-.76,.24):range(-.51,.88))));
+          const color=leaf.clone().multiplyScalar(range(.59,1.22)*(.61+.61*t));
+          frond(base,q,len*(pine?.49:.56),side+1.57,Math.floor(random()*4)+(pine?0:4),color);
+        }
+      }
+    }
+    function thicket(p,height,n) {
+      const room=8-Math.max(Math.abs(p.x-origin.x),Math.abs(p.z-origin.z));
+      const h=Math.min(height,(room-.1)*.71);
+      const sage=new T.Color(0x59733b).lerp(new T.Color(0xbba352),random()*.71);
+      const a=angle();
+      for(let j=0;j<n;j++){
+        const theta=j*2.4+a;
+        const base=p.clone().add(local(theta,h*random()*.37));
+        const q=base.clone().add(local(theta,range(.19,.57)*h,h*range(.39,1.13)));
+        const tile=random()<.65?12:4;
+        frond(base,q,h*range(.19,.41),theta+1.57,tile+Math.floor(random()*4),
+          sage.clone().multiplyScalar(range(.62,1.13)));
+      }
+    }
+    // Wind-pruned thickets alternate with taller trees. Keep the middle
+    // open for visitors and the dry path legible in both directions.
+    const shoulder=angle(),distance=range(3.9,5.41);
+    const bank=gx<-1&&Math.abs(gz)===1;
+    const exposed=gx===-4||gx===2||gz<=-3||gz>=3;
+    const density=noise(origin.x*.057,origin.z*.067);
+    const baseCount=exposed?3:bank?1:2;
+    for(let j=0;j<(low?1:baseCount);j++){
+      const a=shoulder+j*range(.6,1.57);
+      // On either side of the sailing lane keep the high branches on the
+      // landward half and the exposed rock lip clear.
+      const p=origin.clone().add(bank&&gx===-2
+        ? V(range(2.9,4.1),0,Math.sign(gz)*range(2.6,3.8))
+        : local(a,distance));
+      if(road(p.x,p.z)<1.84)continue;
+      const room=8-Math.max(Math.abs(p.x-origin.x),Math.abs(p.z-origin.z));
+      const h=Math.min(room*1.67,(j?range(2.7,5.9):range(5.5,9.4))*(.77+density*.47));
+      stand(p,h,random()<.49);
+      thicket(p,range(.67,1.27),low?11:27);
+    }
+    for(let j=0;j<(low?4:12);j++){
+      const a=angle(),d=range(4.59,6.32);
+      const p=origin.clone().add(local(a,d));
+      if(road(p.x,p.z)<1.76)continue;
+      const patch=noise(p.x*.17,p.z*.19);
+      const h=(.36+patch)*range(.57,1.04);
+      thicket(p,h,low?7:19);
+      if(low)continue;
+      for(let k=0;k<3;k++){
+        const q=p.clone().add(local(a+range(1.15,1.89),range(.09,.61)));
+        thicket(q,h*range(.22,.59),8);
+      }
+    }
+  }
+  function add(batch,name,material) {
+    if(!batch.indices.length){
+      if(!material.userData.sharedMaterial)material.dispose();
+      return;
+    }
+    root.add(batch.mesh(T,name,material));
+  }
+  add(wood,'meadow-wood',surface('wood',{vertexColors:true}));
+  add(canopy,'meadow-growth',foliageMaterial(T).material);
 }
