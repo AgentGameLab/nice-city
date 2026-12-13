@@ -136,8 +136,11 @@ export function layChart(T,root,x0,z0,yaw) {
       const curl=note?.011*(v*(1-u))**3:.0019*Math.cos(u*Math.PI*8)**10;
       points.push(-2.21+z+dz*c-dx*s,1.0026+wave+curl,-x-dx*c-dz*s);
       uv.push(u*u1/W,(v0+v*(v1-v0))/H);
-      const shade=note?.93:1-.31*Math.exp(-110*(u-.6)**2-68*(v-.69)**2)
-        -.34*Math.exp(-Math.min(u,1-u)*38);
+      // The pin, lid hinge and worn rim sit on the sheet. Occlusion
+      // follows their dimensions rather than a spot in the middle.
+      const gap=Math.max(0,Math.hypot(dx-.115,dz-.16)-.104);
+      const shadow=.49*Math.exp(-gap*41)+.22*Math.exp(-gap*12);
+      const shade=note?.93:1-shadow-.34*Math.exp(-Math.min(u,1-u)*38);
       tint.push(shade,shade,shade);
       if(i>0&&j>0)indices.push(k-cols-2,k-1,k,k-cols-2,k,k-cols-1);
     }
@@ -154,7 +157,7 @@ export function layChart(T,root,x0,z0,yaw) {
   map.colorSpace=T.SRGBColorSpace;
   map.generateMipmaps=true;map.magFilter=T.LinearFilter;
   map.minFilter=T.LinearMipmapLinearFilter;map.anisotropy=8;map.needsUpdate=true;
-  const mat=new T.MeshStandardMaterial({vertexColors:true,map,roughness:.93});
+  const mat=new T.MeshStandardMaterial({vertexColors:true,map,roughness:.9,bumpMap:map,bumpScale:.00023});
   mat.addEventListener('dispose',()=>map.dispose());
   const mesh=new T.Mesh(g,mat);
   mesh.name='lodge-manuscripts';mesh.receiveShadow=true;

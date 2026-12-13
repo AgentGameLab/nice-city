@@ -279,39 +279,43 @@ function wovenRunner(m) {
 function rolledEdge(m,side,r) {
   // The actual sheet winds into a hollow roll. A narrow rim joins both skins,
   // leaving the centre open to the room and the light at the far end.
-  const count=side>0?98:71, half=.00032;
+  const count=side>0?82:58, half=.00032;
+  const sections=[-1,-.43,.37,1];
   const angle=t=>(.731*t+.269*t*t)*TAU*(side<0?1.64:2.24);
   function p(t,end,skin) {
     const a=angle(t),bend=Math.sin(a*.83+end)*t;
     const oldFold=t*Math.sin(a*2+end*1.7+side);
     const radius=r*(1-.67*t+.046*bend+.058*oldFold)+half*skin;
     const edge=t*(.00181*Math.cos(5*a+end)+.00056*Math.cos(11*a-end));
-    const curl=t*(1-end*end)*(.003*Math.sin(1.3*a+side)+.0013);
-    return [side*(.509+radius*Math.sin(a)+.003*bend+curl),
-      .005+r-half-radius*Math.cos(a)+.002*oldFold+curl*.41,
-      end*(.365-.003*t+.0039*bend+edge)];
+    const curl=t*(1-end*end)*(.004*Math.sin(1.3*a+side)+.0013);
+    const taper=1+(.096*side-.073)*end+.067*Math.sin(end*5);
+    return [side*(.509+radius*taper*Math.sin(a)+.003*bend+curl),
+      .006+(r-half-radius*Math.cos(a))*taper+.002*oldFold+curl*.41,
+      end*(.365-.003*t+.0039*bend+edge)+t*(.005+.006*side)];
   }
   const normal=(t,skin)=>[skin*side*Math.sin(angle(t)),-skin*Math.cos(angle(t)),0];
   for(let i=0;i<count;i++) {
     const a=i/count,b=(i+1)/count;
-    for(const skin of BOTH)for(let j=-1;j<1;j++) {
-      const q=[p(a,j,skin),p(b,j,skin),p(b,j+1,skin),p(a,j+1,skin)];
+    for(const skin of BOTH)for(let j=0;j<sections.length-1;j++) {
+      const u=sections[j],v=sections[j+1];
+      const q=[p(a,u,skin),p(b,u,skin),p(b,v,skin),p(a,v,skin)];
       const n=[normal(a,skin),normal(b,skin),normal(b,skin),normal(a,skin)];
-      const shade=(t,k)=>(skin>0?.953:.53)*(1-t*.48)*
+      const shade=(t,k)=>(skin>0?1.31:.79)*(1-t*.48)*
         (.94+.11*Math.sin(angle(t)*1.55+side+k)-.133*k*k);
-      const tint=[shade(a,j),shade(b,j),shade(b,j+1),shade(a,j+1)];
+      const tint=[shade(a,u),shade(b,u),shade(b,v),shade(a,v)];
       // The same diagonal must span both skins on a non-planar fold.
       // Reversing all four corners would pinch the paper through itself.
       if(side!==skin) for(const row of [q,n,tint]) [row[1],row[3]]=[row[3],row[1]];
-      m.curvedFace('pottery','#d5b983',q,n,tint,([x,y,z])=>[z*.39,x*.72+y*.61]);
+      m.curvedFace('pottery','#f9d895',q,n,tint,([x,y,z])=>[z*.39,x*.72+y*.61]);
     }
     for(const end of BOTH) {
       const rim=[p(a,end,1),p(b,end,1),p(b,end,-1),p(a,end,-1)];
       m.face('pottery','#ffe0ab',side===end?rim:rim.reverse(),[1.27,1.21,1.03,1.24]);
     }
   }
-  for(let j=-1;j<1;j++) {
-    const cut=[p(1,j,1),p(1,j,-1),p(1,j+1,-1),p(1,j+1,1)];
+  for(let j=1;j<sections.length;j++) {
+    const u=sections[j-1],v=sections[j];
+    const cut=[p(1,u,1),p(1,u,-1),p(1,v,-1),p(1,v,1)];
     m.face('pottery','#bc9963',side>0?cut:cut.reverse());
   }
 }
@@ -377,7 +381,7 @@ function chart(m) {
     // balanced needle, rather than a bar standing proud of the dial.
     turn('brass',gold,.115,.007,.16,[[0,.102,.46],[.004,.107,.92],[.009,.111],[.029,.111,.72],
       [.033,.113,1.11],[.038,.111],[.04,.105,.63],[.048,.105],[.05,.101,1.3],
-      [.05,.093,.87],[.035,.093,.5]],81,0,false,true);
+      [.05,.093,.87],[.035,.093,.5]],68,0,false,true);
     turn('glaze','#ba9b69',.115,.038,.16,[[0,.094,.37],[.007,.094]],71);
     // A shallow, clear cover above the balanced needle.
     turn('glass','#ceefef',.115,.054,.16,[[0,.093,.2],[.004,.092,.71],[.014,.01,.91]],48,0,false,true);
@@ -398,7 +402,7 @@ function chart(m) {
     const mark=(a,r,z)=>[.115+Math.cos(a)*r,.142+Math.sin(a)*r,z];
     const rim=[[.078,.056,.5],[.082,.059,1.21],[.085,.059,.88],[.086,.057,.47],
       [.09,.057,1.06],[.093,.055,.68],[.093,.047,.61],[.09,.042,.86],[.076,.04,.79]];
-    const rimSteps=86;
+    const rimSteps=75;
     for(let k=1;k<rim.length;k++) {
       const [r,z,f]=rim[k-1],[q,w,g]=rim[k];
       for(let j=0;j<rimSteps;j++) {

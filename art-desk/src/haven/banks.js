@@ -36,12 +36,92 @@ function batch(root,material,blades=false) {
   };
 }
 
+// Six weathered rocks share a single measured surface atlas.
+// Only the fixed, locally distributed bank kit is loaded. An authored
+// cell may suppress its shoreline, but never supplies a texture URL.
+async function loadShoreStone(signal){
+  const {loadGltfCached}=await import('../objects/gltf-loader.js');
+  const base='art-desk/assets/showcase/haven/rock_moss_set_01';
+  const scan=await loadGltfCached(base+'.glb');
+  if(signal.aborted)return;
+  const shapes=[];
+  scan.scene.traverse(o=>{
+    if(o.isMesh&&o.geometry.index?.count<=456*3)shapes.push(o.geometry);
+  });
+  if(shapes.length!==6)throw Error('Incomplete bank kit');
+  const loader=new T.TextureLoader(),tiles=[];
+  const loaded=await Promise.allSettled(['diff','nor_gl','rough'].map(async(role,i)=>{
+    const tile=await loader.loadAsync('/'+base+'_'+role+'_1k.jpg');
+    if(!i)tile.colorSpace=T.SRGBColorSpace;
+    tile.flipY=false;tile.anisotropy=4;
+    tiles[i]=tile;
+  }));
+  const failure=loaded.find(x=>x.status==='rejected');
+  if(signal.aborted||failure){
+    tiles.forEach(tile=>tile.dispose());
+    if(failure)throw failure.reason;
+    return;
+  }
+  const material=new T.MeshStandardMaterial({map:tiles[0],normalMap:tiles[1],
+    roughnessMap:tiles[2],vertexColors:true,roughness:.91,normalScale:new T.Vector2(.91,.91)});
+  material.userData.sharedMaterial=true;
+  return {material,shapes,dispose(){material.dispose();tiles.forEach(tile=>tile.dispose())}};
+}
+
+function bedStone(kit,pieces,verge,dx,dz,y,seed){
+  const rnd=mulberry32(seed^0x71ad60);
+  // Four scans and fourteen joint blocks cost fewer faces than the
+  // thirty-seven procedural blocks they replace at full detail.
+  for(let i=0;i<4;i++){
+    const u=-5.84+3.86*i+1.37*(rnd()-.5);
+    const {x,z,spread,shelf}=verge(u);
+    if(spread<.47)continue;
+    const g=kit.shapes[Math.floor(rnd()*kit.shapes.length)].clone();
+    g.rotateZ(.47*(rnd()-.5));
+    g.rotateX(.37*(rnd()-.5));
+    g.rotateY(Math.atan2(-dz,dx)+(rnd()<.5?Math.PI:0)+.83*(rnd()-.5));
+    g.computeBoundingBox();
+    const size=g.boundingBox.getSize(new T.Vector3());
+    const c=g.boundingBox.getCenter(new T.Vector3());
+    const foot=dx?size.x:size.z;
+    const reach=Math.min(2.42,spread*.73+.76);
+    const span=Math.min(3.29,15.86-2*Math.abs(u));
+    const k=Math.min(reach/foot,span/(dx?size.z:size.x),.73+.39*rnd());
+    const h=k*(.78+.71*rnd());
+    const out=foot*k*.5+.001;
+    // Sink the shoulder into its own ledge. On a narrow shelf the toe
+    // needs to sit lower than the cap of the adjoining cliff.
+    const rise=Math.min(y-.69+size.y*h,y-.075+shelf*.38+(.38*rnd()-.28)*size.y*h);
+    g.translate(-c.x,-g.boundingBox.max.y,-c.z);
+    g.scale(k,h,k);
+    g.translate(x+dx*out,rise,z+dz*out);
+    const pos=g.attributes.position;
+    const color=new T.Float32BufferAttribute(new Float32Array(pos.count*3),3);
+    const hue=.78+.43*rnd();
+    for(let j=0;j<pos.count;j++){
+      const v=T.MathUtils.smoothstep(pos.getY(j),rise-size.y*h,rise);
+      const d=hue*(.263+.91*v);
+      color.setXYZ(j,d*.93,d,d*.92);
+    }
+    g.setAttribute('color',color);
+    pieces.push(g);
+  }
+}
+
 const key=(x,z)=>x+','+z;
 export function makeBanks(scene,tier,commons){
   const root=new T.Group(),surface=createSurface(T),noise=rockNoise(1509);
   root.name='banks@1';
   scene.add(root);
-  let grid=new Set(),cache;
+  let grid=new Set(),cache,kit;
+  async function settle(runtime,signal){
+    if(tier!=='high')return;
+    const stone=await loadShoreStone(signal);
+    if(!stone)return;
+    if(signal.aborted){stone.dispose();return}
+    kit=stone;cache=null;
+    sync(runtime);
+  }
   function clear(){
     for(const child of root.children){
       child.geometry.dispose();
@@ -84,6 +164,7 @@ export function makeBanks(scene,tier,commons){
     }
     foot.finish();
     if(!grid.size)return cells;
+    const pieces=[];
     const turf=batch(root,mat('ground')),edge=batch(root,mat('rock'));
     const shoots=batch(root,foliageMaterial(T).blades,true);
     const creepers=batch(root,foliageMaterial(T).material,'sprig');
@@ -148,7 +229,8 @@ export function makeBanks(scene,tier,commons){
         // Angular blocks with worn shoulders and dark, submerged feet.
         // A belt of smaller fragments breaks up the larger escarpments.
         const r=mulberry32((gx*38191+gz*3671)^((dx+dz*3)*9871));
-        for(let j=0;j<(low?16:37);j++){
+        if(kit)bedStone(kit,pieces,verge,dx,dz,y,gx*193+gz*1871+dx*86473+dz*1877);
+        for(let j=0;j<(low?16:kit?14:37);j++){
           const u=(r()-.5)*15.8,{x,z,f,v,spread,shelf}=verge(u);
           const toe=j%4===0;
           const size=(.21+.95*r())*(.51+.71*f+.31*shelf);
@@ -267,6 +349,13 @@ export function makeBanks(scene,tier,commons){
         }
       }
     }
+    if(pieces.length){
+      const mesh=new T.Mesh(mergeGeometries(pieces),kit.material);
+      mesh.name='weathered-outcrops';
+      for(const piece of pieces)piece.dispose();
+      mesh.receiveShadow=mesh.castShadow=true;
+      root.add(mesh);
+    }
     turf.finish();edge.finish();shoots.finish();creepers.finish();
     // Break the geometric rim with small wind-swept pockets. A first publication
     // in that lot clears its pockets without removing the continuous ground.
@@ -325,6 +414,6 @@ export function makeBanks(scene,tier,commons){
     grow(border);
     return cells;
   }
-  return {sync,at:(x,z)=>grid.has(key(Math.floor(x/16),Math.floor(z/16)))?commons.deckM:null,
-    dispose(){scene.remove(root);clear()}};
+  return {settle,sync,at:(x,z)=>grid.has(key(Math.floor(x/16),Math.floor(z/16)))?commons.deckM:null,
+    dispose(){scene.remove(root);clear();kit?.dispose()}};
 }

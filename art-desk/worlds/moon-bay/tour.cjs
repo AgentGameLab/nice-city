@@ -86,12 +86,13 @@ app.whenReady().then(async()=>{
    const renderFrames=[];
    let previousFrame=-1;
    const record=async(t,grab,dt=1/24)=>{
+     const lens={roll:0},pose=at(t,lens);
      const [frame,image]=await js(`new Promise((resolve,reject)=>{
        const a=artDesk, render=()=>{
          try {
            const frame=a.env.renderer.info.frame;
            if(frame<=${previousFrame}){requestAnimationFrame(render);return}
-           a.exposeFrame(...${JSON.stringify(at(t))},${dt},${t>=26&&t<36?3.8:t>=8&&t<14?5.1:4.5});
+           a.exposeFrame(...${JSON.stringify(pose)},${dt},${t>=26&&t<36?3.8:t>=8&&t<14?5.1:4.5},${lens.roll});
            resolve([frame,${grab} ? document.getElementById('view').toDataURL('image/jpeg',.976).split(',')[1] : null]);
          }catch(error){reject(error)}
        };

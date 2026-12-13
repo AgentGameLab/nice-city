@@ -19,7 +19,7 @@ const shots=[
  [[49,13.75,5.49,22.45,10.89,5.26,20.1,42],[52.1,10.8,5.94,23.91,10.74,5.41,19.98,43],[55,6.23,6.37,24.7,7.29,9.04,11.68,56]],
  [[55,8.38,7.3,16.1,6.1,9.9,1.1,53],[57.25,10,10.2,19.04,7.36,12.1,1.52,55],[60,13.13,13.8,24.5,7.32,13.23,-3.67,52]]
 ];
-function at(t) {
+function at(t,lens) {
  const keys=shots.find(s=>t<s.at(-1)[0])||shots.at(-1);
  // Ease the hips into a planted turn. The glance takes less time
  // than the change of direction, and the last step ends at rest.
@@ -46,7 +46,7 @@ function at(t) {
     const end=ramp?Math.min(1,(43-seconds)*1.37):1;
     const plant=(.9+.17*Math.sin(seconds*1.23)+.13*Math.cos(2.17*seconds))*end;
     const shoulder=.044*Math.sin(3.73*seconds)+.015*Math.sin(a+.25);
-    const dip=-plant*(.046*Math.cos(a*2)+.011*Math.cos(a*4)+.013*Math.sin(a));
+    const dip=-plant*((ramp?.057:.046)*Math.cos(a*2)+.011*Math.cos(a*4)+.013*Math.sin(a));
     const lateral=plant*(.052*Math.cos(a)+.009*Math.sin(a*2.1));
     v[1]+=lateral+shoulder;
     v[2]+=dip;
@@ -54,11 +54,20 @@ function at(t) {
     const depth=Math.hypot(v[4]-v[1],v[6]-v[3]);
     v[4]+=.37*lateral+shoulder+depth*(.0115*plant*Math.sin(a-.72)+.0064*Math.sin(seconds*2.68));
     v[5]+=dip*.59+depth*(plant*(.008*Math.sin(a*2-.3)+.0027*Math.sin(a*4-.7))+.0082*Math.cos(seconds*2.09));
+    if(lens){
+      // Load the downhill shoulder, then unwind into the look to the right.
+      // Alternating weights follow the planted feet, including at a stop.
+      const lean=ramp?-.026*Math.exp(-(((seconds-40.87)/.7)**2)):
+        .016*Math.exp(-(((seconds-19.06)/.52)**2));
+      lens.roll=lean+plant*((ramp?.014:.008)*Math.sin(a-.57)
+        +.0036*Math.sin(2*a-.13)+.0041*Math.sin(seconds*2.31));
+    }
  }
  if(t>=43&&t<49){
     v[2]+=.041*Math.sin((t-43)*2.3)+.029*Math.cos(3.16*t);
     v[4]+=.14*Math.sin(t*2.09);
     v[5]+=.064*Math.cos(t*1.87);
+    if(lens)lens.roll=.013*Math.sin(2.3*t)+.007*Math.cos(t*3.16);
  }
  const distance=Math.hypot(v[4]-v[1],v[5]-v[2],v[6]-v[3]);
  v[4]+=distance*(.00156*Math.sin(t*3.61)+.00078*Math.cos(t*7.93));

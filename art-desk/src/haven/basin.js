@@ -121,7 +121,9 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     sky.visible=true;
   }).catch(e=>{if(!signal.aborted)console.warn('Basin daylight fallback',e.message)});
   const goods=marketGoods(T,runtime,tier,signal);
-  const ready=Promise.all([skyReady,goods.ready.catch(e=>{
+  const ready=Promise.all([skyReady,banks?.settle(runtime,signal).catch(e=>{
+    if(!signal.aborted)console.warn('Basin shore not loaded',e.message);
+  }),goods.ready.catch(e=>{
     if(!signal.aborted)console.warn('Basin stock not loaded',e.message);
   }),exposeRock(ranges,spec.seed,tier,signal).catch(e=>{
     if(!signal.aborted){ranges.userData.scanError=e.message;console.warn('Basin cliffs unavailable',e.message);}

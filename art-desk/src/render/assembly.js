@@ -261,10 +261,12 @@ function lightMantle(T,material,geometry) {
   material.emissiveNode=materialEmissive.add(vec3(1,.626,.236).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
   material.transmission=.89;
-  material.thickness=.032;
+  // Full light path through the rounded chimney. Limit very large
+  // shades so that the screening in front of the flame stays clear.
+  material.thickness=Math.min(.156,Math.min(size.x,size.z)*.8);
   material.ior=1.509;
   material.attenuationColor=new T.Color('#eacb91');
-  material.attenuationDistance=.124;
+  material.attenuationDistance=.268;
   material.clearcoat=.48;
   material.clearcoatRoughness=.079;
   material.roughness=.068;

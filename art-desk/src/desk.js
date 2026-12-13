@@ -274,8 +274,9 @@ renderer.setAnimationLoop(() => {
 
 // Deterministic local camera advance for creators recording a sequence. Use the
 // same scene, simulations and passes. No player movement, play credit or edits.
-function exposeFrame(pos, target, fov, dt, fStop=0) {
+function exposeFrame(pos, target, fov, dt, fStop=0, roll=0) {
   if (![pos,target].every(v => Array.isArray(v) && v.length===3 && v.every(Number.isFinite)) ||
+      !Number.isFinite(roll) || Math.abs(roll)>.5 ||
       !Number.isFinite(fov) || !Number.isFinite(dt) || dt<0 || dt>.1 || fov<12 || fov>110)
     throw new RangeError('Invalid lens or time step');
   savedLens ??= {p:camera.position.clone(), t:orbit.target.clone(), fov:camera.fov};
@@ -285,6 +286,7 @@ function exposeFrame(pos, target, fov, dt, fStop=0) {
   camera.fov=fov;
   pipeline.setLens(camera.position.distanceTo(orbit.target),fStop);
   camera.lookAt(orbit.target);
+  if(roll)camera.rotateZ(roll);
   camera.updateProjectionMatrix();
   drawWorld(dt);
 }

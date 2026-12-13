@@ -48,10 +48,31 @@ export function skyVolume(objects, size, density) {
       }
     }
   }
+  // Gather a first diffuse return from the room-facing side of a reveal,
+  // desk or wall. Do not borrow light through the solid. Reuse the sweep
+  // buffer and fold the result into the same single-channel light volume.
+  const returned=new Float32Array(count);
+  for(const stride of [-w,w,1,-1,plane,-plane]){
+    const axis=Math.abs(stride);
+    const [a,b,cols,rows,slices]=axis===w?[1,plane,w,d,h]:
+      axis===1?[plane,w,d,h,w]:[1,w,w,h,d];
+    sweep.fill(0);
+    for(let slice=1;slice<slices-1;slice++){
+      const offset=axis*(stride<0?slices-1-slice:slice);
+      for(let y=1;y<rows-1;y++)for(let x=1;x<cols-1;x++){
+        const i=offset+x*a+y*b,p=i-stride;
+        if(solid[i])continue;
+        const flux=solid[p] ? .44*sky[i] :
+          .34*sweep[p]+.16*(sweep[p-a]+sweep[p+a]+sweep[p-b]+sweep[p+b]);
+        sweep[i]=flux;
+        returned[i]+=flux/6;
+      }
+    }
+  }
   const data=new Uint8Array(count);
   for(let i=0;i<count;i++){
     if(i<plane+w||i>=count-plane-w||i%w===0||i%w===w-1||i%plane<w||i%plane>=plane-w)data[i]=255;
-    else data[i]=Math.round(255*Math.min(1,.057+.985*Math.pow(sky[i],.83)));
+    else data[i]=Math.round(255*Math.min(1,.057+.985*Math.pow(sky[i]+returned[i],.83)));
   }
   return {data,w,h,d};
 }
@@ -73,7 +94,10 @@ export function shelter(T, group, size, density) {
     const m=mesh.material;
     if(!m?.isMeshStandardMaterial || m.transparent || m.aoNode) continue;
     users++;
-    m.aoNode=visibility;
+    // A local room probe already includes the loss at the roof. Keep
+    // smaller contact losses without screening the same aperture twice.
+    const polished=mesh.name==='lodge-brass'||mesh.name==='lodge-glaze';
+    m.aoNode=polished?visibility.sqrt():visibility;
     const release=()=>{
       m.removeEventListener('dispose',release);
       if(--users===0)volume.dispose();

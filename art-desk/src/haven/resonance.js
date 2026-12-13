@@ -74,22 +74,31 @@ function lampRail(T,h,surface,m,sources){
     if(previous)m.beam('brass',gilding,previous,joint,.044,.045);
     previous=joint;
     m.beam('brass',bronze,[x,y-.146,.369],joint,.058,.053);
+    // The middle vessel is taller. Repaired hoods have a flared skirt,
+    // one still carries its old copper finish. The braces meet the rim.
     const angle=.34*i, salt=.91+.12*Math.cos(i*3.1+.2);
-    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],24,angle,false,true);
-    m.turn('brass',i%3===0?'#5d796c':patina,x,y,z,[[.091,.104,.56],[.103,.139,salt],[.135,.11],[.162,.032]],44,angle,false,true);
-    m.turn('brass',gilding,x,y,z,[[.149,.027],[.176,.034],[.196,.009]],8);
-    for(const side of BOTH)m.box('brass',gilding,x+.11*side,y,z,.016,.192,.021);
+    const k=[.84,1.03,.96,1.19,1.01,.9,.82][i],lip=[.115,.15,.128,.164,.146,.125,.111][i];
+    const crown=y+.101*k, twist=.21*Math.sin(i*13.93-.4);
+    const paint=['#625b40',patina,'#845638','#a27a46','#426362','#567670','#714d33'][i];
+    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],18,angle,false,true);
+    m.turn('brass',paint,x,crown,z,[[-.012,.098,.42],[-.004,lip,salt],[.005,lip],[.028*k,lip*(i%2?.89:.71)],[.059*k,.032]],22,angle,false,true);
+    m.turn('brass',gilding,x,crown,z,[[.054*k,.029],[.076*k,.033],[.099*k,.011]],9);
+    for(const side of BOTH){
+      const dx=.108*side*Math.cos(twist),dz=.108*side*Math.sin(twist);
+      m.beam('brass',bronze,[x+dx,y-.104,z+dz],[x+dx,crown,z+dz],.016,.017);
+    }
     const port=luminous(T,h,surface,'organ-port-'+i,({turn})=>{
-      turn('lit',1,x,y,z,[[-.089,.081,.35],[-.047,.102,.74],[-.014,.096],[0,.112],
-        [.015,.096,1.27],[.062,.102,.59],[.099,.078,.24]],26,0,false,true);
+      const waist=i%2?.092:.102;
+      turn('lit',1,x,y,z,[[-.091,.081,.17],[-.059,.1,.63],[-.024,waist],[0,.106],
+        [.017*k,.094,1.17],[.065*k,waist,.64],[.097*k,.082,.17]],24,0,false,true);
     });
-    opalGlass(T,port,y+.007*Math.cos(i*6.91),17);
+    opalGlass(T,port,y+.026*Math.cos(i*8.91),18/k,{x,z,twist});
     ports.push(port);
   }
   return ports;
 }
 
-function opalGlass(T,port,centre,falloff) {
+function opalGlass(T,port,centre,falloff,lens) {
   // The opal glass stays reflective when the reed goes dark. Its
   // projected filament is shortest through the rim, fuller at the centre.
   if(T.TSL && T.MeshPhysicalNodeMaterial) {
@@ -98,7 +107,16 @@ function opalGlass(T,port,centre,falloff) {
     shell.colorNode=materialColor.rgb.mul(.081);
     const path=normalViewGeometry.dot(positionViewDirection).abs().pow(.74);
     const hot=positionLocal.y.sub(centre).abs().mul(falloff).oneMinus().max(0).pow(2);
-    shell.emissiveNode=materialColor.rgb.mul(vertexColor().rgb).mul(path.mul(hot.mul(.89).add(.76)).add(.32));
+    let beam=path.mul(hot.mul(.89).add(.76)).add(.32);
+    if(lens){
+      const {x,z,twist}=lens;
+      const q=positionLocal.x.sub(x).add(positionLocal.z.sub(z).mul(twist));
+      const axis=q.mul(15).pow2().negate().exp();
+      const core=hot.mul(1.67).add(.33).mul(axis);
+      const brace=q.abs().sub(.102).mul(71).pow2().negate().exp();
+      beam=path.mul(.59).add(.17).mul(brace.mul(.82).oneMinus()).add(core);
+    }
+    shell.emissiveNode=materialColor.rgb.mul(vertexColor().rgb).mul(beam);
     port.material.dispose();
     port.material=shell;
   }
@@ -238,9 +256,9 @@ function organ(T,h,surface) {
     }
     for(let i=0;i<7;i++){
       const color=ports[i].material.color;
-      const power=1+.071*Math.sin(t*2.15-i*.513)+.117*Math.cos(i*4.01);
+      const power=1+.103*Math.sin(t*(1.71+.23*i)-i*.513)+.259*Math.cos(i*4.01+.25);
       if(sources[i].localGain)sources[i].localGain.value=i<lit?.257*power:0;
-      if(i<lit)color.setRGB(2.54,1.014+.119*Math.sin(4.61*i),.207).multiplyScalar(power);
+      if(i<lit)color.setRGB(2.54,.913+.264*Math.sin(4.61*i),.192+.083*Math.cos(1.51*i)).multiplyScalar(power);
       else color.setRGB(.113,.139,.143);
     }
   }};

@@ -252,7 +252,7 @@ function lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through}) {
   const pier=faceWidth-gap;
   const count=side?3:2;
   const pane=front?(lodge?1.6:1.2):1.18;
-  const center=j=>front?(j?1:-1)*half*.69:half*1.28*(j/(count-1)-.5);
+  const center=j=>front?(j?1:-1)*half*(lodge?.69:.63):half*(lodge?1.28:1.081)*(j/(count-1)-.5);
   for (const sign of BOTH) {
     const x=sign*(gap+pier/2);
     if(lodge && front){
@@ -260,7 +260,7 @@ function lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through}) {
       fieldstone(m,x-pier*.5,x+pier*.5);
     }else box('stone',.88,x,.41,-.17,pier,.82,.38);
     box('stone',.92,x,.78,-.157,pier,.12,.45,.013);
-    if(through) {
+    if(through||!lodge) {
       box('wall',.87,x,.975,-.18,pier,.31,.36);
       box('wall',.78,x,belt-.325,-.18,pier,.65,.36);
     } else if(back && lodge) rearPlaster(m,sign,gap,faceWidth,belt);
@@ -272,7 +272,7 @@ function lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through}) {
     return;
   }
   if(front) portal(m,lodge);
-  if(through) {
+  if(through||!lodge) {
     const panel=(a,b)=>box('wall',.96,(a+b)/2,1.13+(belt-1.78)/2,-.18,b-a,belt-1.78,.36);
     for(let j=0;j<=count;j++) {
       const a=j===0?-faceWidth:center(j-1)+pane/2;
@@ -283,7 +283,8 @@ function lowerStorey(m,{front,back,side,lodge,half,faceWidth,belt,through}) {
       } else panel(a,b);
     }
   }
-  for(let j=0;j<count;j++) varied(m,center(j),1.13,0,pane,belt-1.78,front||lodge,through);
+  const lower=lodge?m:{...m,chamberDepth:side?.58:.729};
+  for(let j=0;j<count;j++) varied(lower,center(j),1.13,0,pane,belt-1.78,front||lodge,through);
 }
 
 function dwelling(m,lodge) {

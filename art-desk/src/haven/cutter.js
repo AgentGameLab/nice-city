@@ -420,6 +420,7 @@ export function buildBoat(T,h,surface) {
   deckGear(m);
   rig(m);
   const root=new T.Group(),hull=m.finish(),cloth=sails(T,h,surface,hull),water=wash(T);
+  hull.name='cutter-waterline';
   root.name=h.kind;
   const wick=hull.getObjectByName('boat-lit');
   if(wick)wick.material.userData.dayGain=.13;
@@ -443,7 +444,14 @@ export function buildBoat(T,h,surface) {
     heave=.106*Math.sin(seconds*1.57)+.045*Math.sin(seconds*2.04)+.026*Math.sin(seconds*3.58);
     hull.rotation.z=heel;
     hull.rotation.x=.031*Math.sin(seconds*1.24)+.009*Math.cos(seconds*1.97);
-    hull.rotation.y=.017*Math.sin(seconds*.81);
+    // The boat yaws around the riding point, drifting across the wind
+    // a little before the line takes up. Keep the wash on the same skin.
+    const yaw=.067*Math.sin(seconds*.81)+.032*Math.sin(seconds*1.38+.17);
+    hull.position.x=.158*Math.sin(.91*seconds)+2.18*Math.sin(yaw);
+    hull.position.z=.193*Math.sin(.78*seconds+.71)+.045*Math.sin(seconds*1.77);
+    hull.rotation.y=yaw;
+    water.mesh.position.x=hull.position.x;
+    water.mesh.position.z=hull.position.z;
     water.mesh.rotation.y=hull.rotation.y;
     cloth.wind(seconds);
     place();

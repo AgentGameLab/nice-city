@@ -788,7 +788,8 @@ export function buildTideway(T,h,surface){
     const heave=motion*((bow+stern)*.5-.015*surge*surge);
     boat.userData.surge=speed;
     boat.position.set(0,level+lift+heave,z);
-    boat.rotation.set(pitch,motion*.031*Math.sin(t*.86+.73*z),roll);
+    const yaw=.075*Math.sin(t*.86+.73*z)+.031*Math.sin(t*1.63+.31*z);
+    boat.rotation.set(pitch,motion*yaw,roll);
     haul.follow(boat,surge);
   }
   setLevel(SILL);

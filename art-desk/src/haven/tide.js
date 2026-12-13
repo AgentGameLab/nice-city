@@ -33,7 +33,7 @@ function rippleField() {
 // centres remain in the water, including when the skiff stops or turns.
 // R/G encode horizontal normal perturbation, B lift, A entrained air.
 export function displacementPatch() {
-  const side=160, spacing=.1, span=side*spacing, period=.29;
+  const side=192, spacing=.124, span=side*spacing, period=.29;
   const data=new Uint8Array(side*side*4),work=new Float32Array(data.length);
   const map=new T.DataTexture(data,side,side);
   map.magFilter=map.minFilter=T.LinearFilter;
@@ -81,10 +81,19 @@ export function displacementPatch() {
       const at=Math.floor(now/period)*period;
       if(at>previous)for(const body of boats){
         const {p,speed,object}=body;
-        if(body.distance>196||Math.abs(speed)<.13)continue;
+        if(body.distance>400)continue;
         const e=object.matrixWorld.elements,scale=Math.hypot(e[8],e[10]);
         if(scale<.001)continue;
         const dx=e[8]/scale,dz=e[10]/scale;
+        // Plunging sections radiate across their tangent even at a
+        // mooring. Each pulse stays in the water when the craft rolls back.
+        if(body.strikes)for(const point of body.strikes){
+          if(point.rate<.046)continue;
+          pulses.push({x:point.x,z:point.z,at,stern:true,
+            dx:point.side?dx:dz,dz:point.side?dz:-dx,
+            energy:Math.min(.71,point.rate*1.61)});
+        }
+        if(Math.abs(speed)<.13)continue;
         const bow=Math.sign(speed)*body.s*scale*.86-speed*(now-at);
         const impulse=.74+.21*Math.sin(5.13*at+.57*p.x)+.16*Math.sin(11.31*at-.97*p.z);
         pulses.push({x:p.x+dx*bow,z:p.z+dz*bow,dx,dz,at,
@@ -101,7 +110,7 @@ export function displacementPatch() {
       }
     }
     previous=now;
-    const near=post=>Math.abs(post.x-origin.x)<=9&&Math.abs(post.z-origin.y)<=9;
+    const near=post=>Math.abs(post.x-origin.x)<=span*.5+1&&Math.abs(post.z-origin.y)<=span*.5+1;
     if(!pulses.length&&!posts.some(near)){
       if(active)neutral();
       return;
@@ -182,6 +191,14 @@ export function makeTide(quality, sun, tint) {
       const speed=Number.isFinite(object.userData.surge)?object.userData.surge:
         dt>0 && dt<.25 ? T.MathUtils.clamp(moved/dt,-3,3) : 0;
       body.speed+=Math.min(1,Math.max(dt,0)*6)*(speed-body.speed);
+      for(const point of body.strikes){
+        const {u,v}=point;
+        const y=p.y+axis[1]*u+axis[9]*v;
+        point.rate=dt>0&&dt<.25&&body.stamp>=0?(point.y-y)/dt:0;
+        point.x=p.x+axis[0]*u+axis[8]*v;
+        point.z=p.z+axis[2]*u+axis[10]*v;
+        point.y=y;
+      }
       body.previous.copy(p);
       body.stamp=now;
     }
@@ -223,9 +240,15 @@ export function makeTide(quality, sun, tint) {
           pile(side*1.86,end*5.43,.095);
         }
       }
-      const object=passage?.boat||node.content;
+      const object=passage?.boat||node.content.getObjectByName('cutter-waterline')||node.content;
+      const r=passage?.47:1.26,s=passage?1.46:3.76;
+      const strikes=[];
+      for(const sign of [-1,1]){
+        strikes.push({u:0,v:sign*.915*s,side:false});
+        for(const fore of [-1,1])strikes.push({u:sign*.88*r,v:fore*.32*s,side:true});
+      }
       bodies.push({object,p:new T.Vector3(),previous:new T.Vector3(),stamp:-1,
-        speed:0,skiff:!!passage,r:passage ? .47 : 1.26,s:passage?1.46:3.76});
+        speed:0,skiff:!!passage,r,s,strikes});
     }
     centre.value.set(origin.x,datum-1.4,origin.z);
     chartHarbor(chart.image.data,runtime,origin,datum,commons);
