@@ -120,7 +120,7 @@ export function mountPassage({runtime,playMode,env,camera}) {
       // Differentiate the trip's actual ease curve. Replaying or seeking
       // the same clock time cannot introduce a spurious velocity spike.
       const speed=here && !ride.paused ? -ride.side*12*ride.progress*(1-ride.progress)/duration : 0;
-      passage.move(f*berth(level),elapsed,still,speed*berth(level));
+      passage.move(f*berth(level),elapsed,still,speed*berth(level),stage.waveHeight);
       if(here){
         const {seat}=ride;
         // This pose uses the same matrix and water sample as the actual mesh.

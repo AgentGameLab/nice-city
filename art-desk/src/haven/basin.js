@@ -120,7 +120,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   const banks=moonBay?makeBanks(scene,tier,commons):null;
   if(banks)shorelines.set(runtime,banks);
   const datum=origin.y-2.6;
-  const passageStage={datum,arrival:null,lanes:[]};
+  const passageStage={datum,arrival:null,lanes:[],waveHeight:tide.waveHeight};
   env.passageStage=passageStage;
   root.position.set(origin.x,datum,origin.z);
   const sky=new T.Mesh(new T.SphereGeometry(1930,64,32),new T.MeshBasicMaterial({

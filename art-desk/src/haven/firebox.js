@@ -162,7 +162,7 @@ export function lightFirebox(T,root) {
     feedBed(power.value,time);
     socket.intensity=nominal*power.value;
     // Tilting flames move the centre of emission across the fireback.
-    if(socket.draught)socket.draught.value.set(.036*Math.cos(time*3.37),.41*(power.value-1),
+    if(socket.draught)socket.draught.value.set(.064*Math.cos(time*3.37),.57*(power.value-1),
       .15*Math.sin(5.1*time-.28*Math.cos(9.62*time))+.063*Math.cos(7.51*time));
   };
 }

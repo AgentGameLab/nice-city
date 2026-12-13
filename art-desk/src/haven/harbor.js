@@ -112,35 +112,54 @@ function finial(m,x,y,z) {
   const section=[[0,.2],[.029,.2],[.048,.17],[.067,.157],[.076,.16]];
   for(let n=0;n<controls.length-1;n++){
     const a=controls[n],b=controls[n+1],p=controls[n-1]??a,q=controls[n+2]??b;
-    section.push(a,a.map((v,j)=>(9*(v+b[j])-p[j]-q[j])/16));
+    // Reuse the budget of the straight lower kerb on the exposed curve.
+    // More rings at the broad shoulder, fewer near the nearly flat crown.
+    const steps=n===1||n>7?2:3;
+    for(let k=0;k<steps;k++){
+      const t=k/steps;
+      section.push(a.map((v,j)=>{
+        const h=(b[j]-p[j])*.5,d=(q[j]-v)*.5;
+        return v+(b[j]-v)*t*t*(3-2*t)+t*(1-t)*(h*(1-t)-d*t);
+      }));
+    }
   }
   section.push(controls.at(-1));
-  const around=wrapLength('grit',TAU*.153), count=65, end=section.length-1, distance=[0];
+  const around=wrapLength('grit',TAU*.153),end=section.length-1,distance=[0];
+  const sides=section.map(([,r])=>Math.round(71*Math.min(1,Math.sqrt(r/.167))));
   for(let j=1;j<section.length;j++){
     distance.push(distance.at(-1)+Math.hypot((section[j][0]-section[j-1][0])*high,section[j][1]-section[j-1][1]));
   }
   const sample=(i,j)=>{
-    const a=phase+TAU*(j%count)/count, c=Math.cos(a), s=Math.sin(a);
+    const count=sides[i],a=phase+TAU*(j%count)/count, c=Math.cos(a), s=Math.sin(a);
     const [h,r]=section[i], [p,u]=section[Math.max(0,i-1)], [q,v]=section[Math.min(i+1,section.length-1)];
-    const stain=Math.max(0,.61*Math.cos(3*a+.1395*i+z)+.39*Math.sin(7*a+.755*i+x*.93));
-    const scour=Math.max(0,Math.sin(phase+a*2+z*.29)*Math.sin(phase*1.47+i*.209));
-    const gouge=i>5&&i<end-1 ? .004*Math.max(0,stain-.36)+.0041*scour**4+.0013*(1+Math.cos(5*a+i*.61)) : 0;
+    const arc=distance[i]*44;
+    const stain=Math.max(0,.61*Math.cos(3*a+.1395*arc+z)+.39*Math.sin(7*a+.755*arc+x*.93));
+    const scour=Math.max(0,Math.sin(phase+a*2+z*.29)*Math.sin(phase*1.47+arc*.209));
+    const gouge=i>5&&i<end-1 ? .004*Math.max(0,stain-.36)+.0036*scour**4+.0011*(1+Math.cos(5*a+arc*.61)) : 0;
     const radius=r-gouge, chip=(i===0?.56:i===5?.47:1)*Math.max(.32,1-65*gouge);
     const dx=(q-p)*high,dy=u-v,n=Math.hypot(dx,dy);
     const moss=Math.min(.84,Math.max(0,(17-i)/14)*stain+.42*scour**2);
     return {
       p:[x+c*radius,y+h*high,z+s*radius],
+      uv:[phase*.71+x*.48+z*.362+j/count*around,phase*.571+.81*z+distance[i]*1.93],
       n:[dx*c/n,dy/n,dx*s/n],
       tint:[(1-.72*moss)*chip,(1-.48*moss)*chip,(1-.83*moss)*chip],
     };
   };
-  for(let j=0;j<count;j++){
-    for(let i=0;i<section.length-1;i++){
-      const q=[sample(i,j),sample(i+1,j),sample(i+1,j+1),sample(i,j+1)];
-      curvedFace('grit',stone,q.map(k=>k.p),q.map(k=>k.n),q.map(k=>k.tint),
-        (_,k)=>[phase*.71+x*.48+z*.362+(j+(k>1?1:0))/count*around,phase*.571+.81*z+distance[i+(k===1||k===2?1:0)]*1.93]);
+  const rings=sides.map((n,i)=>Array.from({length:n+1},(_,j)=>sample(i,j)));
+  for(let i=0;i<end;i++){
+    const lower=rings[i],upper=rings[i+1];
+    let a=0,b=0;
+    while(a<sides[i] || b<sides[i+1]){
+      const q=[lower[a],upper[b]];
+      if((a+1)*sides[i+1]<(b+1)*sides[i])q.push(lower[++a]);
+      else q.push(upper[++b]);
+      curvedFace('grit',stone,q.map(k=>k.p),q.map(k=>k.n),q.map(k=>k.tint),(_,k)=>q[k].uv);
     }
-    face('grit',stone,[sample(end,j).p,[x,y+.373*high,z],sample(end,j+1).p]);
+  }
+  for(let j=0;j<sides[end];j++){
+    const a=rings[end][j],b=rings[end][j+1];
+    curvedFace('grit',stone,[a.p,[x,y+.373*high,z],b.p],[a.n,[0,1,0],b.n]);
   }
 }
 
@@ -235,7 +254,7 @@ export function buildBridge(T,h,surface) {
     for(let i=0;i<32;i++){
       const z=-7.75+i*.5;
       box('grit',rand(.83,1.16),side*2.45,top(z)-.046,z,.63,.25,.494,.035);
-      box('ashlar',rand(.94,1.29),side*2.49,top(z)-.34,z,.45,.32,.49,.026);
+      box('ashlar',rand(.94,1.29),side*2.49,top(z)-.34,z,.45,.32,.49);
     }
     for(let i=0;i<7;i++){
       const x=side*2.45,z=(i-3)*2.45,y=top(z);

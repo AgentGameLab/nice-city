@@ -250,7 +250,7 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   const rings=profile.map(([v,u],j)=>{
     const [a,b]=profile[Math.max(0,j-1)],[c,d]=profile[Math.min(j+1,profile.length-1)];
     const ny=(b-d)*r,nx=(c-a)*h,len=Math.hypot(nx,ny);
-    const n=profile[j][2]+(j===3||j===5||j===7?2:0)+(j>1&&j<9?(pear?4:2):0);
+    const n=profile[j][2]+(j===3||j===5||j===7?3:0)+(j>1&&j<9?(pear?5:2):0);
     return Array.from({length:n},(_,i)=>{
       const t=i*TAU/n,w=u*r*(1+.018*Math.cos(5*t+angle)+.021*Math.sin(t*2+v*3.7));
       const p=rotate(w*Math.cos(t),h*v,w*Math.sin(t));
@@ -351,7 +351,7 @@ function fruitTray(m,x,kind,bay) {
     ['#ada04a','#c8a045','#9f9a4e','#c4b163'],
     ['#9c432f','#ac5230','#812d29','#ad593d'],
   ][kind];
-  const missing=[[2,6,10,11],[0,3,4,5,8,9,10],[0,1,4,5,9,11],[1,4,5,8,9,11],[3,6,7,10,11],[0,1,4,5,6,8]];
+  const missing=[[2,6,10,11],[0,3,4,5,8,9,10],[0,1,4,5,9,11],[1,4,5,7,8,9,11],[1,3,6,7,8,10,11],[0,1,4,5,6,8]];
   const gaps=missing[kind+(bay>0?3:0)];
   for(const side of BOTH) {
     box('wood',.89,x,2.314,-.51+.268*side,.915,.1,.036,.006,.69);
@@ -467,11 +467,11 @@ function arcade(m) {
           const ware=stock.pop();
           // Leave space below the serving height for wrapping and returns.
           // The lower board sits directly behind the solid counter front.
-          if(y<2)continue;
+          if(y<2 || (row===2 && j===(x>0?4:0)))continue;
           const shape=[
-            [[0,.084,.42],[.037,.126],[.142,.153],[.178,.116],[.192,.13],[.192,.106],[.137,.103,.28]],
-            [[0,.077,.42],[.19,.112],[.225,.071],[.34,.04],[.347,.05],[.367,.041],[.368,.022,.23]],
-            [[0,.104,.42],[.117,.145],[.218,.134],[.27,.112],[.282,.121],[.303,.108],[.291,.101,.48]],
+            [[0,.084,.42],[.049,.129],[.111,.151],[.178,.118],[.192,.13],[.192,.106],[.137,.103,.28]],
+            [[0,.077,.42],[.153,.108],[.237,.063],[.333,.04],[.347,.05],[.367,.041],[.368,.022,.23]],
+            [[0,.104,.42],[.109,.148],[.201,.141],[.27,.106],[.282,.121],[.303,.108],[.291,.101,.48]],
             [[0,.08,.42],[.096,.136],[.167,.148],[.245,.131],[.308,.065],[.338,.073],[.347,.059,.51]],
           ][ware];
           // Polished storage jars, porous jugs and matte bowls each catch
@@ -492,12 +492,17 @@ function arcade(m) {
             const h=b[0]-a[0];
             const tangent=(f,g)=>f*g<0?0:2*f*g/(f+g||1);
             const mid=slope(a,b);
-            const radius=(a[1]+b[1])/2+(tangent(slope(p,a),mid)-tangent(mid,slope(b,q)))*h/8;
-            lip.push([(a[0]+b[0])/2,radius,(a[2]+b[2])/2]);
+            const start=tangent(slope(p,a),mid),end=tangent(mid,slope(b,q));
+            const steps=row===1&&l<2?3:2;
+            for(let k=1;k<steps;k++){
+              const t=k/steps;
+              const radius=a[1]+h*(mid*t*t*(3-2*t)+t*(1-t)*((1-t)*start-t*end));
+              lip.push([a[0]+t*h,radius,a[2]+t*(b[2]-a[2])]);
+            }
           }
           // The foot sits flush on a continuous shelf. Keep the interior
           // of the vessel closed without the coincident lower cap.
-          const sides=26, angle=u*.711;
+          const sides=row===1?30:25,angle=u*.711;
           turn(finish,color,u,y+.049,z,lip,sides,angle,false,true);
           const [rise,radius]=lip.at(-1);
           m.face(finish,color,Array.from({length:sides},(_,i)=>{
@@ -878,7 +883,7 @@ export function buildTideway(T,h,surface){
       lamp.intensity=wet?0:lamp.burn;
     }
   };
-  function move(z,t,reduced,speed=0){
+  function move(z,t,reduced,speed=0,waveHeight){
     // The actual keel tapers to a shallow draft as the first inches of water
     // arrive. The rowing deck never descends into the stone surface.
     const lift=Math.max(0,SILL+.192-level);
@@ -889,12 +894,16 @@ export function buildTideway(T,h,surface){
     const motion=reduced?0:Math.min(1,Math.max(.076,(level-SILL-.12)/.68))*(.39+.61*reach);
     // Sample the same long and short waves at bow and stern. The change of
     // immersion creates pitch, while the mean determines displacement.
-    const height=k=>.097*Math.sin(1.71*t+.66*k)+.034*Math.sin(2.71*t-1.17*k+.62)
-      +.018*Math.sin(4.18*t+.67*k-1.63);
+    const e=root.matrixWorld.elements;
+    const surfaceAt=(x,k,lag)=>waveHeight(e[12]+e[0]*x+e[8]*k,e[14]+e[2]*x+e[10]*k,lag)/Math.max(.1,e[5]);
+    const height=k=>waveHeight?T.MathUtils.clamp(surfaceAt(0,k,.128)*1.18,-.124,.124)
+      :.097*Math.sin(1.71*t+.66*k)+.034*Math.sin(2.71*t-1.17*k+.62)+.018*Math.sin(4.18*t+.67*k-1.63);
     const bow=height(z+1.05), stern=height(z-1.05);
     const trim=-.042*surge*Math.abs(surge);
     const pitch=motion*((stern-bow)/2.1+trim+.015*surge*Math.sin(3.81*t+.47*z));
-    const roll=motion*(.117*Math.sin(1.53*t+.41*z)+.036*Math.sin(2.46*t-z)+.024*surge*Math.cos(3.3*t));
+    const list=waveHeight?T.MathUtils.clamp((surfaceAt(.51,z,.163)-surfaceAt(-.51,z,.163))*1.65,-.139,.139)
+      :.117*Math.sin(1.53*t+.41*z);
+    const roll=motion*(list+.036*Math.sin(2.46*t-z)+.024*surge*Math.cos(3.3*t));
     // An oblique wave crosses the starboard quarter. The line tugs
     // the gunwale before the mass settles back under the fairlead.
     const pull=Math.sin(2.76*t-.58*z+.71);

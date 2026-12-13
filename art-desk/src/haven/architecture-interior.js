@@ -130,7 +130,7 @@ function rearWindow(m) {
 function lantern(m,x,y,z,intensity) {
   const {turn,beam}=m;
   const brass=x>0?'#82714d':'#b48146';
-  turn('brass',brass,x,y,z,[[-.37,.035],[-.29,.084],[-.26,.21],[-.2,.21],[-.18,.143,.41]],20,0,true,true);
+  turn('brass',brass,x,y,z,[[-.37,.035],[-.29,.084],[-.26,.21],[-.2,.21],[-.18,.143,.41]],31,0,true,true);
   // A small luminous mantle offset inside an actual glass chimney. The outer
   // bell reflects the room while the mantle falls off towards the chimney cap.
   turn('brass','#876340',x,y,z,[[-.186,.084],[-.138,.093],[-.113,.043],[-.079,.058]],12);
@@ -143,7 +143,7 @@ function lantern(m,x,y,z,intensity) {
     const dx=Math.sin(i*TAU/8),dz=Math.cos(i*TAU/8);
     beam('brass','#624b36',[x+.15*dx,y-.22,z+.15*dz],[x+.214*dx,y+.21,z+.214*dz],.014);
   }
-  turn('brass',brass,x,y,z,[[.16,.21],[.194,.241],[.21,.244],[.31,.086],[.37,.053]],24,0,true,true);
+  turn('brass',brass,x,y,z,[[.16,.21],[.194,.241],[.21,.244],[.31,.086],[.37,.053]],30,0,true,true);
   m.lights.push({x,y,z,color:'#ffac58',intensity,distance:6,dayGain:z>4?.115:.35});
 }
 
@@ -808,9 +808,9 @@ function hearth(m) {
   const bed=(i,j)=>{
     const edge=Math.min(1,(13-j)*.39,(21-Math.abs(21-i))*.38);
     const n=Math.sin(i*7.134+j*23.7+Math.cos(j*31+i*17));
-    const fold=Math.cos(i*.61+j*.72+Math.sin(j*1.31-i*.47));
+    const fold=Math.cos(i*.61+j*.72+Math.sin(j*1.31-i*.47)+1.48*n);
     const age=.5+.48*Math.cos(i*13.814+j*8.791+2.93*Math.sin(i*2.5-j*.86));
-    const heat=(.47+.33*n+.19*fold)*edge;
+    const heat=(.439+.28*n+.15*fold+.118*Math.sin(age*11.12+i))*edge;
     const ash=(1-heat)*age*.091;
     const p=[(i-21)*.02629+.009*n,.238+(.037+.021*fold+.016*n+.009*age)*edge,
       .071+.03923*j+.012*fold+.006*age];
@@ -828,19 +828,26 @@ function hearth(m) {
   // The bark twists and flakes; on the inside of the split only the portions
   // close to the rising hot gas receive the fluctuating red light.
   for(let j=0;j<4;j++) {
-    const cross=j===3,knots=20,sides=15;
+    const cross=j===3,knots=[14,16,18,17][j],sides=15;
+    // Bark cracks along the stem. Use a different knot and split for
+    // each billet, and keep the inner splinter on the edge of the split.
+    const seam=2.37*j+.51;
+    const barkAngle=(a,u)=>a+.119*Math.sin(4.7*u+seam)+.067*Math.cos(7*u+3*a-seam);
     const section=(k,i)=>{
       const a=i*TAU/sides,u=(k+(k===knots||!k?0:.185*Math.sin(4.73*k+3*a+j)))/knots;
       const broken=Math.sin(3*a+.7*j)+.54*Math.cos(6*a+j*.671);
       const x=u*(cross?.694:.918)-(cross?.33:.464)+.012*broken*(.24+.76*(2*u-1)**6);
-      const b=a+.118*Math.sin(8*u+j)+.1*Math.cos(18*u+3*a);
-      const r=(cross?.063:.078)*(.91+.113*Math.sin(a*5+j)+.086*Math.cos(41*u+a*4)+.071*Math.sin(a*3-24*u));
+      const b=barkAngle(a,u);
+      const knot=Math.exp(-((u-.213-.131*j)**2)*116)*Math.max(0,Math.cos(a-seam))**6;
+      const split=Math.max(0,Math.sin(a*2.0+seam+.142*Math.cos(u*11+j)))**18;
+      const r=(cross?.063:.078)*(.958+.103*Math.sin(a*3+j)+.17*knot-.18*split
+        +.041*Math.cos(14.7*u+a*4+j)+.052*Math.sin(a*5-5*u+seam));
       const lift=cross?.535+.081*u:.419+.012*u+.021*Math.sin(4.4*u+2*j);
       return [x,lift+r*Math.sin(b),(cross?.152+.283*u:.084+j*.157+.021*u)+r*Math.cos(b)];
     };
     const bark=(k,i)=>{
       const a=i*TAU/sides, u=k/knots;
-      const b=a+.118*Math.sin(8*u+j)+.1*Math.cos(18*u+3*a);
+      const b=barkAngle(a,u);
       const slope=cross?.41:.05;
       const x=-slope*Math.cos(b)-.11*Math.sin(b);
       const len=Math.hypot(1,x);
@@ -853,7 +860,7 @@ function hearth(m) {
         // Char runs along the grain. Share corner values between
         // neighbouring sections so each quad cannot read as a scale.
         const burn=(k,i)=>{
-          const t=TAU*i/sides,crack=Math.cos(4*t+j*3.49+.4*Math.sin(k*.39+t));
+          const t=TAU*i/sides,crack=Math.cos(4*t+j*3.49+.34*Math.sin(k*.39+t)+.28*Math.cos(k*.8-seam));
           const soot=.21+.26*Math.sin(3*t+Math.cos(k*.7+j))+.071*Math.cos(3.41*k+t);
           const fleck=(.622+.184*Math.cos(k*.41+j*4.72+2*t)-.27*soot)*(1-.51*crack**16);
           const glow=Math.max(0,Math.sin(k*1.51+t*5.7+j)*.76+.63*crack-.96);
@@ -899,7 +906,7 @@ function hearth(m) {
   // Offset the light toward the left fork, above the grate and away from
   // the polished centreline of the metalwork.
   const [x,y,z]=m.place([-.216,.573,.302]);
-  m.lights.push({x,y,z,color:'#ff9c48',intensity:4.17,distance:4.8,dayGain:.89,firebox:true});
+  m.lights.push({x,y,z,color:'#ff9c48',intensity:5.33,distance:4.8,dayGain:.89,firebox:true});
   // Brush, rake and long-handled iron shovel hung from the mantel.
   for(let j=0;j<3;j++) {
     const x=.669+j*.108;

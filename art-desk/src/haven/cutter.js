@@ -339,25 +339,26 @@ function sails(T,h,surface,hull) {
       const gust=.74*Math.sin(1.37*clock+fold*.54)+.26*Math.sin((jib?3.92:2.37)*t+fold*1.83);
       const filling=drive(clock-(jib?1-u:u)*.28-.12*v);
       const slack=1-T.MathUtils.smoothstep(filling,-.06,.78);
+      const twist=.14+.86*Math.max(0,Math.sin(1.81*clock-.376+1.117*v))**2;
       const ripple=(jib?.31:.22)*Math.sin(curl)*(.23+.92*slack);
       // Small short waves depart from the luff, curving towards the foot
       // as the free edge snaps open and the load returns to the spar.
       const travel=(jib?1-u:u)*21.61+v*3.74+2.35*Math.sin(v*3+u)-(jib?10.03:7.21)*t;
-      const foldHeight=gores[i]*slack*(.078*Math.sin(travel)+.026*Math.sin(travel*1.97+v*6));
+      const foldHeight=gores[i]*(slack*.86+.21*twist)*(.093*Math.sin(travel)+.031*Math.sin(travel*1.97+v*6));
       const pulse=.41+.59*Math.cos(t*(jib?1.82:1.11)+fold*.41)**4;
-      const edge=leech[i]*(.08*gust+(.041+.147*slack)*pulse*Math.sin(curl+fold*.63));
+      const edge=leech[i]*(.08*gust+(.064+.154*slack+.061*twist)*pulse*Math.sin(curl+fold*.63));
       // The footprint of a filling sail shrinks in both the chord
       // and vertical directions. A slack leech curls alternately in
       // and out before the belly is loaded. Corners have zero weight.
       const foot=Math.sin(Math.PI*u)*v**5*(jib?.158:.067);
-      const sheetLift=foot*(.31+.56*slack+.19*Math.sin(curl+1.2));
+      const sheetLift=foot*(.33+.67*slack+.31*Math.sin(curl+1.2)+.36*twist);
       const tension=belly[i]*(.64*slack-.043)+weight[i]*(.18*gust-.056*pressure)
         +foot*(slack-.5)+foldHeight*.27;
       const pull=leech[i]*Math.sin(curl*.47+v*2.8)*(.059+.097*slack*pulse);
       const x=xyz[3*i]+tension+weight[i]*ripple+edge+foldHeight;
       const z=xyz[3*i+2]+pull+.381*edge+(jib?.164:-.228)*tension-mast;
       const a=1+(c-1)*sheet[i],b=s*sheet[i];
-      const gather=1-(.039+leech[i]*.14)*Math.max(0,-Math.sin(curl))**3*slack
+      const gather=1-(.073+leech[i]*.17)*Math.max(0,-Math.sin(curl))**3*slack
         -.16*Math.max(0,-foldHeight*9);
       for(const k of same){
         p.setX(k,x*a+z*b);

@@ -25,16 +25,16 @@ function luminous(T,h,surface,name,draw) {
 function pipe(m,x,z,base,height,r,front) {
   const {turn,box,rand}=m;
   const metal=front ? (x<-.3?'#d0aa70':x>.3?'#bf894d':gilding) : brass;
-  turn('brass',bronze,x,base,z,[[0,r*.62],[.083,r*.62],[.11,r*.84],[.18,r*.84]],10,0,false);
+  turn('brass',bronze,x,base,z,[[0,r*.62],[.083,r*.62],[.11,r*.84],[.18,r*.84]],front?26:15,0,false);
   turn('brass',metal,x,base,z,[
     [.16,r*.95,.58],[.19,r*1.07],[.24,r*1.07],[.26,r,.65],
     [height-.16,r,rand(.74,.98)],[height-.06,r*1.12],[height-.041,r*1.24],
     [height-.012,r*1.24],[height,r*1.16],[height-.003,r*1.04,.57],
     [height-.094,r*.94,.15],[height-.21,r*.92,.04],
-  ],front?35:15,.49*Math.cos(17.32*x),false);
+  ],front?37:17,.49*Math.cos(17.32*x),false);
   turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],9);
   for(const y of [.282,height-.175]){
-    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],front?28:12,0,false);
+    turn('brass',patina,x,base+y,z,[[0,r*.983],[.01,r*1.095],[.044,r*1.095],[.05,r*.987]],front?32:15,0,false);
   }
   if(front){
     // A lap joint, dark solder line and hammered rivets run between the two
@@ -80,7 +80,7 @@ function lampRail(T,h,surface,m,sources){
     const k=[.84,1.03,.96,1.19,1.01,.9,.82][i],lip=[.115,.15,.128,.164,.146,.125,.111][i];
     const crown=y+.101*k, twist=.21*Math.sin(i*13.93-.4);
     const paint=['#625b40',patina,'#845638','#a27a46','#426362','#567670','#714d33'][i];
-    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],18,angle,false,true);
+    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],22,angle,false,true);
     m.turn('brass',paint,x,crown,z,[[-.012,.098,.42],[-.004,lip,salt],[.005,lip],[.028*k,lip*(i%2?.89:.71)],[.059*k,.032]],30,angle,false,true);
     m.turn('brass',gilding,x,crown,z,[[.054*k,.029],[.076*k,.033],[.099*k,.011]],14);
     for(const side of BOTH){
@@ -164,6 +164,8 @@ function inlay(T,reed,position,height,radius){
   if(!T.TSL?.materialColor||!T.MeshPhysicalNodeMaterial)return;
   const {materialColor,positionLocal,normalViewGeometry,positionViewDirection,vec3,mix,smoothstep}=T.TSL;
   const glass=new T.MeshPhysicalNodeMaterial({roughness:.36,clearcoat:.69,clearcoatRoughness:.24});
+  const heat=T.TSL.uniform(0);
+  glass.userData.chamber=heat;
   const y=positionLocal.y;
   const across=positionLocal.x.sub(position).abs();
   const slot=positionLocal.z.sub(radius-.061).abs().max(across);
@@ -173,7 +175,11 @@ function inlay(T,reed,position,height,radius){
   const lit=mix(lens.mul(.61).add(.22),waist.mul(.64).add(.29),inlet);
   const grain=positionLocal.y.mul(216).add(positionLocal.z.mul(69)).sin().mul(.057).add(.913);
   glass.colorNode=vec3(.082,.059,.031);
-  glass.emissiveNode=materialColor.rgb.mul(lit).mul(grain);
+  // The keyboard responds on contact. The glass and shoulder of each
+  // resonator follow with a delay proportional to its actual height.
+  const travel=y.sub(1.199).div(1.434+height).clamp(0,1);
+  const fill=smoothstep(-.18,.16,heat.mul(1.41).sub(travel));
+  glass.emissiveNode=materialColor.rgb.mul(lit).mul(grain).mul(fill.mul(.86).add(.14));
   reed.material.dispose();
   reed.material=glass;
 }
@@ -207,8 +213,8 @@ function organ(T,h,surface) {
   const reeds=[];
   const sources=[],ports=lampRail(T,h,surface,m,sources);
   m.block(-1.37,1.37,-.59,.634);
-  footing(m,2.86,1.32,0,.165,6);
-  footing(m,2.708,1.164,.163,.251,5);
+  footing(m,2.86,1.32,0,.165,3);
+  footing(m,2.708,1.164,.163,.251,3);
   box('wood',.85,0,.64,-.076,2.53,.798,.9,.018);
   for(const s of BOTH){
     const x=s*1.285;
@@ -229,7 +235,7 @@ function organ(T,h,surface) {
     arch('brass',brass,x,.538,.432,.294,.292,.024,.049,16);
     for(let j=-3;j<=3;j++){
       const dx=j*.071, y=.475+Math.sqrt(.274**2-dx**2);
-      box('brass',iron,x+dx,(y+.424)/2,.434,.044,y-.424,.024,.009);
+      box('brass',iron,x+dx,(y+.424)/2,.434,.044,y-.424,.024);
     }
     for (const s of BOTH) {
       beam('brass',bronze,[x+s*.277,1.135,-.324],[x,1.624,-.324],.038,.035,.009);
@@ -251,7 +257,7 @@ function organ(T,h,surface) {
       ]);
     }
     for(const s of BOTH){
-      turn('brass',bronze,x+s*.186,1.187,.397,[[0,.013],[.004,.013],[.006,.01]],12);
+      turn('brass',bronze,x+s*.186,1.187,.397,[[0,.013],[.004,.013],[.006,.01]],8);
       box('brass',iron,x+s*.186,1.193,.397,.016,.001,.003);
     }
     for(let j=0;j<=i;j++){
@@ -300,6 +306,8 @@ function organ(T,h,surface) {
       if(heat[i]<.001 && !hot)heat[i]=0;
       const power=heat[i]*(hot?1+.24*attack:1);
       const gain=.021+.745*power+(hot?.27*attack:0);
+      const chamber=reeds[i].material.userData.chamber;
+      if(chamber)chamber.value=T.MathUtils.damp(chamber.value,hot?1:0,hot?3.56:6.9,dt);
       reeds[i].material.color.setRGB(...light[i]).multiplyScalar(gain);
       reed.color.add(tint.setRGB(...light[i]).multiplyScalar(power));
       energy+=power;
@@ -330,8 +338,9 @@ function signalGlass(T,h,surface,i) {
   const part=luminous(T,h,surface,'beacon-ray-'+notes[i],({beam,arch})=>{
     const start=[0,3.215,.474];
     if (i===2) {
-      beam('lit',1,start,[0,4.428,.849],.089,.084,.014);
-      arch('lit',1,0,4.419,.856,.343,.343,.039,.038,40,0,TAU);
+      // The glass sits in a channel carried by the brass fork.
+      beam('lit',1,[0,3.416,.892],[0,4.083,.892],.033,.032,.009);
+      arch('lit',1,0,4.419,.892,.334,.334,.032,.042,72,0,TAU);
     } else {
       for(const side of i===0?[1]:BOTH){
         const end=[1.742*side,i===0?3.066:3.946,1.232];
@@ -423,6 +432,17 @@ function beacon(T,h,surface) {
   });
   opalGlass(T,shutters,.013,3.9);
   shutters.position.copy(iris.position);
+  // Enameled ring, crimped tabs and a hollow support belong to the
+  // lantern even with the signal off. Glass is recessed between lips.
+  beam('brass',bronze,[0,3.203,.794],[0,4.084,.862],.077,.069,.012);
+  for(const r of [.312,.369]) arch('brass',bronze,0,4.419,.858,r,r,.019,.085,72,0,TAU);
+  for(let j=0;j<8;j++){
+    const a=j*TAU/8;
+    m.at(.347*Math.cos(a),4.419+.347*Math.sin(a),.912,0,()=>{
+      beam('brass',gilding,[-.047*Math.cos(a),-.047*Math.sin(a),0],[.047*Math.cos(a),.047*Math.sin(a),0],.035,.034,.008);
+      box('brass',iron,0,0,.019,.024,.024,.018,.004);
+    });
+  }
   const rays=notes.map((_,i)=>signalGlass(T,h,surface,i));
   const body=m.finish();
   body.add(iris,shutters,...lamps,...rays);
@@ -456,7 +476,7 @@ function beacon(T,h,surface) {
     shutters.visible=note!==-1;
     for(let i=0;i<3;i++){
       const ray=rays[i];
-      const goal=note===i ? .23 : 0;
+      const goal=note===i ? i===2?.184+.037*Math.sin(t*3.73+.32*Math.sin(t*8.31)):.23 : 0;
       ray.material.opacity=dt>0 ? T.MathUtils.damp(ray.material.opacity,goal,12,dt) : goal;
       ray.material.color.setRGB(...light[i]).multiplyScalar(.593+attack*.61);
       ray.visible=ray.material.opacity>.005;

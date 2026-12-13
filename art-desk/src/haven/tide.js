@@ -75,7 +75,9 @@ export function displacementPatch() {
   }
   function update(eye,now,boats,posts){
     if(now<previous||now-previous>.5)clear();
-    origin.set(Math.round(eye.x),Math.round(eye.z));
+    // The wave grid moves by whole texels only. Approaching the next
+    // mooring must not change the phase of a departing wave packet.
+    origin.set(Math.round(eye.x/spacing)*spacing,Math.round(eye.z/spacing)*spacing);
     for(let i=pulses.length-1;i>=0;i--)if(now-pulses[i].at>=2.5)pulses.splice(i,1);
     if(previous>=0){
       const at=Math.floor(now/period)*period;
@@ -144,17 +146,28 @@ export function displacementPatch() {
 // Sum metre-scale components in world space. Use the same phases in the
 // vertex displacement and in its analytical gradient for specular transport.
 // The last two, shorter components only contribute below the mesh spacing.
+const waves=[
+  [5.71,.12,.021,2.17],[4.26,.58,.016,0],[3.09,-.44,.012,4.18],
+  [2.54,1.68,.0081,5.73],[2.08,-2.39,.0061,2.01],[1.69,.84,.0049,4.73],
+  [1.33,-.86,.0036,3.11],[.95,.32,.0021,1.34],[.785,1.227,.0017,.72],
+].map(([metres,angle,amplitude,origin])=>{
+  const k=2*Math.PI/metres;
+  return {metres,x:k*Math.cos(angle),z:k*Math.sin(angle),omega:Math.sqrt(9.81*k),amplitude,origin};
+});
+function displacement(x,z,t){
+  let y=0;
+  for(const wave of waves){
+    if(wave.metres<1.1)continue;
+    y+=wave.amplitude*Math.sin(x*wave.x+z*wave.z-t*wave.omega+wave.origin);
+  }
+  return y*(1-T.MathUtils.smoothstep(Math.hypot(x,z),46,86));
+}
 function chop(q, seconds, differential) {
   let value=differential?vec2(0):float(0);
-  for(const [metres,angle,amplitude,origin] of [
-    [5.71,.12,.0093,2.17],[4.26,.58,.0077,0],[3.09,-.44,.0065,4.18],
-    [2.54,1.68,.0058,5.73],[2.08,-2.39,.0039,2.01],[1.69,.84,.0036,4.73],
-    [1.33,-.86,.0028,3.11],[.95,.32,.0021,1.34],[.785,1.227,.0017,.72],
-  ]){
+  for(const {x,z,omega,metres,amplitude,origin} of waves){
     if(!differential && metres<1.1)continue;
-    const k=2*Math.PI/metres;
-    const vector=vec2(k*Math.cos(angle),k*Math.sin(angle));
-    const a=dot(q,vector).sub(seconds.mul(Math.sqrt(9.81*k))).add(origin);
+    const vector=vec2(x,z);
+    const a=dot(q,vector).sub(seconds.mul(omega)).add(origin);
     value=value.add(differential?vector.mul(T.TSL.cos(a)).mul(-amplitude):sin(a).mul(amplitude));
   }
   return value.mul(smoothstep(46,86,length(q)).oneMinus());
@@ -335,10 +348,19 @@ export function makeTide(quality, sun, tint) {
     // tips blend back to radial distance to keep the wave continuous.
     const end=abs(v);
     const beam=pow(float(1).sub(pow(end,1.86)).max(0),.81).mul(v.mul(-.074).add(1)).mul(.953).add(.047);
-    const gap=mix(abs(u).sub(beam),length(vec2(u,v)).sub(1),smoothstep(.88,1.13,end)).mul(a.z);
+    const standard=mix(abs(u).sub(beam),length(vec2(u,v)).sub(1),smoothstep(.88,1.13,end)).mul(a.z);
+    // Measure the wet perimeter at the instantaneous wave height. The
+    // closing stem blends into the outer ellipse beyond the timber.
+    const chine=abs(q.x).sub(shell).mul(a.z.div(.47));
+    const gap=mix(standard,chine,wake.skiff.mul(smoothstep(.87,1,keel).oneMinus()));
     const radial=axis.mul(u).add(along.mul(v.mul(a.z).div(a.w)));
     const grad=radial.div(length(radial).max(.001));
     const envelope=b.w.mul(smoothstep(-.42,-.04,gap)).mul(exp(gap.max(0).mul(-1.43)));
+    const eddy=sin(q.z.mul(7.7).add(t.mul(3.3)).add(r2.z.mul(4.73)));
+    const curl=abs(gap.sub(.01)).mul(-18).exp().mul(b.w).mul(wake.skiff);
+    const compression=smoothstep(.61,1.28,eddy.add(r1.z)).mul(curl);
+    spindrift=max(spindrift,compression.mul(.72));
+    contact=contact.add(grad.mul(curl).mul(eddy.mul(.22).add(.19)));
     const phase=gap.mul(22.8).sub(t.mul(5.6)).add(v.mul(2.3)).add(r2.z.mul(2.34)).add(r1.z.mul(2.73));
     const pulse=sin(phase).add(sin(phase.mul(.62).add(t.mul(1.05))).mul(.55));
     contact=contact.add(grad.mul(envelope).mul(pulse).mul(abs(b.z).mul(.146).add(high?.064:.211)));
@@ -464,7 +486,8 @@ export function makeTide(quality, sun, tint) {
     .add(vec3(.28,.32,.29).mul(pearls).mul(bubbles).mul(.74).mul(sky))
     .add(vec3(.481,.546,.501).mul(entrained).mul(sky))
     .add(ray.mul(7.1).mul(glint));
-  return {water,t,survey,interact,illuminate,dispose(){
+  const waveHeight=high?(x,z,lag)=>displacement(x-waterOrigin.value.x,z-waterOrigin.value.y,t.value-lag):null;
+  return {water,t,survey,interact,illuminate,waveHeight,dispose(){
     geometry.dispose();color.dispose();tile.dispose();chart.dispose();patch?.map.dispose();mirror?.dispose();
   }};
 }

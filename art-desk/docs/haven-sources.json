@@ -349,7 +349,7 @@
       "file": "antique_ceramic_vase_01.glb",
       "source": "https://polyhaven.com/a/antique_ceramic_vase_01",
       "origin": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/antique_ceramic_vase_01/antique_ceramic_vase_01_1k.gltf",
-      "sha256": "8ed6e2f2b8e99a3b0e924109f9975bfe43840a9857c45e7f4a55acee557b12b9",
+      "sha256": "38160bf65b14f1e8ec36ba0f144e4a6eef031551884cc1b99f3d01400a2d856e",
       "conversion": "Blender 5.1, join components, collapse edges with UVs preserved, GLB geometry only",
       "sourceBuffer": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/antique_ceramic_vase_01/antique_ceramic_vase_01.bin",
       "sourceBufferSha256": "ff3224b67b0a20e5033e651c405382fbfcc26ceb034f8dc59065ea0e0b6b708e"

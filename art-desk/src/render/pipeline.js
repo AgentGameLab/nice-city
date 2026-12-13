@@ -4,7 +4,7 @@
 import { diffuseReturn } from './diffuse-return.js';
 import * as THREE from 'three/webgpu';
 import {
-  pass, renderOutput, uniform, float, vec2, vec3, vec4,
+  pass, renderOutput, convertToTexture, uniform, float, vec2, vec3, vec4,
   mix, clamp, length, smoothstep, screenUV, screenCoordinate, interleavedGradientNoise, luminance, abs, max,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -107,7 +107,8 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   function defocus(color,viewZ,depth) {
     const invDepth = float(1).div(max(.15,viewZ.negate()));
     const coc = clamp(abs(invDepth.sub(uOptics.x)).mul(uOptics.y),0,.006);
-    const radius = vec2(uInvRes.x.div(uInvRes.y),1).mul(coc);
+    const aspect = vec2(uInvRes.x.div(uInvRes.y),1);
+    const radius = aspect.mul(coc);
     // Reproject each visible world point during the exposure. A cut
     // invalidates the previous matrix. No previous colour frame is reused.
     const xy=screenUV.mul(vec2(2,-2)).add(vec2(-1,1));
@@ -115,6 +116,21 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     const shift=projected.xy.div(projected.w.max(.01)).sub(xy).mul(vec2(.5,-.5));
     const path=shift.mul(float(1).sub(smoothstep(.029,.07,length(shift))));
     const near=uniform('float').onRenderUpdate(()=>camera.near);
+    // A defocused edge covers rays on BOTH sides of its silhouette. Find
+    // nearby foreground pupils, then validate each ray at its own depth.
+    // A focused edge must still occlude a defocused background.
+    const nearDisc=z=>clamp(z.sub(uOptics.x).mul(uOptics.y),0,.006);
+    const dioptres=q=>depth.sample(q).r.oneMinus().div(near);
+    let spread=coc;
+    for(let i=0;i<8;i++){
+      const a=i*Math.PI/4;
+      const unit=aspect.mul(vec2(Math.cos(a),Math.sin(a)));
+      for(const range of [.0013,.00465]){
+        const other=nearDisc(dioptres(screenUV.add(unit.mul(range))));
+        spread=max(spread,other.mul(smoothstep(range*.42,range,other)));
+      }
+    }
+    const reach=aspect.mul(spread);
     let sum=color.rgb,total=float(1);
     // Decorrelate neighbouring aperture taps. Reusing one spiral for
     // the whole sensor prints identical displaced copies of backlit
@@ -129,11 +145,15 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
       const a=i*2.39996323,r=Math.sqrt((i-.5)/samples);
       const offset=axis.mul(Math.cos(a)*r).add(tangent.mul(Math.sin(a)*r));
       const shutter=jitter.add((i*13)%samples).div(samples).sub(.5);
-      const uv=screenUV.add(offset.mul(radius)).add(path.mul(shutter.mul(.46)));
-      // Reject foreground samples from the background disc. The coefficient
-      // uses reciprocal eye depth, so a metre does not look like infinity.
-      const z=depth.sample(uv).r.oneMinus().div(near);
-      const keep=smoothstep(.034,.23,z.sub(invDepth)).oneMinus();
+      const centre=screenUV.add(path.mul(shutter.mul(.46)));
+      const wide=centre.add(offset.mul(reach));
+      const zWide=dioptres(wide);
+      const cover=smoothstep(-.00022,.00011,nearDisc(zWide).sub(spread.mul(r)))
+        .mul(smoothstep(.034,.21,zWide.sub(invDepth)));
+      const uv=mix(centre.add(offset.mul(radius)),wide,cover);
+      const z=dioptres(uv);
+      const outside=smoothstep(.00003,.00027,coc.mul(r).sub(nearDisc(z)));
+      const keep=smoothstep(.034,.23,z.sub(invDepth)).mul(outside).oneMinus();
       total=total.add(keep);
       sum=sum.add(color.sample(uv).rgb.mul(keep));
     }
@@ -210,7 +230,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
       const scenePass = needsDepthSample ? pass(scene, camera, { samples: 0 }) : pass(scene, camera);
       ownedPasses.push(scenePass);
       const sceneColor = scenePass.getTextureNode('output');
-      let hdr = lensEnabled && preset.gtao ? defocus(sceneColor,scenePass.getViewZNode(),scenePass.getTextureNode('depth')) : sceneColor;
+      let hdr = sceneColor;
 
       // Grounded feet and furniture at street level. The occluded area
       // keeps a small amount of cool sky fill instead of the warm key.
@@ -241,6 +261,13 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
         const aoColorFactor = mix(vec3(1.0), shadowTint, aoWeight);
         hdr = vec4(hdr.rgb.mul(aoColorFactor), hdr.a);
         if(currentLook.coastal && preset.tier==='high')hdr=diffuseReturn(camera,scenePass,hdr);
+        // Integrate occlusion and bounce before the lens. Otherwise sharp
+        // contact contours are printed back over already defocused surfaces.
+        if(lensEnabled){
+          const radiance=convertToTexture(hdr);
+          ownedPasses.push(radiance);
+          hdr=defocus(radiance,scenePass.getViewZNode(),sceneDepth);
+        }
       }
 
       // Medium & High tiers: HDR Bloom wired directly into outputNode graph (r186 requirement)
