@@ -439,8 +439,8 @@ export function buildBoat(T,h,surface) {
   root.userData.havenTick=t=>{
     seconds=t+phase;
     const load=Math.sin(.91*(seconds-.46))+.447*Math.sin(2.41*(seconds-.46)+.35);
-    heel=.056*Math.sin(seconds*1.71)+.036*load+.014*Math.cos(seconds*2.7);
-    heave=.081*Math.sin(seconds*1.57)+.033*Math.sin(seconds*2.04);
+    heel=.066*Math.sin(seconds*1.71)+.044*load+.014*Math.cos(seconds*2.7);
+    heave=.106*Math.sin(seconds*1.57)+.045*Math.sin(seconds*2.04)+.026*Math.sin(seconds*3.58);
     hull.rotation.z=heel;
     hull.rotation.x=.031*Math.sin(seconds*1.24)+.009*Math.cos(seconds*1.97);
     hull.rotation.y=.017*Math.sin(seconds*.81);

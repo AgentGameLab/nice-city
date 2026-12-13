@@ -86,15 +86,17 @@ export function displacementPatch() {
         if(scale<.001)continue;
         const dx=e[8]/scale,dz=e[10]/scale;
         const bow=Math.sign(speed)*body.s*scale*.86-speed*(now-at);
+        const impulse=.74+.21*Math.sin(5.13*at+.57*p.x)+.16*Math.sin(11.31*at-.97*p.z);
         pulses.push({x:p.x+dx*bow,z:p.z+dz*bow,dx,dz,at,
-          energy:T.MathUtils.smoothstep(Math.abs(speed),.12,1.91)});
+          energy:T.MathUtils.smoothstep(Math.abs(speed),.12,1.91)*impulse});
         // Release a second wake from each quarter. Store the world
         // position so foam separates from a moving or turning hull.
         const aft=Math.sign(speed)*body.s*scale*-.65-speed*(now-at);
         for(const sign of [-1,1]){
-          const width=sign*(body.r??.47)*scale*.73;
+          const heel=object.rotation.z;
+          const width=sign*(body.r??.47)*scale*(.86-sign*heel);
           pulses.push({x:p.x+dx*aft+dz*width,z:p.z+dz*aft-dx*width,
-            dx,dz,at,stern:true,energy:T.MathUtils.smoothstep(Math.abs(speed),.12,2.03)*.63});
+            dx,dz,at,stern:true,energy:T.MathUtils.smoothstep(Math.abs(speed),.12,2.03)*(.57-.88*sign*heel)*impulse});
         }
       }
     }
@@ -306,14 +308,14 @@ export function makeTide(quality, sun, tint) {
     const lip=sin(plume.mul(12.8).sub(r1.z.mul(1.34)).add(t.mul(.59)));
     const outward=axis.mul(dx.div(abs(dx).max(.01))).add(along.mul(b.z.div(speed.max(.03))).mul(.48));
     contact=contact.add(outward.mul(lip).mul(bowWave).mul(.88));
-    spindrift=max(spindrift,bowWave.mul(r2.z.mul(.41).add(.09)).mul(smoothstep(.13,.68,r3.r.add(pulse.mul(.16)))));
+    spindrift=max(spindrift,bowWave.mul(r2.z.mul(.13).add(.021)).mul(smoothstep(.13,.68,r3.r.add(pulse.mul(.16)))));
     const flank=abs(dx).sub(a.z.mul(.94)).sub(run.mul(.31));
     const range=smoothstep(-.5,.42,run).mul(smoothstep(2.21,6.7,run).oneMinus());
     const wakeEnergy=range.mul(b.w).mul(smoothstep(.08,1.21,speed))
       .mul(exp(abs(flank).mul(-2.05)));
     const crest=sin(flank.mul(27).sub(t.mul(3.12)).add(r1.z.mul(3.61)).add(r3.z.mul(1.86)).add(run.mul(2.8)));
     contact=contact.add(axis.mul(dx.div(abs(dx).max(.01))).mul(crest).mul(wakeEnergy).mul(.39));
-    pearls=max(pearls,wakeEnergy.mul(smoothstep(.65,.93,r2.z.add(crest.mul(.21)))));
+    pearls=max(pearls,wakeEnergy.mul(.28).mul(smoothstep(.65,.93,r2.z.add(crest.mul(.21)))));
     occlusion=max(occlusion,exp(gap.max(0).mul(-4.5)).mul(b.w));
     pearls=max(pearls,smoothstep(1.12,1.55,pulse).mul(envelope).mul(smoothstep(.53,.89,r3.z)));
   }
@@ -323,7 +325,7 @@ export function makeTide(quality, sun, tint) {
     // Break the capillary line with wind chop, leaving the packet itself
     // at its world position. The slope bends the actual reflected scene.
     contact=contact.add(train.rg.sub(128/255).mul(r3.z.mul(.38).add(1.11)));
-    spindrift=max(spindrift,train.a.mul(r3.z.mul(.69).add(.18)));
+    spindrift=max(spindrift,train.a.mul(r3.z.mul(.94).add(.13)));
     pearls=max(pearls,train.a.mul(.64).mul(r3.z.mul(.52).add(.59)));
   }
   const d=wave.mul(.485).add(vec2(swell,cross).mul(.082)).mul(edge.mul(-.22).add(1)).add(rebound).add(contact);

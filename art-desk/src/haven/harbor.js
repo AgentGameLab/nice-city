@@ -368,7 +368,12 @@ function cutGlass(T,geometry,params){
     // references it, invalidating that submission on WebGPU.
     const through=viewportTexture(mix(screenUV,uv,valid)).rgb;
     const att=materialAttenuationColor.max(.013).pow(path.div(params.attenuationDistance));
-    return mix(vec3(.026,.031,.035),through,valid).mul(att);
+    // Internal reflection can send the exit ray out of the current
+    // view. Continue with the diffuse sky and floor along its outgoing ray.
+    const direction=modelWorldMatrix.mul(vec4(ray,0)).xyz.normalize();
+    const hemisphere=direction.y.mul(.5).add(.5);
+    const ambient=mix(vec3(.015,.009,.003),vec3(.316,.412,.484),hemisphere.pow(2.1));
+    return mix(ambient,through,valid).mul(att);
   })();
   return glass;
 }
@@ -494,7 +499,7 @@ export function buildRelic(T,h,surface) {
     const p=petal.attributes.position;
     for(const {x,z,first,k} of pivots){
       const offset=.041+.071*Math.sin(x*17.31+z*3.79);
-      const eased=T.MathUtils.smoothstep(stroke,Math.max(0,.46*k+offset),.49+.51*k);
+      const eased=T.MathUtils.smoothstep(stroke,Math.max(0,.57*k+offset),.35+.65*k);
       const tilt=(1-eased)*(1.014-.642*k);
       const c=Math.cos(tilt),s=Math.sin(tilt);
       for(let j=first;j<first+70*3;j+=3){
@@ -539,13 +544,13 @@ export function buildRelic(T,h,surface) {
   };
   root.userData.havenTick=t=>{
     const dt=Math.max(0,Math.min(.1,t-last));last=t;
-    growth=T.MathUtils.damp(growth,bloom?1:0,3,dt);
+    growth=T.MathUtils.damp(growth,bloom?1:0,bloom?2.08:3,dt);
     // The core warms before light works through the coloured shell.
     // Keep the housing neutral until there is energy in the glass.
     const age=t-start;
     core.copy(from).lerp(goal,ease(age/.73));
     present.copy(from).lerp(goal,ease((age-.085)/1.29));
-    spill.copy(from).lerp(goal,ease((age-.21)/1.41));
+    spill.copy(from).lerp(goal,ease((age-.32)/1.59));
     const y=.0016*Math.sin(t*1.6);
     light.color=spill; light.intensity=(3.25-growth*.94)*(1+.044*Math.sin(t*2.72));
     gem.position.y=y;

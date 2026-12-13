@@ -86,12 +86,21 @@ function handFinish(T,slot) {
   map.generateMipmaps=true;
   map.needsUpdate=true;
   const properties=glass?{
-    normalMap:map,roughness:.116,metalness:.156,transparent:true,opacity:.356,
+    normalMap:map,roughness:.076,metalness:.032,transparent:true,opacity:.172,
     depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
   }:{
     map,roughnessMap:map,roughness:brass?.389:glaze?.247:.696,metalness:brass?.73:0,
   };
-  const material=new T.MeshStandardMaterial({vertexColors:true,...properties});
+  const Finish=glass && T.MeshStandardNodeMaterial && T.TSL ? T.MeshStandardNodeMaterial : T.MeshStandardMaterial;
+  const material=new Finish({vertexColors:true,...properties});
+  if(glass && material.isNodeMaterial){
+    const {normalViewGeometry,positionViewDirection,texture,uv}=T.TSL;
+    // Thin drawn panes transmit the room straight on. The reflections
+    // at grazing incidence have a longer path through dust and ripples.
+    const rim=normalViewGeometry.dot(positionViewDirection).abs().oneMinus().pow(4);
+    const deposit=texture(map,uv().mul(.67)).g.sub(.5);
+    material.opacityNode=rim.mul(.68).add(.114).add(deposit.mul(.47)).clamp(.07,.88);
+  }
   material.addEventListener('dispose',()=>map.dispose());
   return material;
 }
@@ -167,6 +176,12 @@ export function workshopMesh(T, h, surface) {
       const [a,b,c]=place(points[0]);
       const roll=+Math.sin(5.37*a+6.11*c+season);
       uvAt=([x,y,z])=>[x+.43*z+.17*y*roll+a*1.27+b,y+c-.079*roll*x+season];
+    }
+    if(!uvAt && slot==='grit') {
+      // A dressed face in the small rubble course may have the same
+      // dimensions as its neighbour. They are cut from different rock.
+      const [x,y,z]=place(p0);
+      offset+=.76*Math.sin(7.91*x-4.03*y+z+season)+.49*Math.sin(z*6.43-x*.31+season);
     }
     if(!uvAt && slot==='wall') {
       const [x,y,z]=cross(u,sub(points[2],p0));

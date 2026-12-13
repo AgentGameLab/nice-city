@@ -377,13 +377,15 @@ function chart(m) {
     // balanced needle, rather than a bar standing proud of the dial.
     turn('brass',gold,.115,.007,.16,[[0,.102,.46],[.004,.107,.92],[.009,.111],[.029,.111,.72],
       [.033,.113,1.11],[.038,.111],[.04,.105,.63],[.048,.105],[.05,.101,1.3],
-      [.05,.093,.87],[.035,.093,.5]],86,0,false,true);
-    turn('pottery','#34302c',.115,.038,.16,[[0,.094],[.007,.094]],80);
+      [.05,.093,.87],[.035,.093,.5]],81,0,false,true);
+    turn('glaze','#ba9b69',.115,.038,.16,[[0,.094,.37],[.007,.094]],71);
+    // A shallow, clear cover above the balanced needle.
+    turn('glass','#ceefef',.115,.054,.16,[[0,.093,.2],[.004,.092,.71],[.014,.01,.91]],48,0,true,true);
     for(let j=0;j<96;j++) {
       const a=j*TAU/96,w=j%4?.007:.019;
       const p=(d,t)=>[.115+Math.sin(t)*d,.0455,.16+Math.cos(t)*d];
       const r=j%8?j%4?.084:.075:.061;
-      face('brass',j%8?gold:'#f0d49f',[p(r,a-w),p(.09,a-w),p(.09,a+w),p(r,a+w)]);
+      face('brass',j%8?'#352c20':'#5a321c',[p(r,a-w),p(.09,a-w),p(.09,a+w),p(r,a+w)]);
     }
     for(const side of BOTH) {
       const tip=[.115+side*.071,.053,.16-side*.045];
@@ -396,7 +398,7 @@ function chart(m) {
     const mark=(a,r,z)=>[.115+Math.cos(a)*r,.142+Math.sin(a)*r,z];
     const rim=[[.078,.056,.5],[.082,.059,1.21],[.085,.059,.88],[.086,.057,.47],
       [.09,.057,1.06],[.093,.055,.68],[.093,.047,.61],[.09,.042,.86],[.076,.04,.79]];
-    const rimSteps=96;
+    const rimSteps=86;
     for(let k=1;k<rim.length;k++) {
       const [r,z,f]=rim[k-1],[q,w,g]=rim[k];
       for(let j=0;j<rimSteps;j++) {
@@ -788,13 +790,13 @@ function hearth(m) {
   // carry the glow all the way down to the hearth instead of levitating.
   const bed=(i,j)=>{
     const edge=Math.min(1,(15-j)*.34,(24-Math.abs(24-i))*.33);
-    const n=Math.sin(i*13.85+j*23.7+Math.cos(j*31+i*17));
+    const n=Math.sin(i*7.134+j*23.7+Math.cos(j*31+i*17));
     const fold=Math.cos(i*.61+j*.72+Math.sin(j*1.31-i*.47));
     const age=.5+.48*Math.cos(i*13.814+j*8.791+2.93*Math.sin(i*2.5-j*.86));
     const heat=(.47+.33*n+.19*fold)*edge;
     const ash=(1-heat)*age*.091;
-    const p=[(i-24)*.023+.006*n,.238+(.021+.012*fold+.009*n+.014*age)*edge,
-      .071+.034*j+.016*age];
+    const p=[(i-24)*.023+.009*n,.238+(.037+.021*fold+.016*n+.009*age)*edge,
+      .071+.034*j+.012*fold+.006*age];
     return {p,c:[.015+heat**6*1.74+ash,.005+.173*heat**7+ash*.74,.003+ash*.51]};
   };
   for(let i=0;i<48;i++) for(let j=0;j<15;j++) {

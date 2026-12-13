@@ -27,7 +27,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   // Two small, local HDR captures for nearby turned glass and its frame.
   // Sample the built neighbourhood once per address. No camera-aligned
   // reflection layers, and no permanent GPU cost per published lamp.
-  const probes=[];
+  const probes=[], interiors=[];
   const releaseProbe=probe=>{
     for(const [m,gain] of probe.materials){
       m.envMap=null;m.envMapIntensity=gain;m.needsUpdate=true;
@@ -39,6 +39,15 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     if(tier!=='high'||!reflection||!env.renderer.initialized)return;
     const visible=candidates.filter(a=>a.score<81&&a.root.userData.detail&&a.root.visible&&
       a.root.children.some(o=>o.material?.userData.mantle)).slice(0,2);
+    // One additional room sample for polished metal and glazed ceramics.
+    // It stays above the real desk, so looking past the map picks up a
+    // nearby mullion or bookcase instead of the unoccluded mountain sky.
+    let close=null, radius=14**2;
+    for(const room of interiors){
+      const r=room.p.distanceToSquared(camera.position);
+      if(r<radius&&room.root.visible&&room.root.parent?.visible){close=room;radius=r}
+    }
+    if(close)visible.push(close);
     for(const probe of probes)if(probe.item&&(!visible.includes(probe.item)||probe.night!==night))releaseProbe(probe);
     const item=visible.find(a=>!probes.some(probe=>probe.item===a));
     if(!item)return;
@@ -54,7 +63,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     try {
       // Water uses a planar camera of its own. Exclude it from nested
       // passes and exclude the emitting object from its own radiance.
-      item.root.visible=false;
+      if(!item.room)item.root.visible=false;
       tide.water.visible=false;
       renderer.setMRT(null);
       probe.eye.update(renderer,scene);
@@ -64,12 +73,13 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       tide.water.visible=wet;
     }
     probe.item=item;probe.night=night;
-    for(const o of item.root.children){
+    const subjects=item.room?item.room:item.root.children;
+    for(const o of subjects){
       const m=o.material;
       if(!m?.isMeshStandardMaterial||m.envMap)continue;
       probe.materials.set(m,m.envMapIntensity);
       m.envMap=probe.map.texture;
-      m.envMapIntensity=1;
+      m.envMapIntensity=item.room?1.65:1;
       m.needsUpdate=true;
     }
   }
@@ -133,7 +143,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     key.shadow.autoUpdate=false;
   }
   let hulls=[], reactions=[], lastScan=-10, candidates=[],walked=false;
-  let blank=null;
+  let blank=null, surround=null;
   function syncBlankGround() {
     // Only suppress the stock blank-lot plane. A published ground carries
     // metadata and must keep its author's visibility even below the datum.
@@ -141,17 +151,35 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     const stock=json?.kind==='ground' && json.name==='空地' && !json.meta &&
       Object.keys(json.params||{}).length===0 && Object.keys(json.overrides||{}).length===0;
     const next=stock && passageStage.lanes.length ? n.content : null;
-    if(blank===next)return;
-    if(blank)blank.visible=true;
-    blank=next?.visible ? next : null;
-    if(blank)blank.visible=false;
+    if(blank!==next){
+      if(blank)blank.visible=true;
+      blank=next?.visible ? next : null;
+      if(blank)blank.visible=false;
+    }
+    // The starter plane's flat extension lives outside the editable
+    // hierarchy. At low tide it would otherwise dam the open channel.
+    const ring=blank && runtime.lotSurface?.floor===blank ? runtime.lotSurface.surround : null;
+    if(surround!==ring){
+      if(surround)surround.visible=true;
+      surround=ring?.visible ? ring : null;
+      if(surround)surround.visible=false;
+    }
   }
   function scan() {
     candidates=[];reactions=[];hulls=[];
+    interiors.length=0;
     restoreLamps();
     passageStage.lanes=[];
 
     for(const node of runtime.nodes.values()){
+      if(tier==='high' && node.content?.userData?.haven==='lodge' && node.group.visible){
+        const root=node.content,p=root.localToWorld(new T.Vector3(-1.99,1.46,.12));
+        const room=[];
+        root.traverse(o=>{
+          if(o.name==='lodge-brass'||o.name==='lodge-glaze')room.push(o);
+        });
+        if(room.length)interiors.push({root,p,room});
+      }
       if(node.content?.userData?.passage)passageStage.lanes.push(node);
       const waterline=node.content?.userData?.waterline;
       if(waterline){
@@ -336,6 +364,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     reflection?.dispose();
     if(env.passageStage===passageStage)delete env.passageStage;
     if(blank)blank.visible=true;
+    if(surround)surround.visible=true;
     playMode.walkDeck(null);
     camera.fov=prevFov;camera.updateProjectionMatrix();
     scene.remove(sky,root,...bulbs);

@@ -117,17 +117,22 @@ export function makeBanks(scene,tier,commons){
         const verge=u=>{
           const x=centreX-u*dz,z=centreZ+u*dx;
           const f=noise(x*.42,z*.47),v=noise(x*.16,z*.138);
-          const head=.22+f*.71+v*.61+noise(x*1.31,z*1.17)*.24;
+          // Recessed joints and projecting noses follow several metres
+          // of one rock seam. Preserve the full commons and keep a clear
+          // channel between opposite shores even at the lowest water.
+          const fold=noise(.124*x-1.13,.146*z+3.1);
+          const shelf=T.MathUtils.smoothstep(fold+.41*f,.42,1.14);
+          const head=.11+f*.48+v*.28+noise(x*1.31,z*1.17)*.21+1.62*shelf;
           const spread=(open?head:0)*T.MathUtils.smoothstep(8-Math.abs(u),0,.95);
-          return {x,z,f,v,spread};
+          return {x,z,f,v,spread,shelf};
         };
         for(let j=0;j<=steps;j++){
-          const u=16*(j/steps-.5),{x,z,f,v,spread}=verge(u);
+          const u=16*(j/steps-.5),{x,z,f,v,spread,shelf}=verge(u);
           const salt=noise(x*1.41,z*1.23);
-          const crown=y-.06-.139*salt;
+          const crown=spread>0?y+.17*shelf-.36*f-.18*salt:y-.14;
           let i=0;
-          for(const [alt,r,w,green] of [[y,0,.72,.89],[crown,.32,.94,.72],
-            [3.31-f*.31,.49,.83,.39],[2.24-v*.42,.81,.59,.2],[1.39-f*.37,1.02,.36,.12],[-1.65,1.23,.19,0]]){
+          for(const [alt,r,w,green] of [[y,0,.72,.89],[crown,.36+.21*shelf,.94,.72],
+            [3.23-f*.52,.69,.83,.39],[2.14-v*.47,.79-.17*f,.59,.2],[1.26-f*.41,.97,.36,.12],[-1.65,1.05,.19,0]]){
             const b=w*(.66+f*.51+random()*.24);
             const k=edge.point(x+dx*r*spread,alt,z+dz*r*spread,
               [b*(.94-.34*green),b*(1+.13*green),b*(.97-.53*green)],u+x*.24+z*.17,alt+.24*v);
@@ -139,22 +144,25 @@ export function makeBanks(scene,tier,commons){
         // A belt of smaller fragments breaks up the larger escarpments.
         const r=mulberry32((gx*38191+gz*3671)^((dx+dz*3)*9871));
         for(let j=0;j<(low?16:37);j++){
-          const u=(r()-.5)*15.8,{x,z,f,v,spread}=verge(u);
-          const size=(.19+.94*r())*(.51+.71*f);
-          const top=y+(.08+.39*r())*(.39+v)-r()**2*1.79;
-          const centre=spread*(.03+r()*.42);
+          const u=(r()-.5)*15.8,{x,z,f,v,spread,shelf}=verge(u);
+          const toe=j%4===0;
+          const size=(.21+.95*r())*(.51+.71*f+.31*shelf);
+          const top=toe?1.04+r()*1.2:y+(.14+.77*r())*(.31+v*.61+shelf*.45)-r()**2*1.92;
+          const centre=spread*(toe?.94+.14*r():.13+r()*.57);
           const wide=Math.min(7.99-Math.abs(u),size*.92);
           const thick=.22+.49*size;
           const count=low?6:8,phase=r()*Math.PI;
-          const slate=.69+.51*r(),wind=.28*r()-.14;
+          const slate=.57+.58*r(),wind=.48*r()-.24;
+          const lean=.51*Math.sin(x*.38-z*.27+3.4*f);
           const px=x+dx*centre,pz=z+dz*centre;
           const cap=edge.point(px,top,pz,[.43,.55,.31],px*1.56+.72*pz,pz*1.31+top*1.37);
           for(let h=0;h<=count;h++){
             const a=phase+2*Math.PI*(h%count)/count;
             const face=Math.sin(a)*thick*(.91+.08*Math.cos(5*a)),run=Math.cos(a)*wide;
             let i=0;
-            for(const [yy,s,k] of [[.08,1,.21],[1.67,.98,.48],[top-.31,.89,.83],[top-.053,.54,.98]]){
-              const bx=x+dx*(centre+face*s)-dz*run*s,bz=z+dz*(centre+face*s)+dx*run*s;
+            for(const [yy,s,k] of [[-.93,1,.21],[top*.42,.98,.48],[top-.38,.89,.83],[top-.073,.54,.98]]){
+              const reach=centre+face*s+lean*(1-yy/top);
+              const bx=x+dx*reach-dz*run*s,bz=z+dz*reach+dx*run*s;
               const tint=slate*k*(.78+.32*noise(bx*2,bz*2));
               const moss=i>=3?.32+.48*v:.17*f;
               const height=yy+wind*run+face*.17+.043*Math.sin(a*3+phase);
@@ -174,7 +182,7 @@ export function makeBanks(scene,tier,commons){
           const d=(.11+2.89*patch**1.29)*r()**1.55;
           const baseX=x-dx*d,baseZ=z-dz*d;
           if(road(baseX,baseZ)<1.27||r()>.28+patch)continue;
-          const h=(.17+.68*patch**1.35)*(.51+.98*r());
+          const h=(.22+1.23*patch**1.63)*(.51+.98*r());
           const wind=.49*noise(x*.34,z*.27);
           if(i%3!==0){
             const a=r()*Math.PI*2;
@@ -192,8 +200,8 @@ export function makeBanks(scene,tier,commons){
             };
             point(baseX,y-.017,baseZ,baseX+dx*h*wind,y+h,baseZ+dz*h*wind);
             if(d<.44){
-              const drape=verge(u).spread*.54;
-              point(x,y-.002,z,x+dx*drape,y-h*.86,z+dz*drape);
+              const drape=verge(u).spread*.87+.17;
+              point(x,y-.002,z,x+dx*drape,y-h*.69,z+dz*drape);
             }
           }
           const autumn=r()<.077;

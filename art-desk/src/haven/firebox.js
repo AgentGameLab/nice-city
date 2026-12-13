@@ -18,9 +18,21 @@ function bedGlow(T,root) {
   }
   const offset=first*3,rest=color.array.slice(offset,last*3);
   color.setUsage(T.DynamicDrawUsage);
-  return power=>{
+  const phase=new Float32Array(last-first);
+  for(let k=first;k<last;k++){
+    const z=position.getZ(k),x=position.getX(k);
+    phase[k-first]=17.8*z+12.7*x+2.3*Math.sin(32.6*z-43*x);
+  }
+  return (power,clock)=>{
     const intensity=.56+.44*power;
-    for(let i=0;i<rest.length;i++) color.array[offset+i]=rest[i]*intensity;
+    for(let j=0;j<phase.length;j++){
+      // Bright clinker draws air through separate pockets. Dark ash
+      // follows the mean temperature and never flashes with the gas.
+      const i=j*3,p=phase[j],lit=Math.min(1,Math.max(0,rest[i]-.17)*2);
+      const wave=.43*Math.sin(clock*3.51+p)+.37*Math.cos(clock*5.3-.71*p);
+      const feed=intensity*(1+lit*wave);
+      for(let c=0;c<3;c++)color.array[offset+i+c]=rest[i+c]*feed;
+    }
     color.clearUpdateRanges();
     color.addUpdateRange(offset,rest.length);
     color.needsUpdate=true;
@@ -137,7 +149,7 @@ export function lightFirebox(T,root) {
     react(id,signals,time);
     clock.value=time;
     power.value=hearthPower(time);
-    feedBed(power.value);
+    feedBed(power.value,time);
     socket.intensity=nominal*power.value;
   };
 }

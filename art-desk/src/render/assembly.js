@@ -220,24 +220,24 @@ function lightMantle(T,material,geometry) {
   const curl=uniform(0);
   const kernel=(radius,height,shift,lean)=>{
     const scale=vec3(radius,height,radius);
-    const o=p.sub(vec3(curl.mul(lean).add(.041),shift,-.074)).div(scale),d=ray.div(scale).normalize();
+    const o=p.sub(vec3(curl.mul(lean).add(.041),curl.mul(lean*.57).add(shift),curl.mul(-lean*.41).sub(.074))).div(scale),d=ray.div(scale).normalize();
     const miss=o.sub(d.mul(dot(o,d).min(0)));
     return dot(miss,miss).negate().exp();
   };
   const warm=kernel(.147,.234,-.053,.016).mul(.64)
-    .add(kernel(.036,.084,-.071,.014).mul(15.2))
-    .add(kernel(.023,.099,.024,.045).mul(6.7));
+    .add(kernel(.041,.067,-.117,.009).mul(10.6))
+    .add(kernel(.022,.089,-.023,.079).mul(curl.mul(3.03).add(7.3)));
   material.userData.mantle=curl;
   material.emissiveNode=materialEmissive.add(vec3(1,.626,.236).mul(warm)
     .mul(materialReference('emissiveIntensity','float')));
-  material.transmission=.78;
+  material.transmission=.89;
   material.thickness=.008;
   material.ior=1.509;
   material.attenuationColor=new T.Color('#eacb91');
   material.attenuationDistance=.032;
   material.clearcoat=.48;
   material.clearcoatRoughness=.079;
-  material.roughness=.127;
+  material.roughness=.068;
   material.envMapIntensity=1.53;
 }
 

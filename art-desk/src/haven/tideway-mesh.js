@@ -332,14 +332,14 @@ function arcade(m) {
     for(const side of BOTH)box('stone',.79,side*4.04,2.68,-1.85,.43,2.65,4.39);
     box('stone',.86,0,3.876,-1.84,8.6,.335,4.49);
     for(const x of [-3.99,0,3.99]){
-      box('ashlar',.57,x,2.11,.07,.46,1.47,.53,.033);
+      box('grit',.47,x,2.039,.069,.372,1.334,.468);
       box('ashlar',.93,x,2.739,.07,.62,.16,.718,.018);
       for(let i=0;i<5;i++) {
         const tone=rand(.72,.97)*(.64+.091*i);
         const wet=Math.max(0,.72-i*.19);
         const shade=[tone*(.83-.39*wet),tone*(.88-.15*wet),tone*(.92-.36*wet)];
         const offset=.008*Math.sin(2.7*x+4.091*i);
-        box('grit',shade,x+offset,1.52+i*.247,.326-offset,.47,.238,.112,.011+Math.abs(offset),.61);
+        box('grit',shade,x+offset,1.524+i*.253,.074-offset,.47,.246,.611,.011+Math.abs(offset),.61);
       }
     }
     box('wood',.65,0,3.56,-1.198,.215,.226,2.319,.011);
@@ -539,7 +539,7 @@ function arcade(m) {
 function skiff(T,h,surface){
   const m=workshopMesh(T,{...h,kind:'ferry'},surface);
   const {box,face,beam}=m;
-  const count=48;
+  const count=48,railSamples=64;
   const section=(j,i,inner=0)=>{
     const param=j*2/count-1;
     const t=param*(1.253-.253*param*param), flare=1-.91*Math.pow(Math.abs(t),2.45);
@@ -560,7 +560,7 @@ function skiff(T,h,surface){
     // Sweep the rail as one continuous member rather than a chain of
     // overlapping boxes. Grain follows the keel across every subdivision.
     const crown=(j,k)=>{
-      const a=k*TAU/7, index=j*count/78;
+      const a=k*TAU/7, index=j*count/railSamples;
       const start=rib(index-.003,4),end=rib(index+.003,4),center=rib(index,4);
       const [x,y,z]=end.map((v,i)=>v-start[i]);
       const len=Math.hypot(x,y,z),horizontal=Math.hypot(x,z);
@@ -580,8 +580,8 @@ function skiff(T,h,surface){
       return n.map(q=>q*k);
     };
     let length=0;
-    for(let j=0;j<78;j++){
-      const p=rib(j*count/78,4),q=rib((j+1)*count/78,4);
+    for(let j=0;j<railSamples;j++){
+      const p=rib(j*count/railSamples,4),q=rib((j+1)*count/railSamples,4);
       const distance=Math.hypot(...p.map((v,i)=>v-q[i]));
       for(let k=0;k<7;k++){
         const a=[crown(j,k),crown(j,k+1),crown(j+1,k+1),crown(j+1,k)];
@@ -643,8 +643,61 @@ function skiff(T,h,surface){
   }
   for(let i=-2;i<=2;i++)box('plank',.88,.129*i,.043,0,.123,.054,2.213-.15*i*i,.007);
   for(let k=-1;k<=1;k++)box('wood',.94+.18*k,0,.331,.106*k,1.166,.067,.103,.015);
+  // The haulage cable passes over the starboard rail. Oars are stowed
+  // while the boat is guided between the two iron rings on shore.
+  box('wood',.83,.618,.414,0,.326,.081,.257,.013);
+  m.turn('brass',copper,.641,.449,0,[[0,.112],[.025,.11],[.04,.073],
+    [.079,.073],[.092,.114],[.113,.113]],13);
+  m.turn('brass',dark,.641,.562,0,[[0,.046],[.022,.046]],8);
   lantern(m,0,.598,1.381,'skiff');
   return m.finish();
+}
+
+function towline(T,surface){
+  const g=new T.BufferGeometry(),steps=10,sides=6;
+  const index=[],uv=[],color=[];
+  for(const side of BOTH)for(let j=0;j<=steps;j++)for(let i=0;i<=sides;i++){
+    const k=uv.length/2;
+    uv.push(j*.19,i*.025);
+    const fade=.72+.25*Math.cos(i*3.12);
+    color.push(.58*fade,.4*fade,.23*fade);
+    if(i&&j)index.push(k-sides-2,k-1,k,k-sides-2,k,k-sides-1);
+  }
+  const p=new T.BufferAttribute(new Float32Array(color.length),3);
+  p.setUsage(T.DynamicDrawUsage);
+  g.setAttribute('position',p);
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  g.setAttribute('color',new T.Float32BufferAttribute(color,3));
+  g.setIndex(index);
+  const cable=new T.Mesh(g,surface('wood',{vertexColors:true,side:T.DoubleSide}));
+  cable.castShadow=cable.receiveShadow=true;
+  const fair=new T.Vector3(),end=new T.Vector3(),delta=new T.Vector3();
+  const v=new T.Vector3(),w=new T.Vector3();
+  function follow(boat,surge){
+    cable.visible=boat.visible;
+    boat.updateMatrix();
+    let k=0;
+    for(const side of BOTH){
+      fair.set(.722,.509,side*.043).applyMatrix4(boat.matrix);
+      end.set(1.86,3.851,side*6.246);
+      delta.subVectors(end,fair);
+      const bow=delta.length()*(.024-.015*surge*side);
+      v.set(delta.z,0,-delta.x).normalize();
+      for(let j=0;j<=steps;j++){
+        const t=j/steps, h=4*bow*t*(1-t);
+        w.copy(delta);w.y-=4*bow*(1-2*t);w.cross(v).normalize();
+        for(let i=0;i<=sides;i++){
+          const a=i*TAU/sides,x=.016*Math.sin(a),y=.016*Math.cos(a);
+          p.setXYZ(k++,fair.x+t*delta.x+x*v.x+y*w.x,
+            fair.y+t*delta.y-h+y*w.y,fair.z+t*delta.z+x*v.z+y*w.z);
+        }
+      }
+    }
+    p.needsUpdate=true;
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+  }
+  return {cable,follow};
 }
 
 export function buildTideway(T,h,surface){
@@ -677,13 +730,15 @@ export function buildTideway(T,h,surface){
     for(const y of [1.672,2.516]) {
       slats.box('wood',y<2?.47:.681,2.273,y,z,.096,.157,3.436,.016);
       for(const k of [-1.48,-.69,.37,1.48]){
-        slats.box('brass','#443729',2.214,y,z+k,.026,.121,.103,.008);
-        slats.box('brass','#837965',2.193,y+.01*Math.cos(k*32),z+k,.031,.044,.042);
+        slats.box('wood','#443729',2.214,y,z+k,.026,.121,.103);
+        slats.box('wood','#837965',2.193,y+.01*Math.cos(k*32),z+k,.031,.044,.042);
       }
     }
   }
   const gates=slats.finish();
   root.add(gates);
+  const haul=towline(T,surface);
+  gates.add(haul.cable);
   const pavingMat=root.getObjectByName('tideway-cobble').material;
   const wetFinish=root.getObjectByName('slip-grit').material;
   let wet=false,level=SILL;
@@ -693,6 +748,7 @@ export function buildTideway(T,h,surface){
     level=y;
     wet=level>SILL+.00001;
     boat.visible=wet && level<LAND-.09;
+    haul.cable.visible=boat.visible;
     gates.visible=wet;
     for(const lamp of counterLamps)lamp.intensity=wet?0:(lamp.burn??3.19);
     pavingMat.roughness=wet?.32:.53;
@@ -709,19 +765,23 @@ export function buildTideway(T,h,surface){
     // arrive. The rowing deck never descends into the stone surface.
     const lift=Math.max(0,SILL+.192-level);
     const surge=Math.max(-1,Math.min(1,speed/2.4));
-    const motion=reduced?0:Math.min(1,Math.max(.22,(level-SILL)/.68));
+    // The boat settles as the stem enters its shallow cradle. The berth
+    // moves with tide, so damping must follow remaining travel as well.
+    const reach=T.MathUtils.smoothstep(berth(level)-Math.abs(z),.05,1.42);
+    const motion=reduced?0:Math.min(1,Math.max(.076,(level-SILL-.12)/.68))*(.39+.61*reach);
     // Sample the same long and short waves at bow and stern. The change of
     // immersion creates pitch, while the mean determines displacement.
-    const height=k=>.074*Math.sin(1.71*t+.71*k)+.028*Math.sin(2.71*t-1.17*k+.62)
-      +.012*Math.sin(4.18*t+.67*k-1.63);
+    const height=k=>.097*Math.sin(1.71*t+.66*k)+.034*Math.sin(2.71*t-1.17*k+.62)
+      +.018*Math.sin(4.18*t+.67*k-1.63);
     const bow=height(z+1.05), stern=height(z-1.05);
     const trim=-.042*surge*Math.abs(surge);
     const pitch=motion*((stern-bow)/2.1+trim+.015*surge*Math.sin(3.81*t+.47*z));
-    const roll=motion*(.078*Math.sin(1.53*t+.41*z)+.027*Math.sin(2.46*t-z)+.018*surge*Math.cos(3.3*t));
+    const roll=motion*(.102*Math.sin(1.53*t+.41*z)+.036*Math.sin(2.46*t-z)+.024*surge*Math.cos(3.3*t));
     const heave=motion*((bow+stern)*.5-.015*surge*surge);
     boat.userData.surge=speed;
     boat.position.set(0,level+lift+heave,z);
     boat.rotation.set(pitch,motion*.031*Math.sin(t*.86+.73*z),roll);
+    haul.follow(boat,surge);
   }
   setLevel(SILL);
   move(berth(SILL),0,true);

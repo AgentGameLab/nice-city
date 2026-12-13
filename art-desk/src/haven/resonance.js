@@ -107,7 +107,7 @@ function opalGlass(T,port,centre,falloff) {
 // The projecting nose takes foot traffic and salt. Two staggered beds,
 // recessed pointing, individual dressed corners and a spalled top arris.
 function footing({box,face,rand},width,depth,lo,hi,count){
-  box('stone',.34,0,(lo+hi)/2,0,width-.102,hi-lo-.008,depth-.105,.01);
+  box('grit',.34,0,(lo+hi)/2,0,width-.102,hi-lo-.008,depth-.105,.01);
   for(const side of BOTH){
     let left=-width/2;
     for(let j=1;j<=count;j++){
@@ -119,6 +119,8 @@ function footing({box,face,rand},width,depth,lo,hi,count){
         [w,d-taper],[w,-d+taper],[w-taper,-d],[.17*w,-d],[-.35*w,-d],
         [-w+taper,-d],[-w,-d+taper],[-w,d-taper]];
       const chip=corners.map(()=>rand(.55,1.6));
+      const seam=3.91*Math.sin(x*17.15+z*4.17+lo),turn=.18*Math.sin(5.39*x-z);
+      const grain=([u,h,v])=>[seam+u*.71-v*.28,h-.34*seam+turn*u+.39*v];
       const ring=(y,b,slope=0)=>corners.map(([a,c],k)=>[
         x+a*(1-b*chip[k]/w),y+(slope+(y===lo?0:.007))*(chip[k]-1),z+c*(1-(b+.012)*chip[k]/d)]);
       const top=hi+rand(-.003,.001);
@@ -126,12 +128,12 @@ function footing({box,face,rand},width,depth,lo,hi,count){
       const shades=[.37,.72,.91,1.08];
       for(let k=1;k<4;k++)for(let a=0;a<corners.length;a++){
         const b=(a+1)%corners.length, base=rows[k-1],cap=rows[k];
-        face('stone',tone,[base[a],base[b],cap[b],cap[a]],
-          [shades[k-1],shades[k-1],shades[k],shades[k]]);
+        face('grit',tone,[base[a],base[b],cap[b],cap[a]],
+          [shades[k-1],shades[k-1],shades[k],shades[k]],0,grain);
       }
       const lid=rows[3];
-      for(let a=0;a<lid.length;a++)face('stone',tone,[[x,top,z],lid[a],lid[(a+1)%lid.length]],
-        [.71,1.08,1.08],0,([a,,b])=>[a,b]);
+      for(let a=0;a<lid.length;a++)face('grit',tone,[[x,top,z],lid[a],lid[(a+1)%lid.length]],
+        [.71,1.08,1.08],0,grain);
       left=right;
     }
   }
