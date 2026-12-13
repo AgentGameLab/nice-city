@@ -490,11 +490,11 @@ function chart(m) {
           w+width*Math.sin(angle)+bow*Math.cos(angle)];
       };
       const dye=j===2?'#805e47':j===0?'#b4a78b':'#d4c9ad';
-      const strips=19,step=.756/strips;
+      const strips=24,step=.756/strips;
       for(let i=0;i<strips;i++) {
         const t=.48+step*i,splinter=Math.sin(i*6.95+j+side)*.5+.5;
-        const f=.97-.37*splinter**6+.041*Math.sin(i*32.71+side);
-        const b=t+step*(.981-.24*splinter**11);
+        const f=.97-.169*splinter**8+.037*Math.sin(i*32.71+side);
+        const b=t+step*(.981-.136*splinter**11);
         const a=.81+.128*Math.cos(i*4.58+side*7.23);
         const inner=edge(t,0),next=edge(b,0),mid=edge(t,.47),rib=edge(b,.47);
         const blade=(q,shades)=>{
@@ -504,7 +504,7 @@ function chart(m) {
         blade([inner,mid,rib,next],[.52,a,.9,.5]);
         blade([mid,edge(t,f),edge(b,.926+.059*Math.sin(3.16*i+j)),rib],[a,1.04,.82,.9]);
         if(splinter>.82) {
-          const q=[edge(t,.43),edge(t-.00057,1.16),edge(t+.009,.88)];
+          const q=[edge(t,.67),edge(t-.00057,1.041),edge(t+.004,.88)];
           blade(q,[.62,1.14,.87]);
         }
       }
@@ -566,7 +566,7 @@ function ledgers(m) {
       // floating over the page block when viewed at a grazing angle.
       const signatures=Math.max(5,Math.floor(pages*338));
       const hash=i=>Math.sin(i*74.931+index*137.457+Math.sin(i*97.341));
-      const trim=(s,v,u)=>s*(edge+.00159*Math.sin(v*821+index)+.00075*Math.cos(v*2057+u)+.0023*Math.cos(v*53));
+      const trim=(s,v,u)=>s*(edge+.00291*Math.sin(v*821+index)+.00169*Math.cos(v*2057+u)+.00274*Math.cos(v*53));
       const seam=k=>pages*(2*(k+(k>0&&k<signatures?.377*hash(k):0))/signatures-1);
       for(const s of BOTH) {
         const cut=(u,k)=>{
@@ -575,10 +575,10 @@ function ledgers(m) {
           return [trim(s,v,u),v+wrinkle,u*s*spine];
         };
         for(let k=0;k<signatures;k++) {
-          const tone=(.9+.194*hash(k+12))*(1-.58*(seam(k)/pages)**4);
+          const tone=(.93+.25*hash(k+12))*(1-.58*(seam(k)/pages)**4);
           // Shade the deckled cut with the broad fore-edge normal rather than
           // catching a separate highlight on every paper-thin ridge.
-          const tilt=.013*hash(k)+.094*seam(k)/pages;
+          const tilt=.094*hash(k)+.133*seam(k)/pages;
           const n=[s*Math.sqrt(1-tilt*tilt),tilt,0];
           for(let j=-2;j<2;j++) {
             const u=j/2,v=u+.5;
@@ -815,7 +815,7 @@ function hearth(m) {
   // The bark twists and flakes; on the inside of the split only the portions
   // close to the rising hot gas receive the fluctuating red light.
   for(let j=0;j<4;j++) {
-    const cross=j===3,knots=22,sides=15;
+    const cross=j===3,knots=20,sides=15;
     const section=(k,i)=>{
       const a=i*TAU/sides,u=(k+(k===knots||!k?0:.185*Math.sin(4.73*k+3*a+j)))/knots;
       const broken=Math.sin(3*a+.7*j)+.54*Math.cos(6*a+j*.671);

@@ -90,13 +90,17 @@ function finial(m,x,y,z) {
     if(!light){
       const t=phase*.37;
       const point=(i,j)=>{
-        const a=i*TAU/24,b=j*TAU/7,d=.076+.012*Math.cos(b),v=.012*Math.sin(b);
-        const v0=d*Math.sin(a);
-        return [x+v0*Math.cos(t)-v*Math.sin(t),y+.169+d*Math.cos(a),
-          z+v0*Math.sin(t)+v*Math.cos(t)];
+        const a=i*TAU/28,b=j*TAU/6,d=.076+.012*Math.cos(b),v=.012*Math.sin(b);
+        const v0=d*Math.sin(a),u=Math.cos(b)*Math.sin(a),w=Math.sin(b);
+        return {p:[x+v0*Math.cos(t)-v*Math.sin(t),y+.169+d*Math.cos(a),
+          z+v0*Math.sin(t)+v*Math.cos(t)],
+          n:[u*Math.cos(t)-w*Math.sin(t),Math.cos(b)*Math.cos(a),u*Math.sin(t)+w*Math.cos(t)],
+          wear:.78-.23*Math.cos(b)+.11*Math.cos(a)};
       };
-      for(let i=0;i<24;i++)for(let j=0;j<7;j++)face('brass','#705638',
-        [point(i,j),point(i,j+1),point(i+1,j+1),point(i+1,j)],[.81,.76,.89,.94]);
+      for(let i=0;i<28;i++)for(let j=0;j<6;j++){
+        const ring=[point(i,j),point(i,j+1),point(i+1,j+1),point(i+1,j)];
+        curvedFace('brass','#705638',ring.map(k=>k.p),ring.map(k=>k.n),ring.map(k=>k.wear));
+      }
       turn('brass','#504031',x,y,z,[[.092,.047],[.112,.041],[.123,.026]],12);
     }
     return;
@@ -351,7 +355,7 @@ function cutGlass(T,geometry,params){
   const facets=uniformArray(Array.from(indices,i=>new T.Vector3().fromBufferAttribute(p,i)),'vec3');
   const count=indices.length/3;
   glass.backdropAlphaNode=float(.94);
-  glass.backdropNode=Fn(()=>{
+  const backdrop=chamber=>Fn(()=>{
     const eye=modelWorldMatrixInverse.mul(vec4(cameraPosition,1)).xyz;
     const incoming=normalize(positionLocal.sub(eye));
     const ray=refract(incoming,normalize(normalLocal),float(1/params.ior)).toVar();
@@ -389,19 +393,26 @@ function cutGlass(T,geometry,params){
     const exit=project(entry.add(ray.mul(.634)));
     const uv=exit.xy.div(exit.w.max(.001)).mul(T.TSL.vec2(.5,-.5)).add(.5);
     const edge=uv.min(uv.oneMinus());
-    const valid=smoothstep(.003,.061,edge.x.min(edge.y)).mul(escaped);
+    const valid=smoothstep(.003,.061,edge.x.min(edge.y)).mul(escaped)
+      .mul(smoothstep(.015,.37,dot(ray,incoming)));
     // The reflection, cube probes and main pass have different sizes.
     // A shared framebuffer would be resized while another pass still
     // references it, invalidating that submission on WebGPU.
     const through=viewportTexture(mix(screenUV,uv,valid)).rgb;
     const att=materialAttenuationColor.max(.013).pow(path.div(params.attenuationDistance));
-    // Internal reflection can send the exit ray out of the current
-    // view. Continue with the diffuse sky and floor along its outgoing ray.
+    // Continue an off-screen ray into the actual surroundings of the
+    // jewel. The reflected exit is in the rotating crystal frame.
     const direction=modelWorldMatrix.mul(vec4(ray,0)).xyz.normalize();
     const hemisphere=direction.y.mul(.5).add(.5);
-    const ambient=mix(vec3(.015,.009,.003),vec3(.316,.412,.484),hemisphere.pow(2.1));
+    const ambient=chamber?T.TSL.cubeTexture(chamber,direction).rgb:
+      mix(vec3(.015,.009,.003),vec3(.316,.412,.484),hemisphere.pow(2.1));
     return mix(ambient,through,valid).mul(att);
   })();
+  glass.backdropNode=backdrop(null);
+  glass.userData.bindChamber=texture=>{
+    glass.backdropNode=backdrop(texture);
+    glass.needsUpdate=true;
+  };
   return glass;
 }
 
@@ -529,9 +540,14 @@ export function buildRelic(T,h,surface) {
     lastStroke=stroke;
     const p=petal.attributes.position;
     for(const {x,z,first,k} of pivots){
-      const offset=.041+.071*Math.sin(x*17.31+z*3.79);
-      const eased=T.MathUtils.smoothstep(stroke,Math.max(0,.57*k+offset),.35+.65*k);
-      const tilt=(1-eased)*(1.014-.642*k);
+      // A helical cam picks up the leaves at different azimuths. A stop
+      // catches the tip after a slight spring return at full travel.
+      const bearing=.5+Math.atan2(x,z)/TAU;
+      const delay=.19*k+.494*bearing+.042*Math.sin(x*17.31+z*3.79);
+      const phase=T.MathUtils.clamp((stroke-delay)/(.36-.086*k),0,1);
+      const eased=T.MathUtils.smootherstep(phase,0,1);
+      const settle=.073*Math.sin(phase*3.7*Math.PI)*Math.sin(phase*Math.PI)**2;
+      const tilt=(1-eased+settle)*(1.014-.642*k);
       const c=Math.cos(tilt),s=Math.sin(tilt);
       for(let j=first;j<first+skin*6;j+=3){
         const u=xyz[j]*x+xyz[j+2]*z, v=xyz[j+1], w=xyz[j+2]*x-xyz[j]*z;

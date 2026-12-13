@@ -3,7 +3,9 @@
 // per display frame so a seek and a live visit have the same brightness.
 export function hearthPower(t) {
   const draft=.161*Math.sin(3.17*t-.72*Math.sin(1.93*t))+.097*Math.sin(6.27*t+.19);
-  return 1+draft+.047*Math.sin(9.38*t+.91)+.021*Math.sin(13.61*t+.48);
+  // The short, fast curls do not change the output of the entire fuel bed.
+  const inlet=draft+.021*Math.sin(9.38*t+.91)+.008*Math.sin(13.61*t+.48);
+  return 1+.327*Math.tanh(3.86*inlet);
 }
 
 function bedGlow(T,root) {
@@ -117,7 +119,7 @@ export function lightFirebox(T,root) {
         let core=1.-smoothstep(.004,.083+.079*rise,spread);
         let turbulence=.076*stream+.56*plume+.31*roll+.26*curl+.122*edge;
         let height=1.18*max(h,0.)/sqrt(power)+.28*abs(p.z);
-        let body=.39*core+.31*fuel+turbulence-height-1.32*spread-.39+.147*(power-1.);
+        let body=.39*core+.31*fuel+turbulence-height-1.32*spread-.39+.29*(power-1.);
         let flares=smoothstep(-.047,.086,body+.049*edge-.028*curl);
         let intake=smoothstep(-.126,-.032,h+.03*roll+.038*plume);
         let cinders=smoothstep(-.45,.35,plume+curl*.63+sin(p.z*49.+p.x*31.)*.76);
@@ -152,7 +154,7 @@ export function lightFirebox(T,root) {
     feedBed(power.value,time);
     socket.intensity=nominal*power.value;
     // Tilting flames move the centre of emission across the fireback.
-    if(socket.draught)socket.draught.value.set(0,.199*(power.value-1),
-      .094*Math.sin(5.1*time-.28*Math.cos(9.62*time))+.043*Math.cos(7.51*time));
+    if(socket.draught)socket.draught.value.set(.036*Math.cos(time*3.37),.41*(power.value-1),
+      .15*Math.sin(5.1*time-.28*Math.cos(9.62*time))+.063*Math.cos(7.51*time));
   };
 }

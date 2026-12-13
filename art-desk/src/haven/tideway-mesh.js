@@ -153,8 +153,11 @@ function lantern(m,x,y,z,style='quay') {
     oil?[[.317,.087],[.34,.184],[.374,.129],[.415,.068],[.507,.027]]:
     [[.341,.106],[.359,.148],[.381,.148],[.458,.061],[.507,.034]];
   turn('brass',metal,x,y,z,cover,cabin?32:oil?28:22,.171*x,true,true);
-  turn('lit',tone,x,y,z,[[.088,r*.768,.11],[.14,r,.35],[.211,r*(oil?.92:1),1.16],
-    [.278,r*(hood?1.133:.77),.71],[.357,r*.61,.12]],oil?18:14,0,false,true);
+  const heat=.84+.18*Math.sin(x*4.37+y*9.37+z*7.21);
+  const wick=hood?.239:oil?.224:.178;
+  turn('lit',tone.map(v=>v*heat),x,y,z,[[.088,r*.768,.11],[.133,r,.35],
+    [wick,r*(oil?.92:1),1.16],[.291,r*(hood?1.133:.77),hood?.87:.46],
+    [.357,r*.61,.12]],oil?18:14,0,false,true);
   if(cabin||hood) turn('brass',dark,x,y,z,[[.263,r*1.168],[.277,r*1.174]],12,0,false);
   for(let j=0;j<4;j++){
     const a=j*TAU/4+(cabin?.41:0),dx=r*Math.cos(a),dz=r*Math.sin(a);
@@ -285,9 +288,23 @@ function produce(m,x,z,r,h,kind,tone,seed,withLeaf,bed=2.2835) {
   const tip=P(.011*offset,h+.026,0);
   m.beam('wood',.44,P(0,h*(pear?.953:.823),0),tip,.007);
   if(!withLeaf)return;
-  const blade=[tip,P(.024,h+.035,-.018),P(.082,h+.04,.007),P(.042,h+.031,.023)];
-  m.face('pottery','#56702c',blade,[.65,.94,.8,.56]);
-  m.face('pottery','#778346',blade.reverse(),[.56,.88,.75,.5]);
+  // A bent midrib catches the counter light while the two laminae
+  // curl away. The stem and narrow tip remain shared on both sides.
+  const leaf=(i,s)=>{
+    const v=i/5,arch=Math.sin(v*Math.PI),width=.018*arch**.67;
+    if(i===0)return tip;
+    return P(.011*offset+.079*v,h+.026+.016*arch+.013*v*offset
+      -Math.abs(s)*width*.51+s*width*(v-.51),s*width+.012*v*v);
+  };
+  for(const side of BOTH)for(let i=0;i<5;i++){
+    const row=[leaf(i,0),leaf(i+1,0)];
+    if(i<4)row.push(leaf(i+1,side));
+    if(i)row.push(leaf(i,side));
+    const tone=row.map((_,j)=>j<2?.98:.54+.32*i/5);
+    if(side===1){row.reverse();tone.reverse()}
+    m.face('pottery','#687536',row,tone);
+    m.face('pottery','#849143',row.reverse(),tone.reverse().map(k=>k*.76));
+  }
 }
 
 function fruitTray(m,x,kind,bay) {
@@ -427,12 +444,12 @@ function arcade(m) {
           for(let l=0;l<course.length;l++){
             const a=course[l],b=course[l+1];
             lip.push(a);
-            if(l>1||!b)continue;
+            if(l>2||!b||!course[l+2]||(y<2&&l===2))continue;
             const p=course[l-1]??[a[0]-(b[0]-a[0]),a[1]*.39],q=course[l+2];
             const radius=(9*(a[1]+b[1])-p[1]-q[1])/16;
             lip.push([(a[0]+b[0])/2,radius,(a[2]+b[2])/2]);
           }
-          turn(finish,color,u,y+.049,z,lip,y<2?15:y<2.8?29:22,u*.711,true,true);
+          turn(finish,color,u,y+.049,z,lip,y<2?12:y<2.8?26:24,u*.711,true,true);
           if(ware===1){
             turn('brass','#c1904c',u,y+.049+.245*k,z,[[0,.066],[.017,.065]],10,0,false);
             turn('wood',.724,u,y+.049+.36*k,z,[[0,.039],[.034,.032]],9);
@@ -681,7 +698,7 @@ function towline(T,surface){
   cable.castShadow=cable.receiveShadow=true;
   const fair=new T.Vector3(),end=new T.Vector3(),delta=new T.Vector3();
   const v=new T.Vector3(),w=new T.Vector3();
-  function follow(boat,surge){
+  function follow(boat,surge,t,motion){
     cable.visible=boat.visible;
     boat.updateMatrix();
     let k=0;
@@ -689,15 +706,18 @@ function towline(T,surface){
       fair.set(.722,.509,side*.043).applyMatrix4(boat.matrix);
       end.set(1.86,3.851,side*6.246);
       delta.subVectors(end,fair);
-      const bow=delta.length()*(.024-.015*surge*side);
+      const length=delta.length();
+      const relief=motion*(.009*Math.sin(t*1.53+1.8*side)+.006*Math.cos(t*2.46+.34*length));
+      const bow=length*(.035-.018*surge*side+relief);
       v.set(delta.z,0,-delta.x).normalize();
       for(let j=0;j<=steps;j++){
-        const t=j/steps, h=4*bow*t*(1-t);
-        w.copy(delta);w.y-=4*bow*(1-2*t);w.cross(v).normalize();
+        const fraction=j/steps, h=4*bow*fraction*(1-fraction);
+        const flutter=motion*.071*Math.sin(t*2.11-length*.51*fraction)*Math.sin(Math.PI*fraction);
+        w.copy(delta);w.y-=4*bow*(1-2*fraction);w.cross(v).normalize();
         for(let i=0;i<=sides;i++){
-          const a=i*TAU/sides,x=.016*Math.sin(a),y=.016*Math.cos(a);
-          p.setXYZ(k++,fair.x+t*delta.x+x*v.x+y*w.x,
-            fair.y+t*delta.y-h+y*w.y,fair.z+t*delta.z+x*v.z+y*w.z);
+          const a=i*TAU/sides,x=.016*Math.sin(a)+flutter,y=.016*Math.cos(a);
+          p.setXYZ(k++,fair.x+fraction*delta.x+x*v.x+y*w.x,
+            fair.y+fraction*delta.y-h+y*w.y,fair.z+fraction*delta.z+x*v.z+y*w.z);
         }
       }
     }
@@ -790,7 +810,7 @@ export function buildTideway(T,h,surface){
     boat.position.set(0,level+lift+heave,z);
     const yaw=.075*Math.sin(t*.86+.73*z)+.031*Math.sin(t*1.63+.31*z);
     boat.rotation.set(pitch,motion*yaw,roll);
-    haul.follow(boat,surge);
+    haul.follow(boat,surge,t,motion);
   }
   setLevel(SILL);
   move(berth(SILL),0,true);

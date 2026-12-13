@@ -27,8 +27,9 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   // Two small, local HDR captures for nearby turned glass and its frame.
   // Sample the built neighbourhood once per address. No camera-aligned
   // reflection layers, and no permanent GPU cost per published lamp.
-  const probes=[], interiors=[];
+  const probes=[], interiors=[], jewels=[];
   const releaseProbe=probe=>{
+    probe.item?.gem?.material.userData.bindChamber(null);
     for(const [m,gain] of probe.materials){
       m.envMap=null;m.envMapIntensity=gain;m.needsUpdate=true;
     }
@@ -48,6 +49,13 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       if(r<radius&&room.root.visible&&room.root.parent?.visible){close=room;radius=r}
     }
     if(close)visible.push(close);
+    let jewel=null;
+    radius=8**2;
+    for(const item of jewels){
+      const r=item.p.distanceToSquared(camera.position);
+      if(r<radius&&item.root.visible&&item.root.parent?.visible){jewel=item;radius=r}
+    }
+    if(jewel)visible.push(jewel);
     for(const probe of probes)if(probe.item&&(!visible.includes(probe.item)||probe.night!==night))releaseProbe(probe);
     const item=visible.find(a=>!probes.some(probe=>probe.item===a));
     if(!item)return;
@@ -63,16 +71,27 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     try {
       // Water uses a planar camera of its own. Exclude it from nested
       // passes and exclude the emitting object from its own radiance.
-      if(!item.room)item.root.visible=false;
+      if(item.gem)item.gem.visible=false;
+      else if(!item.room)item.root.visible=false;
       tide.water.visible=false;
       renderer.setMRT(null);
+      // Set the near plane outside the core, inside the moving collar.
+      for(const eye of probe.eye.children){
+        eye.near=item.gem?.069:.025;
+        eye.updateProjectionMatrix();
+      }
       probe.eye.update(renderer,scene);
     } finally {
       renderer.setMRT(mrt);
+      if(item.gem)item.gem.visible=true;
       item.root.visible=true;
       tide.water.visible=wet;
     }
     probe.item=item;probe.night=night;
+    if(item.gem){
+      item.gem.material.userData.bindChamber(probe.map.texture);
+      return;
+    }
     const subjects=item.room?item.room:item.root.children;
     for(const o of subjects){
       const m=o.material;
@@ -170,6 +189,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   function scan() {
     candidates=[];reactions=[];hulls=[];
     interiors.length=0;
+    jewels.length=0;
     restoreLamps();
     passageStage.lanes=[];
 
@@ -183,6 +203,13 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
         if(room.length)interiors.push({root,p,room});
       }
       if(node.content?.userData?.passage)passageStage.lanes.push(node);
+      if(tier==='high'&&node.content?.userData?.haven==='relic'&&node.group.visible){
+        const root=node.content,gem=root.getObjectByName('relic-lit');
+        if(gem?.material?.userData.bindChamber){
+          const p=gem.localToWorld(new T.Vector3(0,1.36,0));
+          jewels.push({root,gem,p});
+        }
+      }
       const waterline=node.content?.userData?.waterline;
       if(waterline){
         const start=node.content.localToWorld(new T.Vector3()).y;

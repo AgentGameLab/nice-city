@@ -25,11 +25,12 @@ function at(t,lens) {
  // than the change of direction, and the last step ends at rest.
  const seconds=t;
  const turn=(u,span)=>u*Math.exp(-((u/span)**2));
- if(t>=14&&t<26)t-=.82*turn(t-18.37,.63);
+ if(t>=14&&t<26)t-=.82*turn(t-18.37,.63)+.87*turn(t-23.58,.62);
  if(t>=36&&t<43){
-    t-=.67*turn(t-39.28,.53);
-    const r=Math.max(0,(t-41.81)/1.19);
-    t+=1.19*r*r*(1-r);
+    t-=.88*turn(t-39.28,.62);
+    // Come to rest before the last glance under the arcade.
+    const r=Math.min(1,Math.max(0,(t-41.41)/1.17));
+    if(t>41.41)t=Math.min(43,41.41+1.59*(r*.736+1.528*r*r-1.264*r*r*r));
  }
  const i=t>=keys.at(-1)[0]?keys.length-1:Math.max(1,keys.findIndex(k=>k[0]>t));
  const a=keys[i-1],b=keys[i],p=keys[i-2]||a,n=keys[i+1]||b;
@@ -38,12 +39,12 @@ function at(t,lens) {
    (3*s-2*u)*b[j]+(u-s)*d*(n[j]-x)/(n[0]-a[0]));
  // Footfalls follow distance covered. Shorter strides on the steep
  // slip, with the operator looking into a turn before stepping into it.
- if(t>=14&&t<26||t>=36&&t<43){
+ if(seconds>=14&&seconds<26||seconds>=36&&seconds<43){
     const ramp=t>=36;
     const travel=(ramp?15.77:15.98)-v[3];
     const stride=ramp?1.21:1.68;
     const a=travel*2*Math.PI/stride+.12*Math.sin(4.13*seconds);
-    const end=ramp?Math.min(1,(43-seconds)*1.37):1;
+    const end=ramp?Math.max(0,Math.min(1,(42.58-seconds)*2.14)):1;
     const plant=(.9+.17*Math.sin(seconds*1.23)+.13*Math.cos(2.17*seconds))*end;
     const shoulder=.044*Math.sin(3.73*seconds)+.015*Math.sin(a+.25);
     const dip=-plant*((ramp?.057:.046)*Math.cos(a*2)+.011*Math.cos(a*4)+.013*Math.sin(a));
@@ -54,16 +55,34 @@ function at(t,lens) {
     const depth=Math.hypot(v[4]-v[1],v[6]-v[3]);
     v[4]+=.37*lateral+shoulder+depth*(.0115*plant*Math.sin(a-.72)+.0064*Math.sin(seconds*2.68));
     v[5]+=dip*.59+depth*(plant*(.008*Math.sin(a*2-.3)+.0027*Math.sin(a*4-.7))+.0082*Math.cos(seconds*2.09));
+    // The head carries past a braking foot. Absorb the heel strike and
+    // settle without restarting a walking cycle during a pause.
+    const absorb=(time,amount,sign)=>{
+      const u=seconds-time;
+      if(u<=0||u>=1.48)return;
+      const drift=Math.sin(9.63*u)*Math.exp(-3.81*u)*(1-u/1.48);
+      const recoil=Math.sin(7.28*u)*Math.exp(-3.56*u)*(1-u/1.48);
+      v[2]-=amount*.114*drift;
+      v[3]-=amount*.098*recoil;
+      v[5]-=depth*.054*amount*drift;
+      v[4]+=depth*.073*amount*sign*recoil;
+      if(lens)lens.check=sign*amount*.039*recoil;
+    };
+    if(ramp){
+      absorb(38.79,1.12,-1);absorb(41.007,.49,1);absorb(42.341,1.49,1);
+    }else{
+      absorb(18.014,.63,-1);absorb(19.91,.48,1);absorb(23.303,.91,1);
+    }
     if(lens){
       // Load the downhill shoulder, then unwind into the look to the right.
       // Alternating weights follow the planted feet, including at a stop.
       const lean=ramp?-.026*Math.exp(-(((seconds-40.87)/.7)**2)):
         .016*Math.exp(-(((seconds-19.06)/.52)**2));
-      lens.roll=lean+plant*((ramp?.014:.008)*Math.sin(a-.57)
+      lens.roll=lean+(lens.check||0)+plant*((ramp?.014:.008)*Math.sin(a-.57)
         +.0036*Math.sin(2*a-.13)+.0041*Math.sin(seconds*2.31));
     }
  }
- if(t>=43&&t<49){
+ if(seconds>=43&&seconds<49){
     v[2]+=.041*Math.sin((t-43)*2.3)+.029*Math.cos(3.16*t);
     v[4]+=.14*Math.sin(t*2.09);
     v[5]+=.064*Math.cos(t*1.87);
