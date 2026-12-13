@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import * as nodeModule from 'node:module';
 import { createServer } from '../server.mjs';
 import { auditOssHygiene } from '../../tools/oss-hygiene-check.mjs';
 import { exportOssRepo, shouldExcludeRelPath } from '../../tools/export-oss-repo.mjs';
@@ -86,17 +87,48 @@ test('public mode exposes v4 and the static whitelist while closing legacy route
     assert.equal(res.headers.get('cache-control'), 'no-cache');
     const html = await res.text();
     assert.match(html, /type="importmap"/);
-    assert.match(html, built ? /\.\/dist\/desk\.bundle\.js/ : /\.\/src\/desk\.js/);
-    assert.match(html, built ? /\.\/dist\/app\.bundle\.css/ : /\.\/desk\.css/);
+    assert.match(html, built ? /\.\/dist\/desk\.[0-9a-f]{16}\.js"/ : /\.\/src\/desk\.js/);
+    assert.match(html, built ? /\.\/dist\/app\.[0-9a-f]{16}\.css"/ : /\.\/desk\.css/);
   }
   assert.equal((await request(prefix + 'src/desk.js')).status, built ? 404 : 200);
   if (built) {
-    const bundle = await request(prefix + 'dist/desk.bundle.js');
+    const html = await fs.readFile(new URL('../../dist/index.html', import.meta.url), 'utf8');
+    const [, scriptName] = html.match(/\.\/dist\/(desk\.[0-9a-f]{16}\.js)"/);
+    const [, cssName] = html.match(/\.\/dist\/(app\.[0-9a-f]{16}\.css)"/);
+    assert.equal((await request(prefix + `dist/${scriptName}.map`)).status, 404);
+    const bundle = await request(prefix + `dist/${scriptName}`);
     assert.equal(bundle.status, 200);
     const source = await bundle.text();
     assert.doesNotMatch(source, /sourceMappingURL|\.\/objects\/|mama-char-parts/);
     assert.match(source, /\.\.\/vendor\/three\/addons\/libs\/draco/);
-    assert.equal((await request(prefix + 'dist/app.bundle.css', { method: 'HEAD' })).status, 200);
+    assert.doesNotMatch(source, /Multiple instances of Three\.js/);
+    assert.equal((await request(prefix + `dist/${cssName}`, { method: 'HEAD' })).status, 200);
+    // Three ships as hashed, whitespace-stripped dist modules: the desk bundle and WebGPU share one core.
+    assert.doesNotMatch(html + source, /vendor\/three\/build\//);
+    const { imports } = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+    assert.equal(imports.three, imports['three/webgpu']);
+    const [, webgpuName] = imports.three.match(/^\.\/dist\/(app\.[0-9a-f]{16}\.js)$/);
+    const [, tslName] = imports['three/tsl'].match(/^\.\/dist\/(app\.[0-9a-f]{16}\.js)$/);
+    const three = {};
+    for (const name of [webgpuName, tslName]) {
+      const res = await request(prefix + `dist/${name}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('cache-control'), 'no-cache');
+      assert.match(res.headers.get('content-type'), /^text\/javascript/);
+      three[name] = await res.text();
+    }
+    const cores = new Set([...three[webgpuName].matchAll(/\bfrom"\.\/(app\.[0-9a-f]{16}\.js)"/g)].map((match) => match[1]));
+    assert.equal(cores.size, 1);
+    const [coreName] = cores;
+    assert.deepEqual([...new Set([...source.matchAll(/["']\.\/(app\.[0-9a-f]{16}\.js)["']/g)].map((match) => match[1]))], [coreName]);
+    three[coreName] = await (await request(prefix + `dist/${coreName}`)).text();
+    const preloads = [...html.matchAll(/<link rel="modulepreload" href="\.\/dist\/([^"]+)">/g)].map((match) => match[1]).sort();
+    assert.deepEqual(preloads, [webgpuName, coreName, tslName].sort());
+    const license = await fs.readFile(new URL('../../vendor/three/LICENSE', import.meta.url), 'utf8');
+    for (const [name, text] of Object.entries(three)) {
+      assert.ok(text.includes(license), name);
+      assert.match(text, /^\/\*\*\s*\* @license\s*\* Copyright [^*]+Three\.js Authors\s*\* SPDX-License-Identifier: MIT\s*\*\//, name);
+    }
   }
 });
 
@@ -194,4 +226,52 @@ test('OSS audit rejects internal paths and embedded references', async (t) => {
   assert.equal(audit.ok, false);
   assert.equal(audit.findings.filter(({ rule }) => rule === 'internal-open-core-content').length, keywords.length);
   assert.ok(audit.findings.some(({ rule }) => rule === 'internal-open-core-path'));
+});
+
+test('the built page reaches hashed Three modules with the vendored exports on one instance', async (t) => {
+  const index = new URL('../../dist/index.html', import.meta.url);
+  const html = await fs.readFile(index, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (html === null) return t.skip('public web not built');
+  if (typeof nodeModule.registerHooks !== 'function') return t.skip('module hooks unavailable');
+  const desk = new URL('../../', import.meta.url);
+  const { imports } = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+  // The page resolves map entries against <base href="/art-desk/">, which is the art-desk directory.
+  const hooks = nodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      const target = imports[specifier] ?? (specifier.startsWith('three/addons/')
+        ? imports['three/addons/'] + specifier.slice('three/addons/'.length) : undefined);
+      return next(target ? new URL(target, desk).href : specifier, context);
+    },
+  });
+  try {
+    const three = await import('three');
+    assert.equal(await import('three/webgpu'), three);
+    const tsl = await import('three/tsl');
+    assert.equal(tsl.Fn, three.TSL.Fn);
+    const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+    assert.equal(Object.getPrototypeOf(OrbitControls), three.Controls);
+    const webgpuText = await fs.readFile(new URL(imports.three, desk), 'utf8');
+    const [, coreName] = webgpuText.match(/\bfrom"\.\/(app\.[0-9a-f]{16}\.js)"/);
+    assert.equal((await import(new URL(`dist/${coreName}`, desk))).Vector3, three.Vector3);
+
+    const vendor = await import(new URL('vendor/three/build/three.webgpu.js', desk));
+    const vendorTsl = await import(new URL('vendor/three/build/three.tsl.js', desk));
+    assert.notEqual(vendor, three);
+    assert.deepEqual(Object.keys(three).sort(), Object.keys(vendor).sort());
+    assert.deepEqual(Object.keys(tsl).sort(), Object.keys(vendorTsl).sort());
+    for (const [name, value] of Object.entries(vendor)) {
+      if (typeof value === 'function') assert.equal(three[name].name, value.name, name);
+      else if (value === null || typeof value !== 'object') assert.equal(three[name], value, name);
+    }
+    for (const file of ['three.core.js', 'three.webgpu.js', 'three.tsl.js']) {
+      const vendored = (await fs.stat(new URL(`vendor/three/build/${file}`, desk))).size;
+      const name = { 'three.core.js': coreName, 'three.webgpu.js': imports.three.slice(7), 'three.tsl.js': imports['three/tsl'].slice(7) }[file];
+      assert.ok((await fs.stat(new URL(`dist/${name}`, desk))).size < vendored, file);
+    }
+  } finally {
+    hooks.deregister();
+  }
 });
