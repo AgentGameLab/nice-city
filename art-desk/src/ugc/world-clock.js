@@ -2,6 +2,18 @@
 export const mod = (a, b) => ((a % b) + b) % b;
 const names = ['dawn','day','sunset','night'];
 const hours = [5,8,16.5,19.5,29];
+// Quarter-cycle labels centred on the extrema. Direction is determined by
+// phase, not by comparing two frames, so a late joiner sees the same tide.
+export function tidePhase(table, at) {
+  if (!table || !Number.isFinite(at)) return null;
+  if (table.next && at>=table.schedule.effectiveAt) return tidePhase(table.next,at);
+  const {periodSec:p,ampM,offsetSec} = table.tide;
+  if (!(ampM>0) || !(p>0)) return null;
+  const pos=mod(Math.floor((at-table.epoch)/1000)-offsetSec,p);
+  const slot=Math.floor((pos+p/8)/(p/4));
+  const names=['high','falling','low','rising'];
+  return {name:names[slot%4],next:names[(slot+1)%4],seconds:Math.ceil((slot+.5)*p/4-pos)};
+}
 export function sampleClock(table, at) {
   if (table.next && at>=table.schedule.effectiveAt) return sampleClock(table.next,at);
   const elapsed = Math.floor((at - table.epoch)/1000);

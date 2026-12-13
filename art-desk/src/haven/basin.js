@@ -8,7 +8,7 @@ const up=new T.Vector3(0,1,0);
 
 // An explicit visitor choice. A scene containing another author's marker alone
 // cannot replace the sky. All coordinates, tint and terrain seeds are ordinary data.
-export function mountBasin({ scene, env, camera, runtime, quality, anchor, canvas, playMode, resume, firstPerson }) {
+export function mountBasin({ scene, env, camera, runtime, quality, anchor, canvas, playMode, resume, firstPerson, moonBay=false }) {
   const root=new T.Group(), controller=new AbortController(), signal=controller.signal;
   const spec=anchor.json.params.haven;
   const origin=anchor.group.getWorldPosition(new T.Vector3());
@@ -20,6 +20,8 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   const tide=makeTide(quality.preset,sunDir,new T.Color(spec.tint));
   root.add(tide.water);
   const datum=origin.y-2.6;
+  const passageStage={datum,arrival:null,lanes:[]};
+  env.passageStage=passageStage;
   root.position.set(origin.x,datum,origin.z);
   const sky=new T.Mesh(new T.SphereGeometry(1930,64,32),new T.MeshBasicMaterial({
     side:T.BackSide,depthWrite:false,fog:false,
@@ -44,10 +46,25 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     return bulb;
   });
   let hulls=[], reactions=[], lastScan=-10, candidates=[],walked=false;
+  let blank=null;
+  function syncBlankGround() {
+    // Only suppress the stock blank-lot plane. A published ground carries
+    // metadata and must keep its author's visibility even below the datum.
+    const n=runtime.nodes.get('n_ground'), json=n?.json;
+    const stock=json?.kind==='ground' && json.name==='空地' && !json.meta &&
+      Object.keys(json.params||{}).length===0 && Object.keys(json.overrides||{}).length===0;
+    const next=stock && passageStage.lanes.length ? n.content : null;
+    if(blank===next)return;
+    if(blank)blank.visible=true;
+    blank=next?.visible ? next : null;
+    if(blank)blank.visible=false;
+  }
   function scan() {
     candidates=[];reactions=[];hulls=[];
+    passageStage.lanes=[];
 
     for(const node of runtime.nodes.values()){
+      if(node.content?.userData?.passage)passageStage.lanes.push(node);
       const waterline=node.content?.userData?.waterline;
       if(waterline){
         const start=node.content.localToWorld(new T.Vector3()).y;
@@ -63,6 +80,7 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
         candidates.push({p,l,score:0});
       }
     }
+    syncBlankGround();
     lastScan=-10;
   }
   const prevFov=camera.fov;
@@ -73,7 +91,8 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       const arrive=new T.Vector3(1.6,0,3).applyQuaternion(front).add(origin);
       const forward=new T.Vector3(0,0,-1).applyQuaternion(front);
       const decks=(x,z)=>deckAt(runtime,x,z);
-      playMode.walkDeck(decks,resume ? null : {x:arrive.x,z:arrive.z,yaw:Math.atan2(forward.x,forward.z)});
+      passageStage.arrival={x:arrive.x,z:arrive.z,yaw:Math.atan2(forward.x,forward.z)};
+      playMode.walkDeck(decks,resume ? null : passageStage.arrival);
       if(resume && !firstPerson)playMode.toggleEyes();
       walked=true;
     }
@@ -167,6 +186,10 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     env.hemi.groundColor.set('#bb9478');
     env.hemi.intensity=(1-night*.81)*.86;
     scene.environmentIntensity=night?.08:.26;
+    if(night && moonBay){
+      env.hemi.intensity=.29;
+      scene.environmentIntensity=.15;
+    }
     env.sunDir=sunDir;
     env.sun.intensity=(night?.67:8.4)*(1-cloud*.69);
     env.sun.color.copy(sunColor).lerp(moonColor,night);
@@ -185,6 +208,8 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
   }
   function dispose(){
     controller.abort();
+    if(env.passageStage===passageStage)delete env.passageStage;
+    if(blank)blank.visible=true;
     playMode.walkDeck(null);
     camera.fov=prevFov;camera.updateProjectionMatrix();
     scene.remove(sky,root,...bulbs);

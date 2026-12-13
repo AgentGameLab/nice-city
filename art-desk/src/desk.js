@@ -32,7 +32,8 @@ import { safeFetchJson } from './ugc/request.js';
 import { t } from './ugc/i18n.js';
 import { mountProposalReview, projectProposal, rehearseMachines } from './ugc/proposal.js';
 import { resolveWorkLink } from './ugc/work-link.js';
-import { followClock } from './ugc/world-clock.js';
+import { followClock, tidePhase } from './ugc/world-clock.js';
+import { mountBay } from './haven/bay-visit.js';
 import { mountForecast } from './ugc/forecast.js';
 import { mountBasin, deckAt, indexDecks } from './haven/basin.js';
 
@@ -103,7 +104,8 @@ const runtime = new SceneRuntime(world, {
 runtime.setQuality(quality.preset);
 const contacts = !legacy && createContactShadows(scene, runtime, groundY);
 let basin = null;
-const basinId = URL_PARAMS.get('basin');
+let basinId = URL_PARAMS.get('basin');
+let bayVisit = null, currentTide = null;
 const basinAnchor = () => basinId && runtime.nodes.get(basinId)?.content?.userData?.haven === 'basin';
 function shadowPreset(preset) {
   if (!basinAnchor()) return preset;
@@ -117,16 +119,23 @@ function syncBasin() {
   const anchorKey=enabled ? JSON.stringify([anchor.json.transform,anchor.json.params]) : null;
   if (basin && (!enabled || basin.anchor !== anchor || basin.tier !== quality.preset.tier ||
       basin.anchorKey !== anchorKey)) {
+    bayVisit?.dispose();
+    bayVisit = null;
     basin.dispose();
     basin = null;
     pipeline.setLook(current?.env?.look);
   }
   if (enabled && !basin) {
-    basin = mountBasin({scene,env,camera,runtime,quality,anchor,canvas,playMode,resume,firstPerson});
+    basin = mountBasin({scene,env,camera,runtime,quality,anchor,canvas,playMode,resume,firstPerson,
+      moonBay:activeWorld?.template?.id==='moon-bay@1'});
     basin.anchorKey = anchorKey;
     if (!current?.env?.look) pipeline.setLook(basin.look);
   }
   basin?.refresh();
+  if (basin && !legacy && !proposalId && !bayVisit) {
+    bayVisit = mountBay({T:THREE,scene,env,camera,runtime,playMode,stage:$('stage'),
+      world:activeWorld, tide:()=>currentTide, machines:()=>machines, toast:showToast});
+  }
 }
 
 let lastSceneRadius = 0;
@@ -237,6 +246,7 @@ function applyCityHour(sample, table) {
   if (!current) return;
   forecast?.update(sample, table);
   env.cityTime = sample;
+  currentTide = tidePhase(table,sample?.serverNow);
   const base = current.env ?? {};
   env.apply(sample ? {...base,time:sample.hour,weather:sample.weatherKind} : base);
 }
@@ -250,6 +260,7 @@ renderer.setAnimationLoop(() => {
   clock.update(now);
   const dt = Math.min(clock.getDelta(), 0.1);
   cityTime?.tick();
+  bayVisit?.step(dt);
   const night = env.cityTime ? Number(env.cityTime.night) : WEATHER_UNIFORMS.uNightFactor.value;
   if (playMode?.isPlaying()) {
     playMode.update(dt, runtime.elapsed, night);
@@ -295,7 +306,7 @@ function drawWorld(dt) {
   const near = Math.min(Math.max(camDist / 400, 0.05), 2), far = Math.max(camDist * 20, 4000);
   if (Math.abs(camera.near - near) > near * 0.1 || camera.far !== far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
   env.tick(dt, camera.position, orbit.target); // 天穹跟镜头、GPU 降水、雾随距离放宽
-  basin?.tick(runtime.elapsed, !!savedLens, machines?.signals);
+  basin?.tick(runtime.elapsed, !!savedLens, bayVisit?.visuals(runtime.elapsed) ?? machines?.signals);
   if (!basin) env.follow(orbit.target, camDist);
   if (marker.visible) marker.scale.setScalar(Math.max(1, camera.position.distanceTo(marker.position) / 25)); // 远看也看得见落点
   runtime.tick(dt, camera);
@@ -1832,6 +1843,7 @@ playMode = createPlayMode({
   onToast: (title, msg, kind, ttl) => showToast(title, msg, kind, ttl),
   onHudUpdate: (telemetry) => worldShell?.updatePlayHud?.(telemetry),
   getSignals: () => proposalId ? previewSignals : machines?.signals,
+  getTidePhase: () => proposalId ? null : currentTide?.name,
   onNearbyWork: (nodeId) => plotHud?.setNearbyWork?.(nodeId),
   onCustomizeAvatar: !legacy ? () => worldShell?.openWardrobe?.('human') : null,
   onModeChange: (nextMode) => {
@@ -1872,7 +1884,7 @@ $('parcel-grid-btn')?.addEventListener('click', (e) => {
 function navigateWorld(slug) {
   if (!slug) return;
   const url = new URL(location.href);
-  for (const key of ['scene', 'plot', 'work', 'node', 'v', 'rev', 'proposal', 'device_code']) url.searchParams.delete(key);
+  for (const key of ['scene', 'plot', 'work', 'node', 'v', 'rev', 'proposal', 'device_code','basin']) url.searchParams.delete(key);
   url.searchParams.set('world', slug);
   location.assign(url);
 }
@@ -2200,6 +2212,7 @@ async function startWorld(world) {
   }
   const epoch = viewerEpoch;
   activeWorld = { ...world };
+  if (world.template?.id==='moon-bay@1') basinId=world.template.environment?.basin || 'sound';
   try {
     window.__ncPreloader?.setStage?.(78, 'scene');
     const authenticated = worldShell.getAuthState().authenticated;
@@ -2241,6 +2254,9 @@ async function startWorld(world) {
       livePulse.start();
       if (streaming) followPublicWindow(epoch);
       machines = mountMachines({
+        instrument: { owns: item=>bayVisit?.owns(item),
+          intercept: (...args)=>bayVisit?.intercept(...args),
+          acknowledge: (...args)=>bayVisit?.acknowledge(...args) },
         nodes: runtime.nodes, slug: world.slug, player: () => playMode.getState(),
         revision: () => adoptedRev, focus: () => plotHud.getFocus(), toast: showToast,
         authenticated: () => worldShell.getAuthState().authenticated,
@@ -2375,6 +2391,7 @@ window.artDesk = {
   stopBuildShow: () => buildShow.stop(),
   THREE, scene, camera, orbit, gizmo, runtime, env, world, pipeline, quality, lightPool,
   get basin() { return basin; },
+  get harborStatus() { return bayVisit?.status() ?? null; },
   exposeFrame, releaseLens,
   collab: collabStage,
   playMode,

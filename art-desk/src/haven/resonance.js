@@ -1,0 +1,479 @@
+import { BOTH, TAU, workshopMesh } from './architecture-mesh.js';
+
+const bronze='#785334', gilding='#ddb16b', brass='#c7934d', iron='#362f27', patina='#487571';
+const notes=['low','mid','high'];
+// Linear radiance. Shape and height identify a note even without hue or sound.
+const light=[[3.6,1.54,.39],[.29,2.17,2.36],[1.82,2.3,3.31]];
+const notesAt=(signals,id)=>!signals || !id ? -1 : notes.findIndex(n=>signals.has(id+'/'+n));
+function lampsAt(signals,id) {
+  if (signals && id) for(let i=7;i>0;i--) if(signals.has(id+'/lamps_'+i)) return i;
+  return 0;
+}
+
+function luminous(T,h,surface,name,draw) {
+  const m=workshopMesh(T,h,surface);
+  draw(m);
+  const mesh=m.finish().children[0];
+  mesh.name=name;
+  return mesh;
+}
+
+// The open upper lip returns down the inside of the pipe, into shadow.
+// A narrow dark throat and a worn labium interrupt the straight barrel.
+function pipe(m,x,z,base,height,r,front) {
+  const {turn,box,rand}=m;
+  const metal=front ? gilding : brass;
+  turn('brass',bronze,x,base,z,[[0,r*.62],[.083,r*.62],[.11,r*.84],[.18,r*.84]],12);
+  turn('brass',metal,x,base,z,[
+    [.16,r*.95,.58],[.19,r*1.07],[.24,r*1.07],[.26,r,.65],
+    [height-.16,r,rand(.74,.98)],[height-.06,r*1.12],[height-.041,r*1.24],
+    [height-.012,r*1.24],[height,r*1.16],[height-.003,r*1.04,.57],
+    [height-.094,r*.94,.15],[height-.21,r*.92,.04],
+  ],front?24:12,0,false);
+  turn('brass',iron,x,base+height-.22,z,[[0,r*.94],[.011,r*.94]],12);
+  for(const y of [.282,height-.175]){
+    turn('brass',patina,x,base+y,z,[[0,r*1.04],[.01,r*1.095],[.044,r*1.095],[.05,r*1.04]],12);
+  }
+  if(front){
+    box('brass',iron,x,base+.439,z+r*.936,r*1.4,.121,.028,.005);
+    box('brass',gilding,x,base+.518,z+r,r*1.54,.047,.049,.007);
+    for(const s of BOTH)box('brass',bronze,x+s*r*.73,base+.438,z+r*.912,.013,.188,.081,.004);
+    // A raised metal bezel carries a translucent slit down the sounding pipe.
+    const length=height-.873;
+    box('brass',bronze,x,base+.613+length/2,z+r*.974,.111,length+.037,.031,.012);
+    box('brass',iron,x,base+.613+length/2,z+r+.014,.083,length+.008,.019,.007);
+  }
+}
+
+// The lighthouse has a local repeater on the near side of the keyboard. Each
+// Fresnel lens sits on a brass foot, with a dark hood to preserve contrast at noon.
+function lampRail(T,h,surface,m){
+  const ports=[];
+  let previous;
+  for(let i=0;i<7;i++){
+    const j=(i-3)/3, x=j*1.128, y=.734-.201*j*j,z=.605-.038*j*j;
+    const joint=[x,y-.123,z];
+    if(previous)m.beam('brass',gilding,previous,joint,.044,.045,.007);
+    previous=joint;
+    m.beam('brass',bronze,[x,y-.146,.369],joint,.058,.053,.008);
+    m.turn('brass',bronze,x,y,z,[[-.144,.069],[-.124,.091],[-.093,.123],[-.079,.097]],12);
+    m.turn('brass',patina,x,y,z,[[.091,.104],[.103,.139],[.135,.11],[.162,.032]],12);
+    m.turn('brass',gilding,x,y,z,[[.149,.027],[.176,.034],[.196,.009]],8);
+    for(const side of BOTH)m.box('brass',gilding,x+.11*side,y,z,.016,.192,.021,.005);
+    ports.push(luminous(T,h,surface,'organ-port-'+i,({turn})=>{
+      turn('lit',1,x,y,z,[[-.089,.081,.35],[-.047,.102,.74],[-.014,.096],[0,.112],
+        [.015,.096],[.062,.102,.72],[.099,.078,.32]],16);
+    }));
+  }
+  return ports;
+}
+
+function organ(T,h,surface) {
+  const m=workshopMesh(T,h,surface);
+  const {box,turn,beam,arch,rand}=m;
+  const reeds=[];
+  const ports=lampRail(T,h,surface,m);
+  m.block(-1.37,1.37,-.59,.634);
+  box('stone',1,0,.088,0,2.86,.176,1.32,.027);
+  box('stone',.62,0,.2,0,2.708,.103,1.164,.02);
+  box('wood',.85,0,.64,-.076,2.53,.798,.9,.018);
+  for(const s of BOTH){
+    const x=s*1.285;
+    box('wood',.95,x,.62,-.051,.145,.82,1.024,.02);
+    box('brass',bronze,x,.362,.451,.176,.201,.072,.015);
+    box('brass',gilding,x,.91,.451,.163,.09,.073,.012);
+    turn('brass',bronze,x,1.03,-.295,[[0,.103],[.071,.105],[.125,.056],[.464,.048],[.56,.094],[.66,.01]]);
+    for(const z of [-.15,.132,.414])turn('brass',bronze,x,1.051,z,[[0,.038],[.063,.038],[.091,.026]],8);
+  }
+  box('wood',1,0,1.001,-.033,2.78,.124,1.058,.029);
+  box('brass',brass,0,.965,.516,2.69,.023,.024,.004);
+  box('brass',bronze,0,.282,.406,2.71,.073,.063,.009);
+  box('wood',.73,0,1.056,.466,2.65,.092,.46,.019);
+  box('brass',gilding,0,1.058,.693,2.49,.021,.021);
+  for(let i=0;i<3;i++){
+    const x=(i-1)*.806, height=1.817-i*.301, r=.151-i*.017;
+    box('wood',m.tint,x,.614,.394,.717,.524,.06,.012);
+    arch('brass',brass,x,.538,.432,.294,.292,.024,.049,16);
+    for(let j=-3;j<=3;j++){
+      const dx=j*.071, y=.475+Math.sqrt(.274**2-dx**2);
+      box('brass',iron,x+dx,(y+.424)/2,.434,.044,y-.424,.024,.009);
+    }
+    for (const s of BOTH) {
+      beam('brass',bronze,[x+s*.277,1.135,-.324],[x,1.624,-.324],.038,.035,.009);
+      pipe(m,x+s*.254,-.243,1.059,height-(s===1?.384:.3),.069,false);
+      box('brass',bronze,x+s*.365,.556,.42,.034,.224,.065,.009);
+      turn('brass',brass,x+s*.365,.669,.428,[[0,.028],[.023,.028],[.077,.005]],8);
+    }
+    pipe(m,x,-.061,1.059,height,r,true);
+    box('brass',iron,x,1.112,.484,.513,.048,.366,.01);
+    box('pottery','#f0dda8',x,1.157,.512,.438,.061,.31,.016);
+    for(let j=0;j<=i;j++){
+      const offset=(j-i/2)*.081;
+      box('brass',rand(.07,.17),x+offset,1.189,.452,.023,.008,.072,.003);
+    }
+    const reed=luminous(T,h,surface,'organ-'+notes[i],({box,turn})=>{
+      box('lit',1,x,1.487,-.061+r+.01,r*1.146,.046,.017);
+      box('lit',1,x,1.191,.586,.344,.009,.047);
+      const length=height-.873;
+      box('lit',1,x,1.672+length/2,-.061+r+.025,.065,length,.014,.006);
+      for(let j=0;j<=i;j++){
+        const y=1.739+j*.096;
+        turn('lit',1,x,y,-.061,[[0,r*1.013],[.025,r*1.024]],20);
+      }
+      // The three collars sit at different elevations in the skyline.
+      turn('lit',1,x,1.059+height-.121,-.061,[[0,1.065*r],[.034,1.113*r]],20);
+    });
+    reeds.push(reed);
+  }
+  const body=m.finish();
+  body.add(...reeds,...ports);
+  return {body,update(note,lit,t,attack){
+    for(let i=0;i<3;i++){
+      const gain=note===i ? 1.46+attack*2.12 : .089;
+      reeds[i].material.color.setRGB(...light[i]).multiplyScalar(gain);
+    }
+    for(let i=0;i<7;i++){
+      const color=ports[i].material.color;
+      if(i<lit)color.setRGB(4.61,1.801,.274).multiplyScalar(1+.055*Math.sin(t*2.15-i*.513));
+      else color.setRGB(.113,.139,.143);
+    }
+  }};
+}
+
+// The three glass patterns use different bearings, counts and outlines, so
+// one can identify a note across the channel without inspecting a label.
+function signalGlass(T,h,surface,i) {
+  const part=luminous(T,h,surface,'beacon-ray-'+notes[i],({beam,arch})=>{
+    const start=[0,3.215,.474];
+    if (i===2) {
+      beam('lit',1,start,[0,4.428,.849],.089,.084,.014);
+      arch('lit',1,0,4.419,.856,.343,.343,.039,.038,40,0,TAU);
+    } else {
+      for(const side of i===0?[1]:BOTH){
+        const end=[1.742*side,i===0?3.066:3.946,1.232];
+        beam('lit',1,start,end,.061,.052,.011);
+      }
+    }
+  });
+  part.material.transparent=true;
+  part.material.depthWrite=false;
+  return part;
+}
+
+function beacon(T,h,surface) {
+  const m=workshopMesh(T,h,surface);
+  const {turn,box,beam,arch}=m;
+  const lamps=[];
+  const z=-.247;
+  m.block(-1,1,-1.15,.68);
+  m.block(-1.77,1.77,.628,1.258);
+  turn('stone',1,0,0,z,[[0,.99],[.15,.99],[.23,.855],[.29,.855],[.34,.72]],12);
+  turn('wall','#ffedcf',0,0,z,[[.321,.705,.62],[.526,.668],[2.25,.489],[2.39,.489,.6]],16);
+  for(let j=0;j<8;j++){
+    const a=j*TAU/8;
+    m.at(0,0,z,a,()=>{
+      beam('stone',m.rand(.77,.99),[0,.29,.685],[0,1.99,.482],.149,.132,.018);
+      beam('brass',bronze,[0,1.95,.416],[0,2.4,.809],.069,.092,.009);
+      box('brass',patina,0,2.038,.52,.109,.16,.067,.012);
+      box('brass',bronze,0,3.215,.668,.06,1.214,.053,.011);
+      box('brass',gilding,0,3.73,.674,.072,.151,.076,.009);
+    });
+  }
+  turn('brass',bronze,0,0,z,[[2.309,.578],[2.443,.885],[2.495,.881],[2.53,.808]],16);
+  turn('brass',gilding,0,0,z,[[2.535,.819],[2.587,.819],[2.66,.682]],16);
+  turn('brass',m.tint,0,0,z,[[3.772,.681],[3.83,.938],[3.904,.93],[3.939,.808],
+    [4.069,.632],[4.285,.364],[4.48,.232],[4.568,.083]],16);
+  turn('brass',brass,0,0,z,[[3.846,.944],[3.884,.947]],16);
+  turn('brass',gilding,0,0,z,[[4.526,.091],[4.63,.068],[4.707,.149],[4.789,.147],
+    [4.857,.059],[4.974,.009]],12);
+  arch('brass',brass,0,3.215,z+.703,.643,.643,.048,.072,36,0,TAU);
+  for(const s of BOTH) {
+    box('grit',.86,1.56*s,.217,.849,.393,.434,.459,.029);
+    turn('brass',bronze,s*1.56,0,.84,[[.36,.209],[.442,.229],[.52,.119],[.81,.077],[.881,.129]],8);
+    beam('brass',bronze,[s*1.513,.74,.884],[s*.51,.389,.322],.08,.077,.009);
+  }
+  // Seven separate bullseye lenses share one curved metal frame. No point
+  // lights are allocated; the metalwork shades itself in the main sun pass.
+  let previous;
+  for(let i=0;i<7;i++) {
+    const j=(i-3)/3, x=j*1.536,y=1.225-j*j*.307,d=1.03-.194*j*j;
+    if(previous)beam('brass',brass,previous,[x,y,d],.115,.115,.012);
+    previous=[x,y,d];
+    turn('brass',bronze,x,y,d,[[0,.199],[.049,.193],[.109,.129],[.156,.129]],10);
+    turn('brass',patina,x,y,d,[[.517,.166],[.563,.225],[.635,.118],[.739,.022]],10);
+    for(const side of BOTH)box('brass',brass,x+side*.153,y+.335,d,.026,.382,.04,.006);
+    const lamp=luminous(T,h,surface,'beacon-port-'+i,({turn})=>{
+      turn('lit',1,x,y,d,[[.126,.116,.4],[.219,.152],[.452,.152],[.531,.116,.47]],10);
+    });
+    lamps.push(lamp);
+  }
+  const iris=luminous(T,h,surface,'beacon-lens',({turn})=>{
+    turn('lit',1,0,0,0,[[-.518,.19,.07],[-.408,.279,.25],[-.293,.408,.5],[0,.481],
+      [.293,.408,.5],[.408,.279,.25],[.518,.19,.07]],16);
+  });
+  iris.position.set(0,3.212,z);
+  const shutters=luminous(T,h,surface,'beacon-shutters',({turn})=>{
+    for(const h of [-.283,0,.283]){
+      turn('lit',1,0,h,0,[[-.048,.411,.27],[0,.558],[.048,.411,.27]],16);
+    }
+  });
+  shutters.position.copy(iris.position);
+  const rays=notes.map((_,i)=>signalGlass(T,h,surface,i));
+  const body=m.finish();
+  body.add(iris,shutters,...lamps,...rays);
+  return {body,update(note,lit,t,attack,dt){
+    const tone=note<0?[.53,.836,.895]:light[note];
+    iris.material.color.setRGB(...tone).multiplyScalar(.847+attack*2.24);
+    shutters.material.color.setRGB(...tone).multiplyScalar(1.9+attack*3.37);
+    // The lens narrows to an upright shaft or opens to a disc. The three
+    // flashing horizontal prisms make the change legible across the water.
+    const width=[.93,.736,.469][note]??.674;
+    iris.scale.set(width*(1+.05*attack),[.376,.73,1][note]??.68,width);
+    shutters.rotation.z=[0,Math.PI/4,Math.PI/2][note]??0;
+    shutters.rotation.y=t*.21;
+    shutters.visible=note!==-1;
+    for(let i=0;i<3;i++){
+      const ray=rays[i];
+      const goal=note===i ? .76 : 0;
+      ray.material.opacity=dt>0 ? T.MathUtils.damp(ray.material.opacity,goal,12,dt) : goal;
+      ray.material.color.setRGB(...light[i]).multiplyScalar(1.13+attack);
+      ray.visible=ray.material.opacity>.005;
+    }
+    for(let i=0;i<7;i++) {
+      const lamp=lamps[i];
+      if(i<lit)lamp.material.color.setRGB(3.925,1.52,.329).multiplyScalar(1+.073*Math.cos(t*1.9+i));
+      else lamp.material.color.setRGB(.104,.132,.11);
+    }
+  }};
+}
+
+export function buildResonance(T,h,surface) {
+  const {body,update}=h.kind==='organ'?organ(T,h,surface):beacon(T,h,surface);
+  const reduce=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  let note=-1, lit=0, last=0, attack=0;
+  body.userData.react=(workId,signals)=>{
+    const id=h.sourceWorkId||workId;
+    const next=notesAt(signals,id), count=lampsAt(signals,id);
+    if(next!==note||count!==lit){
+      attack=reduce?0:1;
+      note=next;lit=count;
+    }
+  };
+  body.userData.havenTick=t=>{
+    const dt=Math.max(0,t-last);
+    attack*=Math.exp(-dt*3.84);
+    last=t;
+    update(note,lit,reduce?0:t,attack,dt);
+  };
+  body.userData.havenTick(0);
+  return body;
+}
+
+// A wind chest and its first echo. Sound is strictly local to the listener,
+// activated by a gesture and capped even if another visitor repeats a note.
+function organAudio(runtime,camera,sourceWorkId) {
+  const controller=new AbortController();
+  let context, wave, voices=0, lastTone=-1, lastAt=-1, closed=false;
+  function enable(){
+    if(closed||typeof AudioContext==='undefined')return;
+    if(!context){
+      try { context=new AudioContext(); }
+      catch { controller.abort(); return; } // Muted or unsupported host; lamps still function.
+      const partials=Float32Array.of(0,1,.28,.43,.148,.092,.046,.019);
+      wave=context.createPeriodicWave(new Float32Array(partials.length),partials);
+    }
+    if(context.state==='suspended')context.resume().catch(()=>{});
+  }
+  for(const type of ['pointerdown','keydown'])globalThis.addEventListener?.(type,enable,{
+    signal:controller.signal,capture:true,
+  });
+  function sound(note){
+    const i=notes.indexOf(note);
+    if(i<0||closed||context?.state!=='running'||voices>=8||globalThis.document?.hidden)return;
+    const now=context.currentTime;
+    if((lastTone===i&&now-lastAt<.2)||now-lastAt<.08)return;
+    let nearest=24;
+    for(const rec of runtime.nodes.values()){
+      const obj=rec.json;
+      if(obj?.meta?.workId!==sourceWorkId || obj.params?.haven?.kind!=='organ'||!rec.group.visible)continue;
+      const [x,y,z]=obj.transform.p, p=camera.position;
+      nearest=Math.min(nearest,Math.hypot(x-p.x,y+1.4-p.y,z-p.z));
+    }
+    if(nearest>=24)return;
+    lastTone=i;
+    lastAt=now;
+    for(const echo of [false,true]){
+      const voice=context.createOscillator(), envelope=context.createGain();
+      const start=now+(echo?.252:0), end=start+(echo?1.94:1.57);
+      const gain=(echo?.023:.117)*(1-nearest/24)**1.7;
+      voice.setPeriodicWave(wave);
+      voice.frequency.value=[196,293.665,440][i];
+      voice.detune.setValueAtTime(-7,start);
+      voice.detune.linearRampToValueAtTime(echo?3:0,start+.121);
+      envelope.gain.setValueAtTime(0,start);
+      envelope.gain.linearRampToValueAtTime(gain,start+.039);
+      envelope.gain.linearRampToValueAtTime(gain*.77,start+.235);
+      envelope.gain.exponentialRampToValueAtTime(.000001,end);
+      voice.connect(envelope).connect(context.destination);
+      voices++;
+      voice.onended=()=>{
+        voices--;
+        voice.disconnect();
+        envelope.disconnect();
+      };
+      voice.start(start);
+      voice.stop(end+.052);
+    }
+  }
+  return {sound, dispose(){
+    controller.abort();
+    closed=true;
+    if(context && context.state!=='closed')context.close().catch(()=>{});
+  }};
+}
+
+// Droplets form a soft bank from overlapping eddies. The geometry is curved
+// and dispersed through the volume; nothing faces or follows the camera.
+function seaMist(T){
+  const size=128, pixels=new Uint8Array(size*size*4);
+  const {sin,cos}=Math;
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const u=(x+.5)*2/size-1,v=(y+.5)*2/size-1;
+    const n=.53+.13*sin(5*u+4*v)*cos(5*v)+.17*cos(8*u-3*v+.6*sin(11*v))+
+      .074*sin(17*u+3*v)*sin(11*u+21*v)+.048*cos(49*u)*sin(37*v-28*u);
+    const a=Math.max(0,1-u*u-v*v);
+    const offset=(x+y*size)*4;
+    pixels[offset]=pixels[offset+1]=pixels[offset+2]=Math.round(211+44*n);
+    pixels[offset+3]=Math.round(255*a*a*n);
+  }
+  const map=new T.DataTexture(pixels,size,size);
+  map.generateMipmaps=true;
+  map.minFilter=T.LinearMipmapLinearFilter;
+  map.magFilter=T.LinearFilter;
+  map.needsUpdate=true;
+  const geometry=new T.PlaneGeometry(1,1,8,4);
+  const pos=geometry.attributes.position;
+  for(let i=0;i<pos.count;i++)pos.setZ(i,.09*Math.sin(pos.getX(i)*7+pos.getY(i)*2));
+  const material=new T.MeshBasicMaterial({map,transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true});
+  const mist=new T.InstancedMesh(geometry,material,72);
+  const pose=new T.Object3D();
+  for(let i=0;i<mist.count;i++){
+    const angle=i*2.39996, r=Math.sqrt((i+.5)/mist.count)*10;
+    pose.position.set(r*cos(angle),1.8+1.1*sin(7.1*i),r*sin(angle));
+    pose.rotation.y=i*1.142;
+    pose.scale.set(14.5+3*cos(1.61*i),8+2*sin(2.63*i),3.35);
+    pose.updateMatrix();
+    mist.setMatrixAt(i,pose.matrix);
+  }
+  mist.name='Moon Bay • mist';
+  return mist;
+}
+
+// A flight of small warm glints leaves the pipe mouths and crests above the
+// east quay. It is geometry in the same depth buffer as roofs and branches.
+function wayLights(T,runtime,sourceWorkId){
+  const mesh=new T.InstancedMesh(new T.OctahedronGeometry(.051),
+    new T.MeshBasicMaterial({color:0xffffff}),56);
+  mesh.name='Moon Bay • eastward lights';
+  mesh.visible=false;
+  mesh.frustumCulled=false;
+  const pose=new T.Object3D(), origin=new T.Vector3();
+  let organ, size=-1;
+  for(let i=0;i<mesh.count;i++)mesh.setColorAt(i,new T.Color().setRGB(5.3,2.19+i%3*.19,.42));
+  function tick(phase,lit,note,water){
+    if(size!==runtime.nodes.size || (organ&&runtime.nodes.get(organ.json.id)!==organ)){
+      size=runtime.nodes.size;
+      organ=undefined;
+      for(const rec of runtime.nodes.values()){
+        if(rec.json?.meta?.workId===sourceWorkId && rec.json.params?.haven?.kind==='organ'){
+          organ=rec;break;
+        }
+      }
+    }
+    mesh.visible=lit>0 && Boolean(organ?.group?.visible && organ.content?.localToWorld) &&
+      organ.json.meta?.workId===sourceWorkId && organ.json.params?.haven?.kind==='organ';
+    if(!mesh.visible)return;
+    const pipe=note===-1?1:note;
+    origin.set((pipe-1)*.806,2.876-pipe*.301,-.061);
+    organ.content.localToWorld(origin);
+    mesh.count=8*lit;
+    for(let i=0;i<mesh.count;i++){
+      const lane=Math.floor(i/8), tail=i%8;
+      const u=(1.084+phase*.123+lane/7-tail*.0053)%1;
+      const a=phase*.53+lane*2.39996+u*10;
+      const swell=Math.sin(u*Math.PI), spread=(.36+.081*tail)*swell;
+      pose.position.set(origin.x+(40-origin.x)*u+spread*Math.sin(a),
+        origin.y+(water+2-origin.y)*u+9.6*swell+spread*Math.cos(a),
+        origin.z+(-8-origin.z)*u+spread*Math.sin(2*a));
+      // Scale with distance so a crescent of seven separated heads stays
+      // readable from the instrument, leaving the sky clear between flights.
+      const k=Math.min(1,swell*5)*(1+2.2*u)*(1-tail*.114);
+      pose.scale.set(k*.79,k*(tail===0?2.05:.83),k*.79);
+      pose.rotation.set(0,a,Math.cos(a)*.24);
+      pose.updateMatrix();
+      mesh.setMatrixAt(i,pose.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate=true;
+  }
+  return {mesh,tick};
+}
+
+// Scene dressing only. The server grants access independently; no synthetic
+// owner, land or collider occupies a player's plot when the sea clears.
+export function mountVeil({T,scene,env,camera,runtime,sourceWorkId}){
+  const audio=organAudio(runtime,camera,sourceWorkId);
+  const mist=seaMist(T);
+  const trail=wayLights(T,runtime,sourceWorkId);
+  const sparks=new T.InstancedMesh(new T.OctahedronGeometry(.048),
+    new T.MeshBasicMaterial({color:0xffdb91}),47);
+  const reduce=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  sparks.name='Moon Bay • spindrift';
+  sparks.frustumCulled=false;
+  const pose=new T.Object3D(), noon=new T.Color('#c1d3db'), dusk=new T.Color('#405872');
+  let time, gap, lastNote=-1, heardSource=false;
+  function tick(t,signals,opened=false){
+    const note=notesAt(signals,sourceWorkId);
+    if(note!==lastNote&&note!==-1&&heardSource)audio.sound(notes[note]);
+    if(!heardSource&&signals)for(const key of signals){
+      if(key.startsWith(sourceWorkId+'/')&&!key.startsWith(sourceWorkId+'/lamps_')){heardSource=true;break}
+    }
+    lastNote=note;
+    const lit=lampsAt(signals,sourceWorkId);
+    const openness=opened ? 1 : lit/7;
+    gap=time===undefined||reduce ? openness : T.MathUtils.damp(gap,openness,1.964,Math.max(0,t-time));
+    time=t;
+    const phase=reduce?0:t;
+    const water=1.4+(env.cityTime?.tideM||0);
+    trail.mesh.material.color.setScalar(env.cityTime?.night ? .48 : 1);
+    trail.tick(phase,opened?7:lit,note,water);
+    mist.position.set(40+gap*6+.73*Math.cos(phase*.146),water,-8+Math.sin(phase*.193));
+    mist.rotation.y=.097*Math.sin(phase*.107);
+    mist.visible=gap<.998;
+    mist.material.color.copy(env.cityTime?.night?dusk:noon);
+    mist.material.opacity=.35*(1-gap**3);
+    if(note<0)sparks.material.color.setRGB(.845,1.149,1.298);
+    else sparks.material.color.setRGB(...light[note]);
+    sparks.position.set(40,water,-8);
+    for(let i=0;i<sparks.count;i++){
+      const a=i*2.39996+phase*.039, r=7.9+2.48*Math.cos(i*3.79);
+      const life=(i*.421+.127*phase)%1;
+      pose.position.set(r*Math.cos(a),.17+life*(1.41+2.6*gap),r*Math.sin(a));
+      pose.rotation.set(i,phase*.57+i,a);
+      pose.scale.setScalar(Math.sin(life*Math.PI)*(.484+.85*gap));
+      pose.updateMatrix();
+      sparks.setMatrixAt(i,pose.matrix);
+    }
+    sparks.instanceMatrix.needsUpdate=true;
+  }
+  scene.add(mist,sparks,trail.mesh);
+  return {tick,sound:audio.sound,dispose(){
+    audio.dispose();
+    scene.remove(mist,sparks,trail.mesh);
+    mist.material.map.dispose();
+    for(const item of [mist,sparks,trail.mesh]){
+      item.geometry.dispose();
+      item.material.dispose();
+      item.dispose();
+    }
+  }};
+}

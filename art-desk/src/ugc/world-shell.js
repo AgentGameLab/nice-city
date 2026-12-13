@@ -194,6 +194,8 @@ function normalizeWorld(raw) {
   return {
     slug,
     ownerId: raw.ownerId,
+    official: raw.official === true,
+    firstMoon: raw.firstMoon === true,
     template: raw.template,
     publishedRev: raw.publishedRev ?? raw.published_rev ?? 1,
     name: displayWorldName(raw.nameI18n || raw.titleI18n || raw.name || raw.title, slug),
@@ -633,6 +635,10 @@ export function mountWorldShell({
     return world?.visibility === 'open' && world.dataLicenseTier === 'open_trainable';
   }
 
+  function isBay() {
+    return worlds.find(w=>w.slug===activeSlug)?.template?.id==='moon-bay@1';
+  }
+
   function getCurrentWorldVisibility() {
     const matched = worlds.find((w) => w.slug === activeSlug);
     return matched?.visibility || 'open';
@@ -935,8 +941,8 @@ export function mountWorldShell({
         </div>
       </div>
       <div>
-        <h1 id="nc-welcome-title" class="nc-welcome-title">${escapeHtml(t('welcome.title'))}</h1>
-        <p class="nc-welcome-sub">${escapeHtml(msg(lang,'life-arrival'))}</p>
+        <h1 id="nc-welcome-title" class="nc-welcome-title">${escapeHtml(isBay()?msg(lang,'mb-world-moon-bay-name'):t('welcome.title'))}</h1>
+        <p class="nc-welcome-sub">${escapeHtml(msg(lang,isBay()?'mb-world-moon-bay-desc':'life-arrival'))}</p>
       </div>
       ${authReasonHtml}
       <div class="nc-ready-wrap">
@@ -1021,7 +1027,8 @@ export function mountWorldShell({
   }
 
   function renderOpenWorldsTab() {
-    const list = worlds.filter((w) => w.visibility === 'open');
+    const list = worlds.filter((w) => w.visibility === 'open')
+      .sort((a,b) => Number(b.official) - Number(a.official));
     const createLocked = isFeatureLocked('createOpenWorld');
     const templates = featureState.coastTemplate && !featureState.betaCode ? `
       <label class="nc-template-picker">
@@ -1029,6 +1036,7 @@ export function mountWorldShell({
         <select class="ugc-input" name="template">
           <option value="blank">${escapeHtml(msg(getLang(),'life-newWorld'))}</option>
           <option value="polite-coast@1">${escapeHtml(msg(getLang(),'life-coastTemplate'))}</option>
+          ${featureState.moonTemplate ? '<option value="moon-bay@1">'+escapeHtml(msg(getLang(),'mb-world-moon-bay-name'))+'</option>' : ''}
         </select>
         <small hidden>${escapeHtml(msg(getLang(),'life-templateHint'))}</small>
       </label>` : '';
@@ -1038,22 +1046,29 @@ export function mountWorldShell({
       const pct = Math.min(100, Math.round((lit / total) * 100));
       const isCurrent = w.slug === activeSlug;
       const wName = displayWorldName(w.nameI18n || w.name, w.slug);
-      const wDesc = resolveText(w.description) || t('open.defaultDesc');
+      const moon = w.official && w.template?.id==='moon-bay@1';
+      const wDesc = moon || (w.official && w.slug==='polite-coast')
+        ? msg(getLang(),moon ? 'mb-world-moon-bay-desc' : 'mb-world-polite-coast-desc')
+        : resolveText(w.description) || t('open.defaultDesc');
       const nextUnlockText = formatNextUnlock(w.milestones?.nextUnlock);
+      const goal = w.template?.id==='moon-bay@1'
+        ? w.firstMoon ? msg(getLang(),'mb-area-shared-island-open')
+          : msg(getLang(),'mb-area-shared-island')+' · '+msg(getLang(),'mb-area-status-unopened')
+        : nextUnlockText ? t('shell.nextUnlock', { label: nextUnlockText }) : t('open.explore');
       return `
-        <article class="ugc-world-card" data-active="${isCurrent}">
+        <article class="ugc-world-card" data-active="${isCurrent}"${moon ? ' data-moon-bay' : ''}>
           <div class="ugc-world-card-top">
             <div>
               <h3 class="ugc-world-name">${escapeHtml(wName)}</h3>
               <div class="ugc-world-slug ugc-tabular">/${escapeHtml(w.slug)}</div>
             </div>
-            <span class="ugc-tier-tag" data-tier="open">${escapeHtml(t('open.tierTag'))}</span>
+            <span class="ugc-tier-tag" data-tier="open">${escapeHtml(w.official ? msg(getLang(),moon ? 'mb-world-badge-independent' : 'mb-world-badge-default') : t('open.tierTag'))}</span>
           </div>
           <p class="ugc-world-desc">${escapeHtml(wDesc)}</p>
           <div class="ugc-world-bar" aria-hidden="true"><span style="width:${pct}%"></span></div>
           <div class="ugc-world-meta ugc-tabular">
             <span>${escapeHtml(t('open.plotsLit', { lit, total }))}</span>
-            <span>${nextUnlockText ? escapeHtml(t('shell.nextUnlock', { label: nextUnlockText })) : escapeHtml(t('open.explore'))}</span>
+            <span>${escapeHtml(goal)}</span>
           </div>
           <div class="ugc-card-actions">
             <button type="button" class="ugc-btn ${isCurrent ? 'ugc-btn-ok' : 'ugc-btn-primary'} ugc-btn-sm" data-act="enter-world" data-slug="${escapeHtml(w.slug)}">
@@ -1507,6 +1522,8 @@ export function mountWorldShell({
       featureState.selfServeWorlds = featRes.data.selfServeWorlds === true;
       featureState.coastTemplate = featureState.selfServeWorlds && Array.isArray(featRes.data.worldTemplates) &&
         featRes.data.worldTemplates.some(t=>t.id==='polite-coast@1' && t.version===1);
+      featureState.moonTemplate = featureState.selfServeWorlds && Array.isArray(featRes.data.worldTemplates) &&
+        featRes.data.worldTemplates.some(t=>t.id==='moon-bay@1' && t.version===1);
       featureState.openConsent = featRes.data.openConsent;
       if (featRes.data.features) {
         featureState.features = {
@@ -1533,6 +1550,12 @@ export function mountWorldShell({
       worlds = baseline.worlds;
     }
     const world = worlds.find((w) => w.slug === activeSlug);
+    if (world?.template?.id==='moon-bay@1') {
+      const name=displayWorldName(world.nameI18n || world.name,world.slug);
+      document.title=name+' · AgentGameLab';
+      window.__ncPreloader?.identify?.(name,msg(getLang(),'mb-world-moon-bay-desc'),
+        msg(getLang(),'mb-world-enter-action',{worldName:name}));
+    }
     if (world?.visibility !== 'open') discovery = null;
     void checkMilestones(world);
     $postcardBtn.hidden = !canShare();

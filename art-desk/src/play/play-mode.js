@@ -68,6 +68,7 @@ export function createPlayMode({
   onHudUpdate = null,
   onNearbyWork = null,
   getSignals = null,
+  getTidePhase = null,
   onCustomizeAvatar = null,
   onToast = () => {},
 }) {
@@ -122,6 +123,22 @@ export function createPlayMode({
     setRestSeat(null);
     prev.leave();
   }
+  // A local crossing does not claim a shared furniture grip. Keeping the seat
+  // object stable also lets an unrelated life refresh leave the rider alone.
+  function passageSeat(next) {
+    if (!next) {
+      if (restSeat?.passage) setRestSeat(null);
+      return true;
+    }
+    if (mode !== 'walk' || (restSeat && next !== restSeat)) return false;
+    if (!restSeat) {
+      state.yaw = next.yaw;
+      pitch = 0;
+      snapWalk = true;
+    }
+    setRestSeat(next);
+    return true;
+  }
   const initGy = groundY(state.x, state.z);
   if (Number.isFinite(initGy)) state.y = initGy;
   humanAvatar.position.set(state.x, state.y, state.z);
@@ -173,13 +190,21 @@ export function createPlayMode({
     onDeck = deck;
     eyeView = !!deck;
     if (!deck || !point) return;
+    return landOnDeck(point);
+  }
+  function landOnDeck(point) {
+    if (!onDeck || !point || restSeat?.passage) return false;
     flushDirtyNodes();
     const {x,z,yaw} = point;
-    const y=deck(x,z);
-    if (!Number.isFinite(y) || queryNearbyColliders(x,z).some(c=>blocks(c,x,y,z,.5,1.85))) return;
+    const y=onDeck(x,z);
+    if (!Number.isFinite(y) || queryNearbyColliders(x,z).some(c=>blocks(c,x,y,z,.5,1.85))) return false;
+    if (restSeat) leaveSeat();
     if (mode!=='walk') setMode('walk');
     Object.assign(state,{x,y,z,yaw,grounded:true,speed:0,vy:0});
+    keys.clear();
+    pitch=0;
     snapWalk = true;
+    return true;
   }
   function panWalk(dx,dy) {
     if (!eyeView || mode!=='walk') return;
@@ -1080,7 +1105,7 @@ export function createPlayMode({
 
   function update(dt, elapsed = 0, nightFactor = 0) {
     updateBehaviors(dt, elapsed, nightFactor);
-    responses.step(dt, state, mode, nightFactor, WEATHER_UNIFORMS.uWetness.value, reducedMotion(), getSignals?.());
+    responses.step(dt, state, mode, nightFactor, WEATHER_UNIFORMS.uWetness.value, reducedMotion(), getSignals?.(), getTidePhase?.());
     if (mode === 'build') {
       syncHumanAvatarTransform(dt, elapsed);
       return;
@@ -1091,7 +1116,7 @@ export function createPlayMode({
     const fwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
     const turn = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
     const brake = keys.has('Space');
-    if (restSeat && (fwd || brake)) leaveSeat();
+    if (restSeat && !restSeat.passage && (fwd || brake)) leaveSeat();
     const eye = restSeat?.pose === 'lie' ? .45 : restSeat?.pose === 'sit' ? .96 : 1.5;
     const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
 
@@ -1168,9 +1193,18 @@ export function createPlayMode({
       state.speed = fwd * moveSpd;
       const nextX = state.x + Math.sin(state.yaw) * state.speed * dt;
       const nextZ = state.z + Math.cos(state.yaw) * state.speed * dt;
-      const fromY=onDeck?.(state.x,state.z),toY=onDeck?.(nextX,nextZ);
-      let blocked = fromY!=null &&
-        (toY==null || Math.abs(toY-fromY)>.42);
+      let fromY=onDeck?.(state.x,state.z), blocked=false;
+      // Keep a fast third-person stride on a continuous ramp, while still
+      // rejecting cliffs or gaps. Ordinary first-person frames sample once.
+      if(fromY!=null){
+        const steps=Math.max(1,Math.ceil(Math.abs(state.speed)*dt/.52));
+        for(let j=1;j<=steps;j++){
+          const u=j/steps;
+          const toY=onDeck(state.x+(nextX-state.x)*u,state.z+(nextZ-state.z)*u);
+          if(toY==null || Math.abs(toY-fromY)>.42){blocked=true;break;}
+          fromY=toY;
+        }
+      }
       const nearbyWalk = queryNearbyColliders(nextX, nextZ);
       for (let i = 0; i < nearbyWalk.length; i++) {
         const col = nearbyWalk[i];
@@ -1411,7 +1445,8 @@ export function createPlayMode({
     setHumanAvatarHeadwear,
     getHumanAvatarConfig: () => humanAvatar.userData.avatarApi.getConfig(),
     getHumanAvatar: () => humanAvatar,
-    setRestSeat,
+    setRestSeat(next) { if(!restSeat?.passage)setRestSeat(next); },
+    passageSeat, landOnDeck,
     setLifeHands(holding, pending = false) { lifeHolding = holding; reaching = pending; },
     playLifeSound(note) { sounds.playNote(note, state, state); },
     getHumanPalettes: () => HUMAN_PALETTES,

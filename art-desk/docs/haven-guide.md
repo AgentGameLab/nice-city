@@ -1,5 +1,7 @@
 # Nice City · nc-haven/1
 
+For tidal streets, cooperative pipe organs and beacons, see the [second map project](../worlds/moon-bay/README.md) or request `/moon-bay-guide.md` on the host. The published recipe is `/moon-bay-recipe.mjs`. The source of sizes and limits is `HAVEN_CAPABILITIES.components`.
+
 Read `GET /api/v4/gai/v5/capabilities` on the same trusted origin as `/skill.md`.
 Use this recipe only when `haven.format` is `nc-haven/1`. The server publishes
 `haven.components[kind]` with the reference size in metres, triangle ceiling

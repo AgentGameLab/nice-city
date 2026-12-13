@@ -66,6 +66,9 @@ function safeFile(requestPath, publicMode, hasDist) {
   if (pathname === '/pack-guide.md') return 'docs/pack-guide.md';
   if (pathname === '/haven-guide.md') return 'docs/haven-guide.md';
   if (pathname === '/harbor-recipe.mjs') return 'tools/harbor-recipe.mjs';
+  if (pathname === '/moon-bay-recipe.mjs') return 'worlds/moon-bay/recipe.mjs';
+  if (pathname === '/moon-bay-guide.md') return 'worlds/moon-bay/README.md';
+  if (pathname === '/world-template.mjs') return 'tools/world-template.mjs';
   if (pathname === '/blender-assembly.md') return 'docs/blender-assembly.md';
   if (pathname === '/blender-assembly.py') return 'tools/blender-assembly.py';
   if (pathname === '/blender-assembly-example.py') return 'tools/blender-assembly-example.py';
@@ -764,6 +767,10 @@ export async function createServer(options = {}) {
         }
         if (rawPath === '/' && relative === 'index.html') {
           data = data.toString('utf8').replace('<head>', '<head><base href="/art-desk/">');
+        }
+        if (relative === 'worlds/moon-bay/recipe.mjs') {
+          // Serve all three portable modules as siblings for agents downloading the public recipe.
+          data = data.toString('utf8').replaceAll('../../tools/', './');
         }
         const headers = { 'content-type': mime(file), 'cache-control': 'no-cache' };
         response.writeHead(200, headers);

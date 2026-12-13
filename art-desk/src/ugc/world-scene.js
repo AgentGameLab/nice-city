@@ -152,7 +152,10 @@ const MAX_BYTES = 256 * 1024;
 function usePublicRender(world, authenticated) {
   const mode = world.visibility || world.mode;
   if (!authenticated && mode && mode !== 'open') throw new Error('World access required');
-  return (mode === 'open' || !authenticated) && Number.isSafeInteger(world.publishedRev) && world.publishedRev > 1;
+  // A template is populated at revision one. Only the original flagship can
+  // use its static base, and only a blank world may assume an empty lot.
+  return (mode === 'open' || !authenticated) && Number.isSafeInteger(world.publishedRev) &&
+    (world.publishedRev > 1 || (world.publishedRev === 1 && !!world.template?.id));
 }
 
 async function publicFile(url, request, hash) {

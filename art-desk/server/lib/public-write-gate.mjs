@@ -5,6 +5,7 @@ import {
   compileTrustedCatalog, validateParcelSceneManifest, CHUNK_BUDGET_LIMITS, PARCEL_BUDGET_LIMITS,
 } from './public-asset-gate.mjs';
 import { worldToParcelCell } from './spatial.mjs';
+import { isMoonFrontier } from '../../tools/world-template.mjs';
 
 // Bundled CC0 inventory in assets/kaykit-CREDITS.md. Never use submitted provenance.
 const sources = {
@@ -71,7 +72,7 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
     const { errors } = validateSceneGeometry({ nodes }, { enforceParcelBudget: true });
     if (errors.length) reject(errors[0].code, { errors });
   }
-  return function preflight(world, ops, actor, { grant, revert, remix, principal } = {}) {
+  return function preflight(world, ops, actor, { grant, revert, remix, principal, templateClaims } = {}) {
     if (world.mode !== 'open') {
       if (ops.some(op => [op.node?.meta,(op.patch || op.value)?.meta].some(m=>m?.grips != null || m?.slots != null))) {
         reject('POLICY_DENIED', {}, 403);
@@ -95,9 +96,16 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
       }
     };
     const compiledCatalog = bundledCatalog(publicAssets());
+    // Only freshly created worlds can bring pinned template claims into this
+    // transaction. Never shadow a real claim, or write during validation.
+    const claimFor = parcelId => state.parcelCells.get(`${slug}:${parcelId}`) ?? templateClaims?.get(parcelId);
     const checkClaim = parcelId => {
       if (!parcelId) return;
-      const claim = state.parcelCells.get(`${slug}:${parcelId}`);
+      const claim = claimFor(parcelId);
+      if (isMoonFrontier(world, parcelId)) {
+        if (world.firstMoon !== true) reject('FIRST_MOON_REQUIRED', { parcelId }, 403);
+        if (!claim) reject('PARCEL_EDIT_FORBIDDEN', { parcelId }, 403);
+      }
       if ((claim && claim.ownerId !== owner) || (remix && !claim)) {
         reject(remix ? 'REMIX_PARCEL_FORBIDDEN' : 'PARCEL_EDIT_FORBIDDEN', { parcelId }, 403);
       }
@@ -141,7 +149,7 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
           (!v || typeof v !== 'object' || Array.isArray(v)))) reject('INVALID_SCENE_NODE');
         if (node.overrides?.pbrMaps || node.params?.pbrMaps) reject('FORBIDDEN_ASSET_REFERENCE');
         if (!node.kind) reject('NODE_KIND_NOT_ALLOWED');
-        if (hasHaven(node) && !state.parcelCells.has(`${slug}:${parcelId}`)) {
+        if (hasHaven(node) && !claimFor(parcelId)) {
           reject('PARCEL_EDIT_FORBIDDEN', { parcelId }, 403);
         }
         if (node.kind === 'box' && !hasHaven(node) && node.params?.size !== undefined &&

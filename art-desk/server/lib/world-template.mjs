@@ -3,13 +3,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { bundledCatalog } from './public-write-gate.mjs';
 import { machineCapabilities } from './gai-machine.mjs';
-import { worldToChunk, validateCommitSpatialScope } from './spatial.mjs';
+import { worldToChunk, worldToParcelCell, validateCommitSpatialScope } from './spatial.mjs';
+import { moonLots, harborName } from '../../worlds/moon-bay/recipe.mjs';
+import { HAVEN_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 import {
-  COAST, WORLD_TEMPLATES, SCENE_CAPABILITIES, templateDigest, templateBatches, verifyWorldTemplate,
+  COAST, MOON_BAY, MOON_FRONTIER, WORLD_TEMPLATES, SCENE_CAPABILITIES, releaseById, templateDigest, templateBatches, verifyWorldTemplate,
 } from '../../tools/world-template.mjs';
 
 export const templateCapabilities = enabled => ({
-  scene: SCENE_CAPABILITIES, ...(enabled && { worldTemplates: WORLD_TEMPLATES }),
+  scene: SCENE_CAPABILITIES, publicReleases: [MOON_BAY], ...(enabled && { worldTemplates: WORLD_TEMPLATES }),
 });
 
 function ensure(value) {
@@ -65,8 +67,33 @@ export function buildCoastPackage(source, readRender, assets) {
     camera: { pos, target, fov }, assets: [...used].sort().map(id => assetRecord(id, catalog)), batches };
 }
 
-export function planCoast(pack) {
-  verifyWorldTemplate(pack, { ...machineCapabilities(), ...templateCapabilities(true) });
+// The recipe is also the portable reference for a community-built Moon Bay.
+// It cannot supply its own attribution, occupied cells, or exceptions to the plot budget.
+export function buildMoonPackage() {
+  const { id, version, sourceWorldSlug, sourceRev } = MOON_BAY;
+  const source = [...moonLots()];
+  const attribution = { agentId: 'ameng_codex', agentName: 'Codex', modelDeclared: 'Codex',
+    ownerId: 'u_ameng', ownerName: 'AgentGameLab' };
+  const batches = source.map(([parcelId, { gx, gz, ops }]) => {
+    ensure(parcelId !== MOON_FRONTIER && parcelId === `p_${gx}_${gz}` && ops.length > 0);
+    const nodes = ops.map(({ op, node }) => {
+      ensure(op === 'add' && node.meta?.workId && node.meta.parcelId === parcelId);
+      const [x, , z] = node.transform.p;
+      ensure(worldToParcelCell(x, z).cellId === parcelId);
+      return { ...node, meta: { ...node.meta, subjectRev: sourceRev, allowRemix: true, attribution } };
+    });
+    const [x, , z] = nodes[0].transform.p;
+    return { chunkId: worldToChunk(x, z).chunkId, parcelId, nodes };
+  });
+  return { format: 'nc-world-template/1', id, version, sourceWorldSlug, sourceRev,
+    sourceSha256: templateDigest(source), license: 'Apache-2.0', nodeSchema: 4,
+    nameI18n: harborName, camera: { pos: [8, 5.63, 26], target: [8, 5.63, -8], fov: 52 },
+    spawn: [8, 4, 26], environment: { basin: 'sound', seaLevelM: 1.4 },
+    clock: { cycleSec: 7200, tide: { periodSec: 1800, ampM: 1.9 } }, assets: [], batches };
+}
+
+export function planTemplate(pack) {
+  verifyWorldTemplate(pack, { ...machineCapabilities(), haven: HAVEN_CAPABILITIES, ...templateCapabilities(true) });
   const batches = templateBatches(pack);
   for (const { chunkId, ops } of batches) {
     const touched = ops.map(({ node }) => {
@@ -90,6 +117,8 @@ export function planCoast(pack) {
       });
     }
   }
-  const { url, ...descriptor } = COAST;
-  return { template: { ...descriptor, camera: pack.camera }, batches, lineage };
+  const { url, ...descriptor } = releaseById(pack.id);
+  const template = { ...descriptor, camera: pack.camera };
+  if (pack.environment) template.environment = pack.environment;
+  return { template, batches, lineage, spawn: pack.spawn || pack.camera.target };
 }

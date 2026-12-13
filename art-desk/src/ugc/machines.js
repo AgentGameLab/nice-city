@@ -1,6 +1,7 @@
 import { CHUNK_SIZE_M } from '../../tools/wishdesk-contract.mjs';
 import { safeFetchJson } from './request.js';
 import { t, getLang, resolveText } from './i18n.js';
+import { msg } from './fluent.js';
 
 // Only authoritative visual state enters the local presentation layer. It never grants write access.
 export function nearbyMachines(nodes, player, focus) {
@@ -27,14 +28,14 @@ export function nearbyMachines(nodes, player, focus) {
   return { target, chunks: [...chunks].sort((a,b) => a[1] - b[1]).slice(0,4).map(([k]) => k) };
 }
 
-export function mountMachines({ nodes, slug, player, focus, revision, authenticated, login, toast }) {
+export function mountMachines({ nodes, slug, player, focus, revision, authenticated, login, toast, instrument = null }) {
   const url = '/api/v4/gai/v5/worlds/' + encodeURIComponent(slug);
   const bar = document.createElement('section');
   bar.className = 'nc-machine-bar nc-visit-actions';
   bar.hidden = true;
   bar.setAttribute('aria-live', 'polite');
   document.getElementById('stage').append(bar);
-  const signals = new Set(), cache = new Map();
+  const signals = new Set(), cache = new Map(), visible = new Map();
   let busy = false, stopped = false, view = '', run = 0, lastRev;
   function render(item) {
     const sameWork = item && item.nodeId === focus()?.nodeId;
@@ -46,16 +47,27 @@ export function mountMachines({ nodes, slug, player, focus, revision, authentica
     if (!item) return;
     const label = document.createElement('span');
     const node=nodes.get(item.nodeId)?.json;
+    bar.dataset.instrument = node?.params?.haven?.kind==='organ' ? 'organ' : '';
     const text=id=>resolveText(item.labels?.[id]) || id.replaceAll('_',' ');
     label.textContent = sameWork ? text(item.state) :
       (resolveText(node?.meta?.titleI18n) || node?.name || item.nodeId) + ' · ' + text(item.state);
     bar.append(label);
+    if (item.nodeId==='moon_organ' && item.state==='quiet' && bar.dataset.instrument==='organ') {
+      const hint=document.createElement('small');
+      hint.className='mb-hint';
+      hint.textContent=msg(getLang(),'mb-first-approach-organ');
+      bar.append(hint);
+    }
     for (const event of item.actions) {
       const button = document.createElement('button');
       button.type = 'button';
       button.disabled = busy;
       button.textContent = text(event);
       button.dataset.event = event;
+      if (event===item.chorus?.event) {
+        button.dataset.contribution='true';
+        button.textContent+='  '+item.chorus.count+' / '+item.chorus.goal;
+      }
       button.addEventListener('click', () => act(item, event));
       bar.append(button);
     }
@@ -63,10 +75,12 @@ export function mountMachines({ nodes, slug, player, focus, revision, authentica
   function apply(target) {
     let selected;
     signals.clear();
+    visible.clear();
     for (const { items } of cache.values()) for (const item of items) {
       const meta = nodes.get(item.nodeId)?.json.meta;
       if (!meta?.interactive || item.workId !== meta.workId || meta.subjectRev !== item.subjectRev) continue;
       if (item.visual) signals.add(item.workId + '/' + item.visual);
+      visible.set(item.nodeId,item);
       if (target === item.nodeId) selected = item;
     }
     render(selected);
@@ -101,10 +115,11 @@ export function mountMachines({ nodes, slug, player, focus, revision, authentica
   }
   async function act(item, event) {
     if (busy || stopped) return;
-    if (!authenticated()) return login();
     if (lastRev !== revision() || nearbyMachines(nodes, player(), focus()).target !== item.nodeId) {
       return poll();
     }
+    if (instrument?.intercept(item,event,authenticated())) return;
+    if (!authenticated()) return login();
     busy = true;
     pending = false;
     ++run;
@@ -123,10 +138,14 @@ export function mountMachines({ nodes, slug, player, focus, revision, authentica
         entry.etag = '';
       }
       apply(item.nodeId);
+      instrument?.acknowledge(response.data.item,event);
     } else {
       cache.clear();
       apply(null);
       if (response.status === 401) login();
+      else if (response.errorCode === 'CHORUS_ALREADY_JOINED' && instrument?.owns(item)) {
+        toast(msg(getLang(),'mb-work-harbor-lantern'),msg(getLang(),'mb-lantern-already-yours'),'info');
+      }
       else toast(t('machine.error'), response.status === 409 ? t('machine.stale') : response.errorCode, 'bad');
     }
     poll();
@@ -134,9 +153,9 @@ export function mountMachines({ nodes, slug, player, focus, revision, authentica
   const timer = setInterval(poll, 250);
   document.addEventListener('visibilitychange', poll);
   poll();
-  return { signals, dispose() {
+  return { signals, visible, dispose() {
     stopped = true; ++run; clearInterval(timer);
     document.removeEventListener('visibilitychange', poll);
-    signals.clear(); bar.remove();
+    signals.clear(); visible.clear(); bar.remove();
   } };
 }

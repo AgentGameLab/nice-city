@@ -126,8 +126,8 @@ function packNode(node, project) {
   const params = appearance(kind, node.params || {}, project);
   if (!params) return null;
   if (node.params?.haven && inspectHavenNode(node).ok) {
-    const { kind, seed, tint } = node.params.haven;
-    params.haven = { kind, seed, tint };
+    const { kind, seed, tint, sourceWorkId } = node.params.haven;
+    params.haven = { kind, seed, tint, ...(kind==='beacon' && sourceWorkId && {sourceWorkId}) };
   }
   const meta = project.workMeta(node);
   if (!meta) return null;

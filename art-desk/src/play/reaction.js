@@ -41,7 +41,7 @@ export function createReactions({ covered, playNote }) {
       signals.add(channel);
     }
   }
-  function step(dt, actor, mode, night, wet, reduced = false, published = null) {
+  function step(dt, actor, mode, night, wet, reduced = false, published = null, tide = null) {
     if (!items.size) return;
     time += Math.max(0, dt);
     current.clear();
@@ -57,6 +57,8 @@ export function createReactions({ covered, playNote }) {
       if (test && b.when !== 'near') {
         if (['wet', 'dry', 'covered', 'exposed'].includes(b.when)) roof ??= covered(actor);
         switch (b.when) {
+          case 'tide_low': case 'tide_high': case 'tide_falling': case 'tide_rising':
+            test = tide != null && b.when === 'tide_' + tide; break;
           case 'day': test = night < 0.5; break;
           case 'night': test = night >= 0.5; break;
           case 'covered': test = roof; break;
