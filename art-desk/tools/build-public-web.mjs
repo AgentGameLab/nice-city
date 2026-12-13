@@ -73,7 +73,17 @@ cssSources.push(await fs.readFile(path.join(src, 'ugc/forecast.css'), 'utf8'));
 const css = await esbuild.transform(cssSources.join('\n'), {
   loader: 'css', minify: true, sourcemap: false, legalComments: 'none',
 });
+// Start the large shared modules and the nested CSM import chain alongside
+// the entry chunk. Use the page's actual versioned URLs and leave evaluation
+// to the module script, after the import map is installed.
+const { imports } = JSON.parse(htmlSource.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+const warmModules = [
+  imports['three/webgpu'], './vendor/three/build/three.core.js',
+  imports['three/tsl'], imports['three/addons/'] + 'csm/CSMShadowNode.js',
+];
 let html = replaceRequired(htmlSource, /<head>/, '<head>\n<base href="/art-desk/">');
+html = replaceRequired(html, /<\/head>/, warmModules.map(href =>
+  `<link rel="modulepreload" href="${href}">\n`).join('') + '</head>');
 html = replaceRequired(html, /<link rel="stylesheet" href="\.\/desk\.css[^"]*">/, '<link rel="stylesheet" href="./dist/app.bundle.css">');
 html = replaceRequired(html, /<link rel="stylesheet" href="\.\/src\/ugc\/forecast\.css">\r?\n/, '');
 html = replaceRequired(html, /<link rel="stylesheet" href="\.\/src\/ugc\/ugc-styles\.css[^"]*">\r?\n/, '');
