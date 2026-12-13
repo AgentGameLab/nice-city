@@ -1542,7 +1542,13 @@ export function mountWorldShell({
   let refreshedAt = 0;
   async function refresh() {
     const current = ++epoch;
-    const [, worldsRes] = await Promise.all([refreshAuthAndFeatures(current), safeFetchJson(`${base}/worlds`)]);
+    const [, initial] = await Promise.all([refreshAuthAndFeatures(current), safeFetchJson(`${base}/worlds`)]);
+    if (current !== epoch) return;
+    // A transient catalogue failure otherwise makes the requested map look
+    // absent from the offline coast-only list. Never retry an access denial.
+    const retry = !refreshedAt && activeSlug !== 'polite-coast' &&
+      (initial.offline || [502,503,504].includes(initial.status));
+    const worldsRes = retry ? await safeFetchJson(`${base}/worlds`,{cache:'no-store'}) : initial;
     if (current !== epoch) return;
     if (worldsRes.ok && Array.isArray(worldsRes.data?.worlds)) {
       worlds = worldsRes.data.worlds.map(normalizeWorld).filter(Boolean);
