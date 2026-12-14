@@ -36,13 +36,15 @@ app.whenReady().then(async()=>{
    return receipt;
  };
  const schedule=[[31.17,'orrery','send_sun'],[32.53,'orrery','grow_gold'],
-   [49.42,'moon_organ','ebb'],[50.72,'moon_organ','swell'],[52.04,'moon_organ','moon'],[53.45,'moon_organ','kindle']];
+   [49.42,'moon_organ','ebb'],[49.8,'moon_organ','kindle',4],
+   [50.72,'moon_organ','swell'],[51.18,'moon_organ','kindle',5],
+   [52.04,'moon_organ','moon'],[52.53,'moon_organ','kindle']];
  const player=await login(7);
- if(end>49)for(let i=0;i<6;i++)await play(await login(i),'moon_organ','kindle',-1);
+ if(end>49)for(let i=0;i<4;i++)await play(await login(i),'moon_organ','kindle',-1);
  let cue=0;
  while(cue<schedule.length&&schedule[cue][0]<start) {
-   const [t,id,event]=schedule[cue++];
-   if(id==='moon_organ'||start<34)await play(player,id,event,t);
+   const [t,id,event,guest]=schedule[cue++];
+   if(id==='moon_organ'||start<34)await play(guest==null?player:await login(guest),id,event,t);
  }
  const win=new BrowserWindow({x:-4600,y:28,width:W,height:H,useContentSize:true,show:false,frame:false,webPreferences:{backgroundThrottling:false,contextIsolation:true,nodeIntegration:false,sandbox:true}});
  const wc=win.webContents;
@@ -197,8 +199,8 @@ app.whenReady().then(async()=>{
      }
      if(start<34&&end>49&&i===Math.ceil(48*fps)&&!await js('!!artDesk.harborStatus?.aboard'))await aim(false);
      if(cue<schedule.length && t>=schedule[cue][0]){
-       const [,id,event]=schedule[cue++];
-       await play(player,id,event,t);
+       const [,id,event,guest]=schedule[cue++];
+       await play(guest==null?player:await login(guest),id,event,t);
        await sleep(1250); // real consumer refresh, including ETags
      }
      const substeps=Math.ceil(10/fps),dt=1/(substeps*fps);

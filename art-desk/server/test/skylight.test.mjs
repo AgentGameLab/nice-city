@@ -82,3 +82,30 @@ test('the final lamp moves the terminator over time, with or without a camera up
   sky.dispose();
   assert.equal(scene.children.length,0);
 });
+
+test('a final light opens the sky, a reprise rearms it, and the last meteor leaves no persistent trail',()=>{
+  const scene=new T.Scene(),camera=new T.PerspectiveCamera();
+  const env={cityTime:{night:true,tideM:-1.9}};
+  const sky=moonSky(T,scene,camera,env);
+  const shower=scene.getObjectByName('moon-meteor-shower');
+  const run=(lit,n)=>{for(let i=0;i<n;i++)sky.step(lit,1/24)};
+  run(false,96);
+  assert.equal(shower.visible,false);
+  run(true,96);
+  assert.equal(shower.visible,true);
+  for(const mesh of shower.children){
+    assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite));
+  }
+  const body=shower.parent.children[0],version=body.geometry.attributes.color.version;
+  run(true,96);
+  assert.equal(shower.visible,false);
+  assert.equal(body.geometry.attributes.color.version,version);
+  run(false,72);
+  run(true,96);
+  assert.equal(shower.visible,true);
+  env.cityTime.night=false;
+  sky.step(true,.05);
+  assert.equal(shower.parent.visible,false);
+  sky.dispose();
+  assert.equal(scene.children.length,0);
+});

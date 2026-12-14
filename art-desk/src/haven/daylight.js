@@ -49,10 +49,14 @@ export function afterglow(T,day,bearing,yaw) {
   const w=1024,h=512,data=new Uint16Array(w*h*4);
   const dir=bearing.clone().applyAxisAngle(new T.Vector3(0,1,0),-yaw);
   const {toHalfFloat:pack,fromHalfFloat:read}=T.DataUtils;
+  const east=new T.Vector3(-dir.z,0,dir.x).normalize();
+  const zenith=east.clone().cross(dir);
+  // A tilted stellar band crosses the whole dome, with a dark dust lane.
+  const pole=zenith.addScaledVector(east,-.51).addScaledVector(dir,-.16).normalize();
   for(let y=0;y<h;y++){
     const theta=(y+.5)*Math.PI/h;
     const up=Math.cos(theta),flat=Math.sin(theta);
-    const twilight=.017+.142*Math.exp(-Math.abs(up)*3.82);
+    const twilight=.006+.138*Math.exp(-Math.abs(up)*5.1);
     for(let x=0;x<w;x++){
       const phi=(x+.5)*2*Math.PI/w;
       const d=1-(dir.y*up+flat*(dir.z*Math.sin(phi)-dir.x*Math.cos(phi)));
@@ -63,12 +67,17 @@ export function afterglow(T,day,bearing,yaw) {
       const column=cloud/(.21+cloud);
       const veil=Math.sin(16*phi+5*Math.sin(7*theta))+Math.cos(41*theta-7*phi)+
         .56*Math.sin(109*theta+15*phi+2.41*Math.cos(phi*22));
-      const v=twilight*(.61+.57*column+.034*veil*flat);
+      const v=twilight*(.54+.47*column+.032*veil*flat);
+      const latitude=pole.y*up+flat*(pole.z*Math.sin(phi)-pole.x*Math.cos(phi));
+      const filament=Math.sin(34*phi+Math.sin(77*theta)*2.1)+Math.cos(116*phi+59*theta);
+      const lane=latitude+.017*veil+.007*filament;
+      const band=Math.min(1,Math.max(0,(up-.065)*5))*(.58+.36*column+.092*veil+.064*filament)
+        *(.037/(1+68*lane*lane)+.026/(1+655*lane*lane)-.032/(1+2880*(lane+.016)**2));
       const scatter=(.41+.78*column+.157*veil*flat);
-      const corona=.047*(.021*scatter/(.027+d)+(.64+.36*scatter)*.065/(.005+14*d));
-      data[j]=pack(.28*v+.62*corona);
-      data[j+1]=pack(.57*v+.83*corona);
-      data[j+2]=pack(v+corona);
+      const corona=.083*(.012*scatter/(.038+d)+(.78+.22*scatter)*.084/(.006+16*d));
+      data[j]=pack(.13*v+.68*corona+.48*band);
+      data[j+1]=pack(.45*v+.87*corona+.34*band);
+      data[j+2]=pack(1.35*v+corona+1.29*band);
       data[j+3]=0x3c00;
     }
   }
