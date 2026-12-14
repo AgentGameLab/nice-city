@@ -8,7 +8,7 @@ import { makeRanges, exposeRock } from './ranges.js';
 import { makeTide } from './tide.js';
 import { hearthSmoke } from './hearth-smoke.js';
 
-const skyURL='/art-desk/assets/showcase/haven/atmosphere.hdr';
+const skyURL='/art-desk/assets/showcase/haven/atmosphere.hdr?v=a24bde75b46707fb';
 const up=new T.Vector3(0,1,0);
 
 // An explicit visitor choice. A scene containing another author's marker alone

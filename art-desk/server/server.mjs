@@ -105,6 +105,7 @@ const mime = (file) => ({
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm',
+  '.ogg': 'audio/ogg',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
 }[path.extname(file)] || 'application/octet-stream');

@@ -562,7 +562,7 @@ export function buildResonance(T,h,surface) {
 
 // A wind chest and its first echo. Sound is strictly local to the listener,
 // activated by a gesture and capped even if another visitor repeats a note.
-function organAudio(runtime,camera,sourceWorkId) {
+function organAudio(runtime,camera,sourceWorkId,onSound) {
   const controller=new AbortController();
   let context, wave, voices=0, lastTone=-1, lastAt=-1, closed=false;
   function enable(){
@@ -591,6 +591,7 @@ function organAudio(runtime,camera,sourceWorkId) {
       nearest=Math.min(nearest,Math.hypot(x-p.x,y+1.4-p.y,z-p.z));
     }
     if(nearest>=24)return;
+    onSound?.();
     lastTone=i;
     lastAt=now;
     for(const echo of [false,true]){
@@ -720,8 +721,8 @@ function wayLights(T,runtime,sourceWorkId){
 
 // Scene dressing only. The server grants access independently; no synthetic
 // owner, land or collider occupies a player's plot when the sea clears.
-export function mountVeil({T,scene,env,camera,runtime,sourceWorkId}){
-  const audio=organAudio(runtime,camera,sourceWorkId);
+export function mountVeil({T,scene,env,camera,runtime,sourceWorkId,onSound}){
+  const audio=organAudio(runtime,camera,sourceWorkId,onSound);
   const mist=seaMist(T);
   const trail=wayLights(T,runtime,sourceWorkId);
   const sparks=new T.InstancedMesh(new T.OctahedronGeometry(.048),

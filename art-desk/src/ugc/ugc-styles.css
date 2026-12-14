@@ -3630,7 +3630,7 @@ body[data-play-active=true] #stage .nc-machine-bar:not([hidden]) {
 /* Keep the sightline between pipes and lighthouse clear. */
 #stage:has(.nc-machine-bar[data-instrument=organ]:not([hidden])) :is(.life-neighbor,.nc-keys) { display:none }
 .mb-harbor {
-  position:absolute; top:73px; left:20px; z-index:23; pointer-events:auto;
+  position:absolute; top:112px; left:20px; z-index:23; pointer-events:auto;
   font:500 13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums;
   color:#fff4da;
 }
@@ -3664,6 +3664,19 @@ body:is(.nc-drawer-open,.nc-wardrobe-open,.nc-guestbook-open) .mb-harbor,
   border:0; border-radius:18px; min-height:34px; padding:6px 14px; cursor:pointer;
 }
 .mb-harbor button:hover { background:#fff3cc }
+.mb-top { display:flex; align-items:flex-start; gap:6px }
+.mb-harbor button[data-score] {
+  display:grid; place-items:center; flex:none; padding:0; width:40px; height:40px;
+  background:#0d2026ef; border:1px solid #e0b97078; color:#fff4da; border-radius:50%;
+}
+.mb-harbor button[data-score]:hover { background:#24424a }
+.mb-harbor [data-score=pause] { color:#ffda8a }
+.mb-harbor [data-score=pause] .mb-cut { display:none }
+.mb-harbor [data-score=failed] { color:#ffac92 }
+.mb-mix { display:grid; grid-template-columns:minmax(0,1fr) 36%; gap:6px 8px; align-items:center; border-top:1px solid #e0b97055; margin:10px 0; padding-top:9px }
+.mb-mix span { font-weight:650; color:#ffda8a; overflow-wrap:anywhere }
+.mb-mix input { width:100%; accent-color:#ffda8a; margin:0; cursor:pointer }
+.mb-mix select { grid-column:1/-1; min-width:0; width:100%; font:inherit; color:inherit; border-radius:7px; border:1px solid #e0b97078; background:#122f38; padding:5px; cursor:pointer }
 .mb-harbor :focus-visible { outline:2px solid #aaf5ff; outline-offset:3px }
 .mb-harbor button[disabled] { opacity:.65; cursor:default }
 .mb-harbor button[data-action=reprise] { margin:0 4px 4px 0 }
@@ -3683,12 +3696,12 @@ body[data-play-active=true] #stage .nc-machine-bar[data-instrument=organ]:not([h
 .nc-machine-bar[data-instrument=organ] [data-contribution] { color:#ffdf99; background:#17393e }
 .ugc-world-card[data-moon-bay] .ugc-tier-tag { white-space:normal; max-width:58%; text-align:right }
 @media (max-width:1080px) {
-  .mb-harbor { left:20px; top:112px }
+  .mb-harbor details>div { max-height:calc(100dvh - 332px); overflow:auto }
   #stage:has(#fc-card:not([hidden])) .mb-harbor { display:none }
 }
 @media (max-width:800px) {
   .mb-harbor { top:155px; left:12px }
-  .mb-harbor details>div { max-height:42dvh; overflow:auto }
+  .mb-harbor details>div { width:min(272px,calc(100vw - 78px)); max-height:42dvh }
   body[data-play-active=true] #stage .nc-machine-bar[data-instrument=organ]:not([hidden]) {
     flex-wrap:wrap; max-width:calc(100vw - 40px); bottom:77px;
   }
