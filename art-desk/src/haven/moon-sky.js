@@ -84,7 +84,7 @@ export function moonSky(T,scene,camera,env) {
     age=opened?Math.max(age,0)+elapsed:-1;
     if(dt>0||!opened)shower.tick(age-.55);
     const target=opened?1:T.MathUtils.clamp(.46+.26*(env.cityTime.tideM||0)/1.9,0,1);
-    const move=elapsed*(opened?.335:.244);
+    const move=elapsed*(opened?.71:.244);
     const next=phase<0?target:phase+T.MathUtils.clamp(target-phase,-move,move);
     if(next===phase)return;
     phase=next;
@@ -119,17 +119,24 @@ function shootingStars(T, axis, right, up) {
     [2.89,2.23,.76,.24,-.415,-.14,.171,1.06],
     [3.63,1.41,.84,.269,.4,.063,.024,.49],
   ];
-  const segments=64, sides=6, grains=472;
+  const segments=64, sides=16, grains=472;
   const dust=new T.InstancedMesh(new T.OctahedronGeometry(1,0),
     new T.MeshBasicMaterial({color:0xffffff,fog:false,transparent:true,
       blending:T.AdditiveBlending,depthWrite:false}),grains*tracks.length);
   const obj=new T.Object3D(), center=new T.Vector3(), tint=new T.Color();
+  const cross=new T.Vector3(),depth=new T.Vector3(),direction=new T.Vector3();
+  // The two limbs of each emitting tube should fade to zero. Weight
+  // its circumference by the light integrated across the gas column.
+  const ring=Array.from({length:sides},(_,j)=>{
+    const angle=j*2*Math.PI/sides,x=Math.cos(angle);
+    return {x,y:Math.sin(angle),brightness:(1-x*x)**2};
+  });
   const index=[];
   for(let i=0;i<segments;i++)for(let j=0;j<sides;j++){
     const a=i*sides+j, b=i*sides+(j+1)%sides;
     index.push(a,b,a+sides,b,b+sides,a+sides);
   }
-  const shells=[.85,3.18,8.8].map((width,k)=>{
+  const shells=[1.21,4.18,10.6].map((width,k)=>{
     const geo=new T.BufferGeometry();
     const count=(segments+1)*sides;
     const attr=()=>new T.BufferAttribute(new Float32Array(3*count*tracks.length),3);
@@ -141,7 +148,7 @@ function shootingStars(T, axis, right, up) {
     mesh.material.forceSinglePass=true;
     mesh.frustumCulled=false;
     group.add(mesh);
-    return {width,geo,mesh,p:geo.attributes.position,c:geo.attributes.color,power:[3.8,.107,.012][k]};
+    return {width,geo,mesh,p:geo.attributes.position,c:geo.attributes.color,power:[3.8,.12,.017][k]};
   });
   dust.frustumCulled=false;
   group.add(dust);
@@ -159,16 +166,21 @@ function shootingStars(T, axis, right, up) {
       for(let i=0;i<=segments;i++){
         const f=(i/segments)**1.43,u=t-.566*f;
         curve(line,u);
+        direction.copy(right).multiplyScalar(line[4]-line[2])
+          .addScaledVector(up,line[5]-line[3]+4*line[6]*(1-2*u)).normalize();
+        cross.crossVectors(center,direction).normalize();
+        depth.crossVectors(direction,cross);
         const taper=strength(u)*(1-f)**1.8;
         const light=taper*(.75+.39*Math.exp(-f*21));
         for(const shell of shells){
           const radius=w*1.31*shell.width*taper*(1+1.27*Math.exp(-f*58))*Math.sqrt(clamp(f*59));
           const l=light*shell.power*(.48+w*.52);
           for(let j=0;j<sides;j++){
-            const a=j*2*Math.PI/sides,x=Math.cos(a)*radius,y=Math.sin(a)*radius;
+            const x=ring[j].x*radius,y=ring[j].y*radius;
+            const flux=l*ring[j].brightness;
             const m=(id*(segments+1)+i)*sides+j;
-            shell.p.setXYZ(m,center.x+x*up.x+y*axis.x,center.y+x*up.y+y*axis.y,center.z+x*up.z+y*axis.z);
-            shell.c.setXYZ(m,l*3.03,l*(1.26-.74*f),l*(.52-.48*Math.sqrt(f)));
+            shell.p.setXYZ(m,center.x+x*cross.x+y*depth.x,center.y+x*cross.y+y*depth.y,center.z+x*cross.z+y*depth.z);
+            shell.c.setXYZ(m,flux*3.03,flux*(1.26-.74*f),flux*(.52-.48*Math.sqrt(f)));
           }
         }
       }
