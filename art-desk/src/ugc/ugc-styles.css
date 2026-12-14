@@ -3637,6 +3637,7 @@ body[data-play-active=true] #stage .nc-machine-bar:not([hidden]) {
 .mb-harbor [hidden], .mb-harbor[hidden],
 body:is(.nc-drawer-open,.nc-wardrobe-open,.nc-guestbook-open) .mb-harbor,
 #stage:has(.life-panel:not([hidden])) .mb-harbor { display:none }
+#stage:has(.mb-harbor:not([hidden]) [data-action=pause]:not([hidden])) .nc-keys { display:none }
 .mb-harbor aside { margin-top:6px; pointer-events:none; font-size:12px }
 .mb-harbor [data-action=board] b { display:inline-block; margin-right:7px; line-height:1; font-size:16px }
 .mb-harbor aside+aside { color:#ffe194 }
