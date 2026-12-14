@@ -161,7 +161,8 @@ function gallery(m,width,y,reach,lodge) {
   for(let i=1;i<count;i++) {
     const x=(i/count-.5)*width;
     box('wood',tint,x,y+.49,reach,.095,.87,.08);
-    if(lodge) {
+    // Group the pierced balusters above the two braces and doorway.
+    if(lodge&&(i<=2||i>=count-2||Math.abs(i-count/2)<=1)) {
       const nick=Math.cos(x*7.3+m.seed),q=.107+.0041*nick;
       m.slab('wood',.864+.131*nick,[[x-q,y+.65],[x+.004*nick,y+.37],[x+q,y+.65],[x,y+.79]],reach+.015,.085);
     }

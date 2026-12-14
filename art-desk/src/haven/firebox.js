@@ -118,7 +118,7 @@ export function lightFirebox(T,root) {
   const bark=root.getObjectByName('lodge-wood');
   bark.material.userData.coals=embers(positionLocal,T.TSL.normalLocal,T.TSL.attribute('scorch','float'),clock,power);
   const integral=wgslFn(`
-    fn hearthLight(entry:vec3<f32>,eye:vec3<f32>,phase:f32,blue:f32,power:f32,solid:f32) -> vec4<f32> {
+    fn hearthLight(entry:vec3<f32>,eye:vec3<f32>,phase:f32,blue:f32,power:f32,solid:f32,pixel:vec2<f32>) -> vec4<f32> {
       if(blue<.5 || entry.x<0.){return vec4f(1.,1.,1.,0.);}
       let d=normalize(entry-eye);
       let origin=entry-vec3f(3.09,.702,1.135);
@@ -128,10 +128,13 @@ export function lightFirebox(T,root) {
       let bounds=max(.0,min(exit.x,min(exit.y,exit.z)));
       let far=select(bounds,min(bounds,solid),solid>=0.);
       let dt=far/40.;
+      // Stratify the entry phase over the pixel grid. Hold it fixed
+      // in time to avoid a moving moiré pattern on a drifting flame.
+      let jitter=fract(52.982*fract(dot(floor(pixel),vec2f(.06711056,.00583715))));
       var rgb=vec3f(0.);
       var throughput=1.;
       for(var j=0; j<40; j++){
-        let p=origin+d*((f32(j)+.5)*dt);
+        let p=origin+d*((f32(j)+.05+.9*jitter)*dt);
         let h=p.y+.288;
         // The solid depth is the actual split, including its bark and
         // splintered ends. For probes without opaque depth keep a
@@ -146,45 +149,52 @@ export function lightFirebox(T,root) {
           if((t>.04 && t<.96 && min(d2.x,min(d2.y,d2.z))<.0032) ||
             (uLog>.07 && uLog<.93 && dot(side,side)<.0016)){break;}
         }
-        let fuel=1.-smoothstep(.31,.51,abs(p.z));
-        let r=vec3f(p.x*12.,h*6.7-phase*3.41,p.z*11.6);
-        let roll=hearthNoise(r*.62+vec3f(0.,phase*1.6,0.));
-        let u=r+vec3f(roll,roll*.3,roll*1.7)*(.46+1.7*h);
-        let plume=hearthNoise(u);
-        let curl=hearthNoise(u*2.43+vec3f(phase*.35,-phase,0.));
-        let edge=hearthNoise(u*5.4-vec3f(0.,phase,0.));
-        let stream=sin(p.z*32.+roll*6.+plume*3.);
-        let holes=hearthNoise(u*3.7+vec3f(5.,phase*.57,.7));
-        let curtain=hearthNoise(u*1.37+vec3f(.7,phase*.33,2.9));
-        // Combustion starts in the air channels between the three splits.
-        // There is no luminous layer across the front of the nearest log.
-        let rise=smoothstep(.017,.293,h);
-        let drift=roll*(.037+.168*rise)+stream*.027;
-        let channel=min(abs(p.x+.012),abs(p.x-.145));
-        let spread=mix(channel,abs(p.x-.043+drift),rise);
-        let core=1.-smoothstep(.004,.083+.079*rise,spread);
-        let turbulence=.076*stream+.56*plume+.31*roll+.26*curl+.122*edge;
-        let height=1.22*max(h,0.)/sqrt(power)+.28*abs(p.z);
-        let body=.39*core+.31*fuel+turbulence-height-1.32*spread-.39+.29*(power-1.);
-        // The reaction front is brightest along a thin band where
-        // draught mixes fuel vapour with air. In its wake, soot gives
-        // a softer orange core that breaks up well before the tip.
-        let front=body+(.058+.13*rise)*edge-.037*curl+.131*curtain;
-        let sheet=1.-smoothstep(.008,.123,abs(front+.029));
-        let licks=smoothstep(-.081,.19,plume+.78*curtain+.29*holes+.068);
-        let flares=(sheet*.81+.43*smoothstep(-.016,.084,front))*mix(.33,1.,licks);
-        let intake=smoothstep(-.126,-.032,h+.03*roll+.038*plume);
-        let cinders=smoothstep(-.45,.35,plume+curl*.63+sin(p.z*49.+p.x*31.)*.76);
-        let gate=fuel*intake*mix(.079+.67*cinders,1.,smoothstep(-.068,.059,h))*(1.-smoothstep(.55,.68,h))*
-          smoothstep(-.041,.007-.038*rise,p.x)*(1.-smoothstep(.178,.24,p.x));
-        let heat=smoothstep(.00,.58,front+.143-.28*h+.13*sheet);
-        let fire=mix(vec3f(1.42,.122,.005),vec3f(9.14,3.78,.637),heat);
-        let ash=vec3f(.41,.031,.002)*cinders*smoothstep(.04,.17,-h+plume*.103+.038)
+        // The gas rises in two opposed draughts from the gaps between
+        // billets. Accelerating advection stretches the top of a curl
+        // without tying its root to a sideways sweep of the chimney.
+        let rise=smoothstep(.01,.36,h);
+        let age=sqrt(.1+max(h,-.084))-.316;
+        let buoy=age-.94*phase;
+        let flow=vec3f(6.7*p.x,5.9*buoy,7.3*p.z);
+        let roll=hearthNoise(flow+vec3f(.61,phase*1.47,4.73));
+        let shear=hearthNoise(flow.zyx*1.32+vec3f(.71,.68*phase,.59));
+        let x=p.x+(.017+.144*rise)*shear;
+        let z=p.z+.018*shear+(.024+.206*rise)*roll;
+        let fade=1.-smoothstep(.31,.489,abs(p.z));
+        let stream=vec3f(x*10.,buoy*6.9,z*12.3);
+        let tuft=hearthNoise(stream+vec3f(3.52,phase*.97,.75));
+        let curl=hearthNoise(stream*2.37+vec3f(tuft*.82,phase*1.86,.5*roll));
+        let edge=hearthNoise(stream*5.1+vec3f(curl*.47,phase*5.3,tuft*.4));
+        let spread=.019+.004*rise;
+        let dx=abs(vec2f(x+.011-.026*rise,x-.143+.044*rise)+(.018*tuft+.013*curl));
+        let core=1.-smoothstep(.003,spread*1.76,min(dx.x,dx.y));
+        let side=select(3.1,.0,dx.x<dx.y);
+        let gaps=sin(z*23.+roll*3.31+side+tuft*1.45);
+        let draft=.071*gaps+.072*roll+.116*shear;
+        let mixdown=tuft*.247+curl*.128+edge*.054;
+        let heat=.002+.176*core+1.31*draft+1.36*mixdown-.695*max(0.,h)/sqrt(power)
+          -.173*abs(p.z)+.105*(power-1.);
+        let body=heat-1.71*min(dx.x,dx.y);
+        // Separate the narrow reaction zone from the hot luminous soot.
+        // A cool, optically thin base gives way to a golden mantle and
+        // then dark orange filaments. Density is not a proxy for hue.
+        let ribbon=1.-smoothstep(.002,.064,abs(body-.036));
+        let soot=smoothstep(-.008,.105,body)*(1.-smoothstep(.079,.244,body));
+        let air=smoothstep(-.127,-.045,h+tuft*.038+.031*roll);
+        let cinders=smoothstep(-.5,.32,tuft+curl*.73+sin(z*48.+x*31.)*.77);
+        let gate=fade*air*mix(.056+.67*cinders,1.,smoothstep(-.076,.067,h))*
+          (1.-smoothstep(.54,.678,h))*smoothstep(-.047,-.024,p.x)*(1.-smoothstep(.188,.239,p.x));
+        let base=1.-smoothstep(.011,.13,h+mixdown*.55);
+        let flicker=smoothstep(-.19,.22,tuft+.29*edge+.33*shear-.127*roll);
+        let hot=smoothstep(.022,.234,heat+.038*ribbon+.043*curl-.097*h);
+        let amber=vec3f(1.57,.13,.003)+vec3f(13.2,6.24,.54)*hot;
+        let blueCore=vec3f(.24,.41,1.23)*ribbon*base*(.25+.23*cinders);
+        let ash=vec3f(.48,.039,.003)*cinders*smoothstep(.048,.142,-h+tuft*.09+.039)
           *smoothstep(-.197,-.135,h);
-        let opacity=1.-exp(-dt*gate*flares*26.7);
-        rgb+=throughput*(opacity*fire+dt*(ash*core*fuel*5.2+
-          vec3f(.22,.019,.004)*smoothstep(-.12,.09,body)*gate));
-        throughput*=1.-opacity*.927;
+        let opacity=1.-exp(-dt*gate*soot*8.13);
+        let flame=amber*(soot*.52+ribbon*(.09+.26*flicker))*(1.-.53*base);
+        rgb+=throughput*dt*(gate*(flame+blueCore)*22.46+ash*core*fade*6.);
+        throughput*=1.-opacity;
       }
       return vec4f(rgb*power,1.-throughput);
     }
@@ -203,7 +213,7 @@ export function lightFirebox(T,root) {
   // The ray already accumulated emission front to back. Only the unabsorbed
   // fraction of the fireback reaches the eye. Sparks and candles emit
   // without extinguishing the brick behind them in the same draw.
-  const gas=integral(positionLocal,eye,clock,vertexColor().b,power,solid);
+  const gas=integral(positionLocal,eye,clock,vertexColor().b,power,solid,T.TSL.viewportCoordinate.xy);
   mesh.material.blending=T.CustomBlending;
   mesh.material.blendSrc=T.OneFactor;
   mesh.material.blendDst=T.OneMinusSrcAlphaFactor;

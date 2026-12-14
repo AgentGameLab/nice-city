@@ -78,6 +78,21 @@ test('one near diffuser can reuse fine wire triangles without overspending any L
     assert.ok(tris<=budget.trianglesByLevel[level]);
     assert.ok(group.userData.proxy.containsBox(new T.Box3().setFromObject(group,true)));
     if(level===0){
+      const caps=group.children.find(m=>m.material.color.getHexString()==='335e54');
+      const {uv,position}=caps.geometry.attributes;
+      assert.ok(uv.array.every(Number.isFinite));
+      // Bound chord error at the visible foot and chimney. Ignore the
+      // centre of the fan and the repeated UV vertex at the seam.
+      for(const [y,r] of [[0,.153],[.511,.04]]){
+        const angles=new Set();
+        for(let i=0;i<position.count;i++){
+          if(Math.abs(position.getY(i)-y)>.00001)continue;
+          const x=position.getX(i),z=position.getZ(i);
+          if(Math.hypot(x,z)<r*.99)continue;
+          angles.add(Math.round(Math.atan2(x,z)*10000));
+        }
+        assert.ok(angles.size>0 && r*(1-Math.cos(Math.PI/angles.size))<.003);
+      }
       const mantle=group.children.find(m=>m.material.userData.wickIntensity);
       const y=new Set(Array.from(mantle.geometry.attributes.position.array).filter((_,i)=>i%3===1));
       assert.ok(y.size>params.pack.parts.find(p=>params.pack.materials[p.slot].finish==='wick').points.length);

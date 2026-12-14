@@ -16,6 +16,52 @@ export function wrapLength(slot,perimeter) {
   return width*Math.max(1,Math.round(perimeter/width));
 }
 
+// One uncoloured relief for pressed metal. The rolled bead and the
+// narrower crimp at the throat follow the cross section of each workpiece.
+// Pack relief / polish / exposed metal together. Keep pigment, nominal
+// roughness and metal fraction under the control of the author.
+const enamelPress=new WeakMap();
+export function pressedEnamel(T){
+  if(enamelPress.has(T))return enamelPress.get(T);
+  const w=512,h=256,rgba=new Uint8ClampedArray(w*h*4);
+  let seed=131;
+  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  const lattice=Float32Array.from({length:128*128},()=>random()-.5);
+  const field=(x,y)=>{
+    const i=Math.floor(x),j=Math.floor(y),s=x-i,t=y-j;
+    const a=s*s*(3-2*s),b=t*t*(3-2*t);
+    const p=i&127,q=(i+1)&127,r=(j&127)<<7,u=((j+1)&127)<<7;
+    return ((1-a)*lattice[p+r]+a*lattice[q+r])*(1-b)+((1-a)*lattice[p+u]+a*lattice[q+u])*b;
+  };
+  for(let j=0;j<h;j++){
+    const v=(j+.5)/h;
+    const band=(y,d)=>Math.exp(-(((v-y)/d)**2));
+    const roll=band(.152,.019)+.61*band(.739,.015)+.38*band(.784,.009);
+    const seam=band(.187,.009)+.73*band(.122,.009)+.72*band(.713,.008)+.62*band(.759,.008);
+    const shoulder=band(.229,.032)+band(.076,.033)+band(.87,.021);
+    const line=random()-.5;
+    for(let i=0;i<w;i++){
+      const u=i/w,k=4*(j*w+i);
+      const a=field(u*8,5*v),b=field(32*u,13*v),c=field(128*u,45*v),dust=random()-.5;
+      const grime=Math.min(1,Math.max(0,.13+a+.61*b+.53*c+.26*dust+.53*seam));
+      const chips=Math.max(0,Math.min(1,5*(c+.55*b+.39*dust+.49*shoulder+.34*roll-.62)));
+      const pits=dust>.465&&grime>.27?1:0;
+      const buff=Math.max(0,.29+.65*b-.64*grime+.47*shoulder+.27*roll);
+      rgba[k]=199+52*roll-113*seam-47*grime-93*chips-61*pits+9*line+14*dust+19*c;
+      rgba[k+1]=239-87*buff+61*grime-83*chips+14*line+24*dust;
+      rgba[k+2]=238+23*buff-169*grime-83*pits+55*chips;
+      rgba[k+3]=255;
+    }
+  }
+  const t=new T.DataTexture(new Uint8Array(rgba.buffer),w,h);
+  t.wrapS=T.RepeatWrapping;
+  t.generateMipmaps=true;
+  t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;
+  t.needsUpdate=true;
+  enamelPress.set(T,t);
+  return t;
+}
+
 // The alloy is manufactured once per Three instance. Share both maps
 // between the quayside fixtures and lacquered workshop metal.
 const finishes=new WeakMap();

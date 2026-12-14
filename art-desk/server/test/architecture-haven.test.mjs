@@ -82,6 +82,17 @@ test('street shops flank the gabled workshop with different roof silhouettes',()
   assert.ok(inn.width>inn.depth*2 && inn.height>market.height+1.5);
 });
 
+test('brackets are bedded into both entrance piers below the arms',()=>{
+  const lodge=build('lodge');
+  const brass=lodge.getObjectByName('lodge-brass');
+  brass.material.side=T.DoubleSide;
+  for(const x of [-1.83,1.83]){
+    const ray=new T.Raycaster(new T.Vector3(x,3.18,3.69),new T.Vector3(0,0,1),0,.2);
+    const hits=ray.intersectObject(brass);
+    assert.ok(hits.length>=2 && hits[0].point.z<3.82 && hits.at(-1).point.z>3.84);
+  }
+});
+
 test('front opening, view to the water and floor agree with the collision envelope',()=>{
   const g=build('lodge');
   function cast(p,d,limit) {

@@ -1129,7 +1129,12 @@ export function furnishWorkshop(m) {
     box('wood',.71,sign*3.716,.154,0,.133,.19,6.93,.014);
     box('wood',.74,sign*1.44,1.56,3.476,.231,3.104,.19,.02);
     const drop=sign>0?.089:0,depth=sign>0?4.34:4.28;
-    beam('brass','#564331',[1.83*sign,3.32,3.84],[1.83*sign,3.32,depth+.037],.052);
+    // The back plate beds into the timber above the spring line.
+    const x=1.83*sign;
+    box('brass','#49382d',x,3.183,3.839,.124,.49,.058);
+    for(const y of [2.993,3.383])box('brass','#a98755',x,y,3.874,.036,.036,.026);
+    beam('brass','#564331',[x,3.32,3.84],[x,3.32,depth+.037],.052);
+    beam('brass','#624b36',[x,3.05,3.849],[x,3.315,depth-.08],.041);
     beam('brass','#55402e',[1.83*sign,3.32,depth],[1.83*sign,2.902-drop,depth],.03);
     lantern(m,sign*1.83,2.55-drop,depth,sign>0?3.27:4.5);
   }

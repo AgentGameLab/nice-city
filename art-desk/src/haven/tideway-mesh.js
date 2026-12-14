@@ -427,7 +427,7 @@ function fruitTray(m,x,kind,bay) {
     ['#93a33b','#db9639','#9dab4e','#d3c15a'],
     ['#c35423','#be3e21','#9d2720','#dfa641'],
   ][kind];
-  const missing=[[2,6,10,11],[0,1,3,4,5,8,9,10],[0,1,4,5,7,9,11],[1,4,5,7,8,9,11],[1,3,4,6,7,8,10,11],[0,1,4,5,6,8]];
+  const missing=[[2,6,10,11],[0,1,3,4,5,8,9,10],[0,1,4,7,9,11],[1,4,7,8,9,11],[1,3,4,6,7,8,10,11],[0,1,4,5,6,8]];
   const gaps=missing[kind+(bay>0?3:0)];
   for(const side of BOTH) {
     box('wood',.89,x,2.314,-.51+.268*side,.915,.1,.036,.006,.69);
@@ -440,24 +440,13 @@ function fruitTray(m,x,kind,bay) {
     const row=Math.floor(i/4),u=x+(i%4-1.5)*.184+(row%2-.5)*.043+.019*a;
     const z=-.51+(row-1)*.164+.022*b, r=.065+.011*b;
     const h=r*(kind===1?2.418+.245*a:1.792+.191*a);
-    const fallen=kind===1 && bay<0 && i===7; // The adjacent cell is empty.
+    // The neck points left across the empty second cell in the back
+    // row. The two front rows need room for their upright neighbours.
+    const fallen=kind===1 && bay<0 && i===2;
     const foot=produce(m,u,z,r,h,kind,peel[(i+row+kind)%4],a+b*3.68,(i+kind)%3===1,2.2835,fallen);
-    fruit[i]={u,z,r,h,foot};
+    fruit[i]={r,foot};
   }
   trayBoard(m,x,fruit);
-  if(kind!==1){
-    // Nest the upper fruit between three neighbours. Its height comes
-    // from the individual supporting radii, not an arbitrary row offset.
-    const cluster=[2,3,6].map(i=>fruit[i]).filter(Boolean);
-    if(cluster.length===3){
-      const u=cluster.reduce((s,q)=>s+q.u,0)/3,z=cluster.reduce((s,q)=>s+q.z,0)/3,r=.073;
-      const height=Math.max(...fruit.filter(Boolean).map(q=>{
-        const d=(q.r+r)**2-(q.u-u)**2-(q.z-z)**2;
-        return d>0?q.h*.5+Math.sqrt(d)-r:0;
-      }));
-      produce(m,u,z,r,.138,kind,peel[2],1.037,true,2.2835+height);
-    }
-  }
 }
 
 function arcade(m) {

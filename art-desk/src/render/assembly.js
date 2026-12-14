@@ -1,4 +1,4 @@
-import { burnishedMetal, scanned } from '../haven/surfaces.js';
+import { burnishedMetal, pressedEnamel, scanned } from '../haven/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
@@ -9,6 +9,7 @@ function rollMetal(T,points,sides,returned) {
   const last=points.length-1, radius=Math.max(...points.map(p=>p.x));
   if(!radius||points.length<3||points.slice(1,-1).some(p=>!p.x))return;
   const seated=i=>returned&&(i===0||i===last);
+  const capped=(points[0].x===0)!==(points[last].x===0);
   const n=points.map((p,i)=>p.x?Math.min(seated(i)?8:6,sides):0);
   const cost=i=>!i||i===last?1:2;
   let left=n.reduce((total,k,i)=>total+cost(i)*(k?sides-k:0),0);
@@ -20,8 +21,9 @@ function rollMetal(T,points,sides,returned) {
       // On an inturned lip the two ends are seated under other parts.
       // Spend the available perimeter samples on the outer shoulder.
       const radial=points[i].x/radius;
-      const under=i===1&&!points[0].x&&points[0].y===points[i].y;
-      const error=radial**4*delta*(seated(i)?.068:under?.24:1);
+      // A closed bottom and a narrow crown both contribute to the
+      // silhouette. Keep the radial falloff for the hidden lip only.
+      const error=(capped?Math.max(.18,radial**4):radial**4)*delta*(seated(i)?.068:1);
       if(error>score){score=error;winner=i}
     }
     if(!score)break;
@@ -189,7 +191,13 @@ function openDiffuser(part){
 // A fine carrying bow can trade redundant samples for the hardware it
 // supports. Remove only isolated samples on a monotone segment, never a
 // grip extremum or a bend farther than the allowed fraction of a wire radius.
-function wirePath({points,radius},tolerance) {
+function wirePath({points,radius},tolerance,limitBends=false) {
+  const gentle=(a,b,c)=>{
+    if(!a||!c)return true;
+    const u=b.map((x,j)=>x-a[j]),v=c.map((x,j)=>x-b[j]);
+    const length=Math.hypot(...u)*Math.hypot(...v);
+    return length>0 && u.reduce((dot,x,j)=>dot+x*v[j],0)>=.9863*length;
+  };
   if(points.length<9)return points;
   const path=[points[0]];
   for(let i=1;i<points.length-1;i++){
@@ -199,7 +207,8 @@ function wirePath({points,radius},tolerance) {
       const span=d.reduce((s,x)=>s+x*x,0);
       if(span){
         const t=d.reduce((s,x,j)=>s+x*(p[j]-a[j]),0)/span;
-        if(d.reduce((s,x,j)=>s+(a[j]+t*x-p[j])**2,0)<(tolerance*radius)**2)continue;
+        const close=d.reduce((s,x,j)=>s+(a[j]+t*x-p[j])**2,0)<(tolerance*radius)**2;
+        if(close&&(!limitBends||gentle(path.at(-2),a,b)&&gentle(a,b,points[i+2])))continue;
       }
     }
     path.push(p);
@@ -287,7 +296,9 @@ function refineWicks(pack){
     // surfaces. Only spend the remainder on a smoother carrying bow.
     for(const [p,item] of chosen){
       if(!item.path||item.path.length===p.points.length)continue;
-      const path=wirePath(p,.045);
+      // Spend samples on the shoulders rather than the straight legs.
+      // Test both new junctions against a 9.5 degree turn limit.
+      const path=wirePath(p,.21,true);
       const cost=2*item.sides*(path.length-item.path.length)*p.copies.length;
       if(cost>credit)continue;
       item.path=path;
@@ -300,10 +311,13 @@ function refineWicks(pack){
       item.sides=6;
       credit-=cost;
     }
-    for(const p of collars){
+    // Cap edges are exposed all the way round. The return surface
+    // underneath has already been paid for at its authored resolution.
+    for(let i=0;i<2;i++)for(const p of collars){
       const item=chosen.get(p);
-      if(!item?.returnRadius)continue;
-      while(item.sides<16&&credit>=item.price){credit-=item.price;item.sides++}
+      if(item?.open!==1||item.price>credit||item.sides>=28)continue;
+      item.sides++;
+      credit-=item.price;
     }
   }
   for(let i=0;i<28;i++){
@@ -363,6 +377,33 @@ function refineGlaze(pack){
   return chosen;
 }
 
+// Flared, capped metal only. Put the widest turn at the shoulder of
+// the die at every LOD, including when the capped end faces down.
+function pressedSlot(pack,slot){
+  const m=pack.materials[slot];
+  return !m.finish&&m.clearcoat>0&&m.metalness>=.55&&pack.parts.every(p=>{
+    if(p.slot!==slot)return true;
+    if(p.form!=='lathe'||p.points.length<5)return false;
+    const first=p.points[0][0],last=p.points.at(-1)[0];
+    const rim=Math.max(...p.points.map(x=>x[0]));
+    return (first===0)!==(last===0)&&Math.max(first,last)<.86*rim;
+  });
+}
+
+function centrePress(geometry,part){
+  const uv=geometry.attributes.uv;
+  const radii=part.points.map(p=>p[0]);
+  const peak=radii.indexOf(Math.max(...radii)),last=radii.length-1;
+  const start=radii[peak-1]>.92*radii[peak]?peak-1:peak;
+  const end=radii[peak+1]>.92*radii[peak]?peak+1:peak;
+  for(let i=0;i<uv.count;i++){
+    const j=uv.getY(i)*last;
+    const v=j<=start ? .077*j/start :
+      j<end ? .077+.155*(j-start)/(end-start) : .232+.768*(j-end)/(last-end);
+    uv.setXY(i,uv.getX(i)+(radii[0]===0 ? .31 : 0),v);
+  }
+}
+
 // Static instances share one draw per material even across different surface types.
 export function bakeLevel(T, pack, level) {
   const groups = new Map();
@@ -371,6 +412,7 @@ export function bakeLevel(T, pack, level) {
     let list = groups.get(part.slot);
     if (!list) groups.set(part.slot, list = []);
     const template = surface(T, part, level, pack.materials[part.slot].finish,refinement);
+    if(pressedSlot(pack,part.slot))centrePress(template,part);
     for (const copy of part.copies) {
       const scale = copy.scale ?? 1;
       const instance=template.clone();
@@ -398,6 +440,10 @@ export function bakeLevel(T, pack, level) {
       ...lip,[width*.636,-.193],[width*.43,-.093]];
     const points=shape.map(([r,h])=>new T.Vector2(r,h*span.y));
     const burner=detail.rolled?rollMetal(T,points,8,false):new T.LatheGeometry(points,6);
+    if(pressedSlot(pack,detail.burner)){
+      const uv=burner.attributes.uv;
+      for(let i=0;i<uv.count;i++)uv.setY(i,.33+.32*uv.getY(i));
+    }
     burner.translate(center.x+offsetX,center.y,center.z+offsetZ);
     groups.get(detail.burner).push(burner);
   }
@@ -580,8 +626,12 @@ export function buildAssembly(params, T) {
     // relief of the shared alloy. Base pigment, polish and metal fraction
     // stay authored, independent of any light in this assembly.
     if(!m.finish && m.clearcoat>0 && m.metalness>=.55){
-      const {bumpMap}=burnishedMetal(T);
-      Object.assign(material,{bumpMap,bumpScale:.63,
+      const pressed=pressedSlot(pack,slot);
+      const bumpMap=pressed?pressedEnamel(T):burnishedMetal(T).bumpMap;
+      if(pressed)Object.assign(material,{
+        roughnessMap:bumpMap,metalnessMap:bumpMap,aoMap:bumpMap,aoMapIntensity:.83,
+      });
+      Object.assign(material,{bumpMap,bumpScale:pressed?1.65:.63,
         clearcoatRoughnessMap:bumpMap,clearcoatRoughness:.38});
     }
     if(m.finish==='wick' && m.emit>0){
