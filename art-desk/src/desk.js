@@ -279,8 +279,9 @@ renderer.setAnimationLoop(() => {
 
 // Deterministic local camera advance for creators recording a sequence. Use the
 // same scene, simulations and passes. No player movement, play credit or edits.
-function exposeFrame(pos, target, fov, dt, fStop=0) {
+function exposeFrame(pos, target, fov, dt, fStop=0, roll=0) {
   if (![pos,target].every(v => Array.isArray(v) && v.length===3 && v.every(Number.isFinite)) ||
+      !Number.isFinite(roll) || Math.abs(roll)>.5 ||
       !Number.isFinite(fov) || !Number.isFinite(dt) || dt<0 || dt>.1 || fov<12 || fov>110)
     throw new RangeError('Invalid lens or time step');
   savedLens ??= {p:camera.position.clone(), t:orbit.target.clone(), fov:camera.fov};
@@ -290,6 +291,7 @@ function exposeFrame(pos, target, fov, dt, fStop=0) {
   camera.fov=fov;
   pipeline.setLens(camera.position.distanceTo(orbit.target),fStop);
   camera.lookAt(orbit.target);
+  if(roll)camera.rotateZ(roll);
   camera.updateProjectionMatrix();
   drawWorld(dt);
 }
@@ -312,10 +314,13 @@ function drawWorld(dt) {
   const near = Math.min(Math.max(camDist / 400, 0.05), 2), far = Math.max(camDist * 20, 4000);
   if (Math.abs(camera.near - near) > near * 0.1 || camera.far !== far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
   env.tick(dt, camera.position, orbit.target); // 天穹跟镜头、GPU 降水、雾随距离放宽
-  basin?.tick(runtime.elapsed, !!savedLens, bayVisit?.visuals(runtime.elapsed) ?? machines?.signals);
+  // Sample the actuators, move each craft and instrument once, then
+  // light the resulting surfaces and cast their ripples at the same time.
+  basin?.react(runtime.elapsed+dt, bayVisit?.visuals(runtime.elapsed+dt) ?? machines?.signals);
   if (!basin) env.follow(orbit.target, camDist);
   if (marker.visible) marker.scale.setScalar(Math.max(1, camera.position.distanceTo(marker.position) / 25)); // 远看也看得见落点
   runtime.tick(dt, camera);
+  basin?.tick(runtime.elapsed, !!savedLens);
   life?.tick();
   if (contacts) contacts.update(camera, playMode?.getMode() === 'walk' ? playMode.getHumanAvatar() : null);
   lightPool.trackMobile();

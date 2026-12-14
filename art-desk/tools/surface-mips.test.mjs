@@ -29,6 +29,7 @@ test('every scanned diffuse has a bounded local mip and shares one set of full t
     },
   };
   try {
+    const heights=expected.filter(name=>inventory.assets.some(a=>a.file===name+'-height.jpg'));
     for(const name of expected){
       const [size,,,,rough,,,b64] = surfaceMips[name];
       assert.ok([32,64].includes(size));
@@ -37,6 +38,10 @@ test('every scanned diffuse has a bounded local mip and shares one set of full t
       textures.set(name+'-diff.jpg',tiles.map);
       textures.set(name+'-nor_gl.jpg',tiles.normalMap);
       textures.set(name+'-rough.jpg',tiles.roughnessMap);
+      if(heights.includes(name)){
+        textures.set(name+'-height.jpg',tiles.heightMap);
+        assert.deepEqual([...tiles.heightMap.image.pixels],[128,128,128,255]);
+      }
       assert.equal(scanned(T,name),tiles);
       assert.equal(tiles.map.image.width,size);
       assert.equal(tiles.map.colorSpace,T.SRGBColorSpace);
@@ -50,7 +55,8 @@ test('every scanned diffuse has a bounded local mip and shares one set of full t
     assert.equal(pending.length,2*expected.length);
     assert.ok(pending.slice(expected.length).every(({url})=>url.endsWith('-nor_gl.jpg')));
     await Promise.resolve();
-    assert.equal(pending.length,3*expected.length);
+    assert.equal(pending.length,3*expected.length+heights.length);
+    assert.ok(pending.slice(2*expected.length).every(({url})=>/-(rough|height)\.jpg$/.test(url)));
     assert.equal(new Set(pending.map(p=>p.url)).size,pending.length);
     for(const {url,done} of pending){
       const texture=textures.get(url.split('/').pop());

@@ -1,3 +1,5 @@
+import { localLamps } from './lamplight.js';
+import { shelter } from './skylight.js';
 import { HAVEN_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 import { buildArchitecture } from './architecture.js';
 import { buildBotany } from './botany.js';
@@ -20,12 +22,16 @@ export function buildHaven(T,p) {
   if(!h || !Object.hasOwn(builders,h.kind)) throw Error('Unknown haven component');
   const shape=HAVEN_CAPABILITIES.components[h.kind].size;
   const g=builders[h.kind](T,h,createSurface(T));
+  if(h.kind==='lodge'||h.kind==='house'||h.kind==='tideway')
+    shelter(T,g,shape,h.kind==='lodge'?8:h.kind==='house'?4:3);
+  if(['lodge','house','spire','bridge','tideway'].includes(h.kind))localLamps(T,g);
   const root=new T.Group();
   root.scale.set(...shape.map((v,i)=>p.size[i]/v));
   root.add(g);
   let elapsed=0;
   const animation=g.userData.havenTick;
-  if(animation)root.userData.tick=dt=>animation(elapsed+=dt);
+  if(h.kind==='boat')root.userData.tick=dt=>animation(elapsed+=dt,true);
+  else if(animation)root.userData.tick=dt=>animation(elapsed+=dt);
   const data=root.userData;
   data.lights=g.userData.lights||[];
   data.haven=h.kind;

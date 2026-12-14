@@ -27,6 +27,32 @@ test('public tideway and tide signals are bounded, only beacons reference a work
   assert.equal(normalizeReaction({type:'reaction',when:'tide_default'}),null);
 });
 
+test('both haulage lines start at the moving drum and return at their own landing',()=>{
+  const root=build(),{passage}=root.userData;
+  const {geometry}=root.getObjectByName('skiff-haulage');
+  const p=geometry.attributes.position,indices=geometry.index.array;
+  const point=i=>new T.Vector3().fromBufferAttribute(p,i);
+  for(const level of [1.45,2.44,3.3,3.8]){
+    passage.setLevel(level);
+    for(const z of [-berth(level),0,berth(level)]){
+      passage.move(z,1.32,false,1.2);
+      const drum=new T.Vector3(.55,.5085,0).applyMatrix4(passage.boat.matrix);
+      for(const side of [-1,1]){
+        const first=side<0?0:p.count/2;
+        assert.ok(point(first).distanceTo(drum)<.017);
+        const tail=point(first+p.count/2-1);
+        assert.ok(Math.abs(tail.z-side*6.246)<.07 && tail.y<3.5 && tail.y>3.3);
+      }
+      // With a span below 13 m, no single cable facet should cross
+      // a whole berth, even when the boat is at the opposite end.
+      for(let j=0;j<indices.length;j+=3){
+        const a=point(indices[j]);
+        assert.ok(a.distanceTo(point(indices[j+1]))<1.5 && a.distanceTo(point(indices[j+2]))<1.5);
+      }
+    }
+  }
+});
+
 test('a full parcel crossing fits its reserve, including boat and shutter batches',t=>{
   for(const seed of [0,113,999]){
     const root=build(seed),{passage}=root.userData;
@@ -137,7 +163,7 @@ function setup(yaw=0){
 
 test('a rider can pause, land at either bank, ride back and use high ground',()=>{
   for(const yaw of [0,Math.PI/2]){
-    const {f,player,localPoint}=setup(yaw);
+    const {f,player,localPoint,runtime}=setup(yaw);
     assert.ok(f.status().available && f.board());
     assert.equal(f.board(),false);
     f.tick(1);
@@ -149,8 +175,19 @@ test('a rider can pause, land at either bank, ride back and use high ground',()=
     f.pause();
     f.tick(20);
     assert.ok(f.status().paused);
-    // The seat is slightly above the roll axis and follows the moving hull.
-    close(player.z,8,.001);close(player.x,24,.001);
+    // Locate the actual top of the centre board independently of its
+    // authored height. Test in hull space so roll cannot mask a bad seat.
+    const boat=runtime.nodes.get('street').content.userData.passage.boat;
+    boat.updateWorldMatrix(true,true);
+    const local=boat.worldToLocal(new T.Vector3().copy(player));
+    close(local.x,0);close(local.z,0);
+    const ray=new T.Raycaster(boat.localToWorld(new T.Vector3(0,1,0)),
+      new T.Vector3(0,-1,0).transformDirection(boat.matrixWorld));
+    const hit=ray.intersectObject(boat)[0];
+    assert.ok(hit);
+    close(local.y,boat.worldToLocal(hit.point).y);
+    close(boat.getWorldPosition(new T.Vector3()).z,8,.001);
+    close(boat.getWorldPosition(new T.Vector3()).x,24,.001);
     close(f.status().progress,.5);
     f.pause();f.tick(4);
     assert.equal(f.status().aboard,false);

@@ -208,7 +208,8 @@ test('nc-haven/1 · reject forged recipes, size and scale tricks, portable copie
   const second = await commit([add(havenNode('lodge','next'))]);
   const over = await commit([add(havenNode('grove'))],agent,world,422);
   assert.equal(over.error.code,'PARCEL_HAVEN_TRIANGLE_LIMIT_EXCEEDED');
-  assert.equal(over.error.details.actual,123000);
+  const {relic,lodge,grove}=HAVEN_CAPABILITIES.components;
+  assert.equal(over.error.details.actual,relic.triangles+2*lodge.triangles+grove.triangles);
   assert.equal((await commit([patch('lodge',{params:{size:[1,1,1]}})],agent,world,422)).error.code,'HAVEN_SIZE');
   assert.equal((await loadWorldHead(world,visitor)).publishedRev,second.publishedRev);
   await commit([add(havenNode('grove')), {op:'remove',id:'next'}]);

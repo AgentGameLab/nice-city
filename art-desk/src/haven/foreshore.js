@@ -22,7 +22,6 @@ export function dressQuay(T, m, h, surface) {
   const V = (x, y, z) => new T.Vector3(x, y, z);
   const C = hex => new T.Color(hex);
   const vec = v => [v.x, v.y, v.z];
-  const projection = ([x, y, z]) => [x * 1.48 + z * .73, y * 1.62 - z * 1.13];
 
   function vertex(batch, p, color, u, v, normal) {
     batch.p.push(p.x, p.y, p.z);
@@ -41,18 +40,33 @@ export function dressQuay(T, m, h, surface) {
     const breadth = min(room * .61, height * rand(.22, .55));
     if (breadth < .033) return;
     const span = V(cos(a) * breadth, 0, sin(a) * breadth);
-    const tip = p.clone().add(V(breadth * .39, min(3.96 - p.y, height), breadth * rand(-.37, .37)));
-    const n = V(-sin(a), rand(.83, 1.62), cos(a)).normalize();
+    const lean = rand(-.37,.37);
+    const tip = p.clone().add(V(breadth * .39, min(3.96 - p.y, height), breadth * lean));
+    const n = V(-sin(a), rand(.71, 1.63), cos(a)).normalize();
     const color = C(0x779449).lerp(C(herb ? 0xa9c068 : 0xe5be76), random()).multiplyScalar(rand(.82, 1.28));
     const shade = color.clone().multiplyScalar(.52);
     const u = Math.floor(4 * random()) * .25, v = herb ? .75 : .5;
     const k = vertex(grass, p.clone().sub(span), shade, u, v, n);
     vertex(grass, p.clone().add(span), shade, u + .25, v, n);
-    vertex(grass, tip.clone().add(span), color, u + .25, v + .25, n);
-    vertex(grass, tip.clone().sub(span), color, u, v + .25, n);
-    grass.index.push(k, k + 1, k + 3, k + 3, k + 1, k + 2);
     const flex = min(room * .12, height * .09);
-    grass.flex.push(0, 0, flex, flex);
+    grass.flex.push(0,0);
+    // Salt-stressed broad leaves arc over the parapet. Long sedges stay
+    // erect so the change in profile also reads from the opposite shore.
+    let lower=k;
+    if(herb && breadth>.057) {
+      const elbow=p.clone().lerp(tip,.58).add(V(-.16*breadth,.11*breadth,-.15*breadth));
+      const medium=shade.clone().lerp(color,.57);
+      vertex(grass,elbow.clone().sub(span),medium,u,v+.145,n);
+      vertex(grass,elbow.clone().add(span),medium,u+.25,v+.145,n);
+      grass.index.push(k,k+1,k+2,k+1,k+3,k+2);
+      grass.flex.push(flex*.41,flex*.41);
+      lower+=2;
+    }
+    const normal=n.clone().add(V(.36,.48,lean)).normalize();
+    vertex(grass,tip.clone().sub(span),color,u,v+.25,normal);
+    vertex(grass,tip.clone().add(span),color,u+.25,v+.25,normal);
+    grass.index.push(lower,lower+1,lower+2,lower+1,lower+3,lower+2);
+    grass.flex.push(flex,flex);
   }
 
   function riprap(x, z, rx, rz, height, count, plants) {
@@ -74,11 +88,26 @@ export function dressQuay(T, m, h, surface) {
       const tidemark = point(1, water);
       const shoulder = point(rand(.72, .96), water + .69 * (high - water));
       const lip = point(rand(.42, .71), high);
-      edges.push({ bottom, tidemark, shoulder, lip });
+      const up = tidemark.distanceTo(shoulder);
+      edges.push({ bottom, tidemark, shoulder, lip,
+        levels: [-bottom.distanceTo(tidemark), 0, up, up + shoulder.distanceTo(lip)] });
     }
     const bed = V(x, 0, z);
     const off = rand(0, 5);
+    // Open at the sheltered side, where the block meets the bank.
+    // Measure around the waterline and up each arris so the same grain
+    // continues through the change of surface finish, even on edge-on cuts.
+    const seam = edges.reduce((k,e,i)=>e.tidemark.z < edges[k].tidemark.z ? i : k,0);
     const topUV = ([x, , z]) => [x * 1.46 + off, z * 1.46];
+    const tideV = .77*x - 1.24*z;
+    let run = off;
+    const spans = [];
+    for(let k=0;k<count;k++){
+      const i=(k+seam)%count, a=edges[i].tidemark, b=edges[(i+1)%count].tidemark;
+      const next = run + 1.46*Math.hypot(b.x-a.x,b.z-a.z);
+      spans[i] = [run,next];
+      run = next;
+    }
     for (let j = 0; j < count; j++) {
       const a = edges[j], b = edges[(j + 1) % count];
       const gray = shade.clone().multiplyScalar(rand(.78, 1.03));
@@ -87,15 +116,21 @@ export function dressQuay(T, m, h, surface) {
       const bottom = wet.clone().multiplyScalar(.52);
       const pts = [a.bottom, b.bottom, b.tidemark, a.tidemark, bed];
       const k = rock.p.length / 3;
+      const [left,right] = spans[j];
+      const strip = level => (_,i) => {
+        const far = i === 1 || i === 2;
+        return [far ? right : left, tideV + 1.46*(far ? b : a).levels[level + Number(i>=2)]];
+      };
+      const baseUV = strip(0);
       for (const [i, p] of pts.entries()) {
-        const [u, v] = projection(vec(p));
-        vertex(rock, p, i === 2 || i === 3 ? wet : bottom, u + off, v);
+        const [u, v] = i===4 ? [(left+right)*.5, tideV-1.46*(a.tidemark.y+radiusZ)] : baseUV(p,i);
+        vertex(rock, p, i === 2 || i === 3 ? wet : bottom, u, v);
       }
       rock.index.push(k, k + 1, k + 2, k, k + 2, k + 3, k + 4, k + 1, k);
       m.face('rock', gray.toArray(), [a.tidemark, b.tidemark, b.shoulder, a.shoulder].map(vec),
-        [.38, .42, .75, .81], off);
+        [.38, .42, .75, .81], off, strip(1));
       m.face('rock', lichen.toArray(), [a.shoulder, b.shoulder, b.lip, a.lip].map(vec),
-        [.71, .74, 1, .88], off);
+        [.71, .74, 1, .88], off, strip(2));
       m.face('rock', lichen.toArray(), [vec(cap), vec(a.lip), vec(b.lip)], [1, .87, .91], off, topUV);
       // Trailing herbs wind down the exposed shoulder. Attach at the top
       // seam, follow the facet to its outer edge and let only the ends sway.
@@ -208,9 +243,114 @@ export function dressQuay(T, m, h, surface) {
     }
   }
 
+  // Landings occupy the recessed, inundated wing only. Each tread
+  // bears on the masonry underneath it, with deeper wet stone below.
+  function landing(side) {
+    const x=side*5.76;
+    const blocks=(step,count,width,top,z)=>{
+      const dx=width/count;
+      for(let i=0;i<count;i++){
+        const nick=.5+.5*cos(step*4.91+i*23.737);
+        const u=x+dx*(i+.5-count/2);
+        m.box('grit',.83+.23*nick-.053*step,u,top-.116,z,
+          dx-.006,.225-.007*nick,.308-.011*nick,.017+.013*nick);
+        m.box('stone',.58-.031*step,u,top*.5-.12,z-.031,dx-.004,top-.23,.273);
+      }
+    };
+    for(let i=0;i<8;i++)blocks(i,3+i%2,2.52,3.816-.184*i,5.733+.288*i);
+    for(const sign of [-1,1]) {
+      const u=x+sign*1.48;
+      for(let i=0;i<4;i++){
+        const top=3.97-.358*i,z=5.872+.583*i;
+        m.box('ashlar',.81-i*.098,u,top/2,z,.422,top,.569,.034);
+      }
+      const height=3.72+.135*sign;
+      m.turn('wood',.67,u,0,7.814,[[0,.127],[2.86,.127],[height-.019,.116],[height,.101]],12);
+      for(const y of [height-.429,height-.083])
+        m.turn('brass','#584834',u,y,7.814,[[0,.13],[.061,.128]],12);
+      for(let i=0;i<4;i++)
+        m.turn('wood','#c6a57a',u,height-.36+.043*i,7.814,[[0,.117],[.021,.144],[.042,.118]],10);
+      riprap(x+sign*1.966,6.264,.427,.558,3.399,8,16);
+      riprap(x+sign*1.897,7.246,.448,.491,2.81,8,11);
+    }
+  }
+  // The landing below a working quay is also a place to hang the gear
+  // when the tide recedes. Pegs and top ropes stay below the walkable lip.
+  function fishingGear(side) {
+    const orientation=h.seed===6||h.seed===9?-1:1;
+    const net=h.seed===7 || h.seed===4 || h.seed===9;
+    const center=side*(5.41+.24*sin(h.seed*5.43));
+    const x=t=>center+orientation*(t-.5)*2.649;
+    const z=5.743, oak='#76533d', tar='#352f24', cord='#c0a276';
+    for (const t of [0,1]){
+      const u=x(t), top=3.871-.117*t;
+      m.box('wood',oak,u,2.385,z,.183,2.954-t*.262,.343,.026,.49);
+      for (const v of [2.98,top-.18]){
+        m.box('brass',tar,u,v,z,.196,.102,.366,.012);
+        m.turn('brass','#876449',u,v,5.933,[[-.023,.026],[.023,.026]],7);
+      }
+      for(let i=0;i<3;i++)
+        m.turn('wood',cord,u,top-.346+.044*i,z+.061,[[0,.14],[.021,.152],[.043,.143]],9);
+    }
+    if(net){
+      const n=19, rows=6;
+      const tie=(t,v)=>{
+        const edge=4*t*(1-t);
+        const b=sin(13.5*t+h.seed+v*1.35);
+        const length=.18+.79*edge+.144*b;
+        return [x(t)+.087*v*b,3.563-.117*t-edge*(.268+.066*b)-v*length,
+          5.929+v*(.15+.117*b)+edge*(.116+.048*b)];
+      };
+      // Intersecting hemp lines, real holes, lead weights along the
+      // gathered edge and corks on the float line. No alpha plane.
+      for (let i=0;i<n;i++) {
+        const t=i/n;
+        const dye=i%3===1?'#74573b':cord;
+        const a=tie(t,0),b=tie((i+1)/n,0);
+        m.beam('wood',cord,a,b,.031);
+        if(i%3===1)m.turn('wood',oak,...a,[[-.048,.041],[.031,.046],[.049,.031]],6);
+        for(let j=0;j<rows;j++){
+          const v=j/rows, p=tie(t,v),q=tie((i+1)/n,v);
+          const u=tie(t,(j+1)/rows),w=tie((i+1)/n,(j+1)/rows);
+          const line=(a,b)=>{
+            const s=.0068;
+            m.face('wood',dye,[[a[0]-s,a[1],a[2]],[a[0]+s,a[1],a[2]],
+              [b[0]+s,b[1],b[2]],[b[0]-s,b[1],b[2]]].reverse());
+          };
+          line(p,w);
+          if((i*37+j*13+h.seed)%47>0)line(q,u);
+          if(j===rows-1){
+            m.beam('wood',tar,u,w,.016);
+            if(i%4===0)m.turn('brass',tar,...w,[[-.046,.016],[.009,.026]],6);
+          }
+        }
+      }
+    }else{
+      // Split oak rubbing strakes. A worn and a replacement plank overlap.
+      for(const [a,b,y,dy,d] of [[-.038,1.046,3.403,-.133,.139],[-.041,.767,3.147,-.012,.171],
+        [.653,1.054,3.017,.024,.168]]){
+        m.beam('wood',a<0?.69:1.09,[x(a),y,5.961],[x(b),y+dy,5.961],d,.091,.016);
+      }
+      for (const [t,reach] of [[.223,.781],[.843,1.326]]) {
+        const u=x(t);
+        const warp=k=>[u+.109*cos(k*TAU),3.377-reach*k,6.037+.12*sin(k*Math.PI)];
+        for(let n=0;n<7;n++)m.beam('wood',cord,warp(n/7),warp((n+1)/7),.035);
+        m.turn('wood',oak,...warp(1),[[-.326,.072],[-.241,.143],[.207,.138],[.262,.091]],11,0,true,true);
+        for(const v of [-.21,.124]){
+          const [a,b,c]=warp(1);
+          for(let n=0;n<2;n++)m.turn('wood',cord,a,b+v+n*.046,c,[[0,.141],[.022,.151],[.044,.14]],9);
+        }
+      }
+    }
+  }
   m.at(0, 0, 0, south ? Math.PI : 0, () => {
     for (const side of [-1, 1]) {
+      if((h.seed===4 && side===-1)||(h.seed===8 && side===1)){
+        landing(side);
+        continue;
+      }
       const postSide = h.seed !== 5 && h.seed !== 8 && side === (h.seed % 2 ? 1 : -1);
+      if (side===(h.seed===8||h.seed===6||h.seed===7?-1:1)) fishingGear(side);
       const focus = rand(4.53, 6.93);
       for (let i = 0; i < 7; i++) {
         const x = 3.91 + i * .586 + rand(-.074, .077);

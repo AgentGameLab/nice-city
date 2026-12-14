@@ -86,6 +86,12 @@ Each node also consumes the regular box proxy allowance, plus any behaviors
 and lights. Lowering the size or switching viewing quality cannot reduce its
 budget. The server checks cumulative use across all submissions.
 
+Read component costs from the current capabilities response before planning a
+parcel. Detailed furniture, hulls, quays and facade fittings are included in the
+component cost. Every author gets the same mesh, scanned finishes, window light
+and water response for the same seed, scale, tint, environment and quality tier.
+No external shader, privileged author ID or capture mode is required.
+
 ## Placement and compatibility
 
 - Use root nodes with stable IDs and a common work ID on one parcel. Position

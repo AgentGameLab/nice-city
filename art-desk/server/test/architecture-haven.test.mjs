@@ -4,7 +4,11 @@ import { test } from 'node:test';
 import * as T from '../../vendor/three/build/three.core.js';
 import { buildArchitecture } from '../../src/haven/architecture.js';
 
-const caps={lodge:[5,12,48000],house:[4,12,21000],spire:[3.5,20,26000]};
+import { HAVEN_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
+const caps=Object.fromEntries(['lodge','house','spire'].map(k=>{
+  const {size,triangles}=HAVEN_CAPABILITIES.components[k];
+  return [k,[size[0]/2,size[1],triangles]];
+}));
 function build(kind,seed=4931,tint='#d2ac83') {
   const g=buildArchitecture(T,{kind,seed,tint},(name,options)=>{
     assert.equal(options.vertexColors,true);
@@ -76,6 +80,17 @@ test('street shops flank the gabled workshop with different roof silhouettes',()
   assert.ok(lookout.width<1 && lookout.depth<1);
   assert.ok(warehouse.depth>warehouse.width*2);
   assert.ok(inn.width>inn.depth*2 && inn.height>market.height+1.5);
+});
+
+test('brackets are bedded into both entrance piers below the arms',()=>{
+  const lodge=build('lodge');
+  const brass=lodge.getObjectByName('lodge-brass');
+  brass.material.side=T.DoubleSide;
+  for(const x of [-1.83,1.83]){
+    const ray=new T.Raycaster(new T.Vector3(x,3.18,3.69),new T.Vector3(0,0,1),0,.2);
+    const hits=ray.intersectObject(brass);
+    assert.ok(hits.length>=2 && hits[0].point.z<3.82 && hits.at(-1).point.z>3.84);
+  }
 });
 
 test('front opening, view to the water and floor agree with the collision envelope',()=>{
@@ -170,7 +185,11 @@ test('WebGPU embers use a soft edge and return to their prior state on seek', as
   const ember=g.getObjectByName('lodge-ember');
   assert.ok(ember.material.opacityNode.isNode);
   assert.equal(ember.material.depthWrite,false);
-  assert.equal(ember.material.blending,GPU.AdditiveBlending);
+  assert.equal(ember.material.blending,GPU.CustomBlending);
+  assert.equal(ember.material.blendSrc,GPU.OneFactor);
+  assert.equal(ember.material.blendDst,GPU.OneMinusSrcAlphaFactor);
+  assert.equal(ember.material.blendSrcAlpha,GPU.ZeroFactor);
+  assert.equal(ember.material.blendDstAlpha,GPU.OneFactor);
   const read=t=>{
     g.userData.react(null,null,t);
     return ember.geometry.attributes.position.array.slice();

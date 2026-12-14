@@ -1,6 +1,7 @@
 import { isMoonTemplate } from '../../tools/wishdesk-contract.mjs';
 import {mountPassage} from './tideway.js';
 import {mountVeil} from './resonance.js';
+import {harborScore,movement} from './harbor-score.js';
 import {moonSky} from './moon-sky.js';
 import {getLang} from '../ugc/i18n.js';
 import {msg} from '../ugc/fluent.js';
@@ -15,26 +16,40 @@ export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,m
   const isBay=isMoonTemplate(world?.template?.id);
   const source='bay_p_0_1';
   const passage=mountPassage({runtime,playMode,env,camera});
-  const veil=isBay?mountVeil({T,scene,env,camera,runtime,sourceWorkId:source}):null;
   const sky=isBay?moonSky(T,scene,camera,env):null;
   const node=document.createElement('section');
   node.className='mb-harbor';
   node.hidden=true;
-  node.innerHTML=`<details><summary>
+  node.innerHTML=`<div class="mb-top">
+    <button type="button" data-score="play">
+      <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-linecap="round" stroke-width="1.7">
+        <path d="M9 17V6l11-3v12M9 9l11-3"/>
+        <g fill="currentColor"><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/></g>
+        <path class="mb-cut" d="M3 3l18 18"/>
+      </svg>
+    </button>
+    <details><summary>
     <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5">
       <path d="M17 3a7 7 0 0 1-9 8 7 7 0 1 0 9-8Z"/>
       <path d="M2 17q2.5-2 5 0t5 0 5 0 5 0M3 21q2.5-2 5 0t5 0 5 0"/>
     </svg>
     <span data-tide></span><span data-lamps></span></summary>
     <div><p data-period></p><p data-route></p><p data-rite></p><p data-place></p>
+    <div class="mb-mix">
+      <span data-title></span><input data-level type="range" min="0" max="100" value="44">
+      <select data-movement><option value="auto"></option><option value="ebb"></option><option value="flood"></option><option value="night"></option></select>
+    </div>
     <button type="button" data-action="reprise"></button>
-    <button type="button" data-action="home"></button></div></details>
+    <button type="button" data-action="home"></button></div></details></div>
     <aside hidden><b aria-hidden="true">↑</b><span></span></aside>
     <nav><button type="button" data-action="board"><b aria-hidden="true">↑</b><span></span></button>
     <button type="button" data-action="pause"></button>
     <button type="button" data-action="dock"></button></nav>`;
   const find=key=>node.querySelector('[data-'+key+']');
   const action=key=>node.querySelector('[data-action="'+key+'"]');
+  const music=isBay?harborScore(node,tr):null;
+  if(!music){find('score').remove();node.querySelector('.mb-mix').remove()}
+  const veil=isBay?mountVeil({T,scene,env,camera,runtime,sourceWorkId:source,onSound:music.duck}):null;
   const details=node.querySelector('details');
   const buttons=node.querySelector('nav');
   const guide=node.querySelector('aside');
@@ -106,6 +121,7 @@ export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,m
     const s=passage.status(), phase=tide(), item=officialItem(), count=item?.chorus?.count;
     const hidden=playMode.getMode()!=='walk'||(!isBay&&!s.present);
     if(node.hidden!==hidden) node.hidden=hidden;
+    music?.update(getLang(),movement(phase?.name,env.cityTime?.night,s.aboard));
     if(hidden)return;
     directions(s);
     if(count===lampCount)opened=true;
@@ -180,11 +196,11 @@ export function mountBay({T,scene,env,camera,runtime,playMode,stage,world,tide,m
   return {
     status:passage.status,owns,intercept,acknowledge,visuals,
     step(dt) {
-      sky?.step(opened && !replayUntil);
+      sky?.step(opened && !replayUntil,dt);
       passage.tick(dt);
       timeout-=dt;
       if(timeout<=0){update();timeout=.1}
     },
-    dispose(){passage.dispose();sky?.dispose();veil?.dispose();node.remove()},
+    dispose(){music?.dispose();passage.dispose();sky?.dispose();veil?.dispose();node.remove()},
   };
 }

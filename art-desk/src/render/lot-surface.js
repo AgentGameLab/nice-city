@@ -79,7 +79,7 @@ export function syncLotSurface(scene, nodes, previous) {
   ring.receiveShadow = true;
   ring.raycast = () => {};
   scene.add(ring);
-  return { floor, dispose() {
+  return { floor, surround:ring, dispose() {
     ring.removeFromParent();
     ring.geometry.dispose();
     restore();

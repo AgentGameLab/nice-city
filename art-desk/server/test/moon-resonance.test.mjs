@@ -15,7 +15,8 @@ test('organ and beacon stay inside their cells with indexed unit-normal geometry
   for(const [kind,w,h,d,maxTris,maxBatches] of [['organ',3,3,1.6,20000,14],['beacon',4,5,3,22000,16]]){
     const g=build(kind);
     let triangles=0;
-    assert.equal(g.userData.lights.length,0);
+    assert.equal(g.userData.lights.length,kind==='organ'?2:0);
+    for(const socket of g.userData.lights)assert.equal(socket.intensity,0);
     for(const {geometry} of g.children){
       const a=geometry.attributes;
       const index=geometry.index;
@@ -32,11 +33,51 @@ test('organ and beacon stay inside their cells with indexed unit-normal geometry
     assert.ok(g.children.length<=maxBatches);
     for(const [i,n] of notes.entries()){
       excite(g,n,i+1,i);
+      if(kind==='organ'){
+        const [reed,rail]=g.userData.lights;
+        assert.equal(reed.x,(i-1)*.806);
+        assert.ok(reed.intensity>0 && reed.intensity<=1.86);
+        assert.equal(rail.intensity>0,i>0);
+      }
       const {min,max}=new T.Box3().setFromObject(g,true);
       assert.ok(min.x>=-w/2&&max.x<=w/2&&min.z>=-d/2&&max.z<=d/2);
       assert.ok(min.y===0&&max.y<=h);
     }
   }
+});
+
+test('the tread of each dressed footstone preserves distances across the fan',()=>{
+  const {attributes:{position,uv,normal},index}=build('organ',{seed:613}).getObjectByName('organ-grit').geometry;
+  let treads=0;
+  for(let i=0;i<index.count;i+=3){
+    const a=index.getX(i),b=index.getX(i+1);
+    if(normal.getY(a)<.99999||position.getY(a)<.16)continue;
+    const p=j=>new T.Vector3().fromBufferAttribute(position,j);
+    const t=j=>new T.Vector2().fromBufferAttribute(uv,j);
+    assert.ok(Math.abs(t(a).distanceTo(t(b))-p(a).distanceTo(p(b)))<.00001);
+    treads++;
+  }
+  assert.ok(treads>=144);
+});
+
+test('pooled light follows the lit end of the rail and settles as the lenses cool',()=>{
+  const g=build('organ');
+  const rail=g.userData.lights[1];
+  assert.ok(rail.moving);
+  let x=-Infinity, power=0;
+  for(const n of [1,4,7]){
+    excite(g,'low',n,n);
+    assert.ok(rail.x>x && rail.intensity>power);
+    assert.ok(rail.y>.5 && rail.y<.76 && rail.z>.75 && rail.z<.83);
+    if(n===1)assert.ok(Math.abs(rail.x+1.128)<1e-5);
+    if(n===7)assert.ok(Math.abs(rail.x)<.15);
+    x=rail.x;
+    power=rail.intensity;
+  }
+  excite(g,'low',7.08,0);
+  assert.ok(rail.intensity>0 && rail.intensity<power);
+  excite(g,'low',10,0);
+  assert.ok(rail.intensity<1e-6 && Number.isFinite(rail.x+rail.y+rail.z));
 });
 
 test('the curved repeater exposes each of its seven lenses from the first-person arrival point',()=>{

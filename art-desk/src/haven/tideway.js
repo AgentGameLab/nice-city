@@ -1,4 +1,4 @@
-import { SILL, LAND, END, streetY, berth } from './tideway-mesh.js';
+import { SILL, LAND, END, streetY, berth, seatHeight } from './tideway-mesh.js';
 
 const duration=8, landing=END-.15;
 const ease=t=>t*t*(3-2*t);
@@ -117,11 +117,14 @@ export function mountPassage({runtime,playMode,env,camera}) {
       }
       if(!passage.boat.visible)continue;
       const f=here ? ride.side*(1-2*ease(ride.progress)) : (moored.get(lane)||1);
-      passage.move(f*berth(level),elapsed,still);
+      // Differentiate the trip's actual ease curve. Replaying or seeking
+      // the same clock time cannot introduce a spurious velocity spike.
+      const speed=here && !ride.paused ? -ride.side*12*ride.progress*(1-ride.progress)/duration : 0;
+      passage.move(f*berth(level),elapsed,still,speed*berth(level),stage.waveHeight);
       if(here){
         const {seat}=ride;
         // This pose uses the same matrix and water sample as the actual mesh.
-        passage.boat.localToWorld(seat.position.set(0,.025,0));
+        passage.boat.localToWorld(seat.position.set(0,seatHeight,0));
         if(ride.progress>=1||!playMode.passageSeat(seat))dock();
       }
     }
