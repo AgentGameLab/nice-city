@@ -67,17 +67,19 @@ export function afterglow(T,day,bearing,yaw) {
       const column=cloud/(.21+cloud);
       const veil=Math.sin(16*phi+5*Math.sin(7*theta))+Math.cos(41*theta-7*phi)+
         .56*Math.sin(109*theta+15*phi+2.41*Math.cos(phi*22));
-      const v=twilight*(.54+.47*column+.032*veil*flat);
+      const v=.38*twilight*(.54+.47*column+.032*veil*flat);
       const latitude=pole.y*up+flat*(pole.z*Math.sin(phi)-pole.x*Math.cos(phi));
       const filament=Math.sin(34*phi+Math.sin(77*theta)*2.1)+Math.cos(116*phi+59*theta);
       const lane=latitude+.017*veil+.007*filament;
-      const band=Math.min(1,Math.max(0,(up-.065)*5))*(.58+.36*column+.092*veil+.064*filament)
+      const band=.18*Math.min(1,Math.max(0,(up-.065)*5))*(.58+.36*column+.092*veil+.064*filament)
         *(.037/(1+68*lane*lane)+.026/(1+655*lane*lane)-.032/(1+2880*(lane+.016)**2));
       const scatter=(.41+.78*column+.157*veil*flat);
-      const corona=.083*(.012*scatter/(.038+d)+(.78+.22*scatter)*.084/(.006+16*d));
-      data[j]=pack(.13*v+.68*corona+.48*band);
-      data[j+1]=pack(.45*v+.87*corona+.34*band);
-      data[j+2]=pack(1.35*v+corona+1.29*band);
+      const halo=.00071*scatter/(.028+d);
+      const corona=(.78+.22*scatter)*.0091/(.004+16*d);
+      const rim=Math.exp(-Math.abs(d-.00135)*930)*.17;
+      data[j]=pack(.13*v+.48*halo+.84*corona+1.18*rim+.48*band);
+      data[j+1]=pack(.45*v+.77*halo+.94*corona+.84*rim+.34*band);
+      data[j+2]=pack(1.35*v+1.83*halo+1.46*corona+.38*rim+1.29*band);
       data[j+3]=0x3c00;
     }
   }

@@ -3,7 +3,7 @@ export const moonBearing=T=>new T.Vector3(-.203,.444,-1).normalize();
 // A distant body with a varying terminator, plus a fixed field of stars.
 // The tide drives its phase. No screen space geometry or camera-facing quads.
 export function moonSky(T,scene,camera,env) {
-  const sphere=new T.SphereGeometry(47,160,112);
+  const sphere=new T.SphereGeometry(65,160,112);
   const n=sphere.attributes.normal;
   const colour=new T.BufferAttribute(new Float32Array(n.count*3),3);
   const stone=new Float32Array(n.count);
@@ -53,11 +53,11 @@ export function moonSky(T,scene,camera,env) {
     dummy.position.set(cos(a)*r,y,sin(a)*r);
     const b=rand()**7, warmth=rand();
     const elevation=Math.min(1,y*4), glare=Math.min(1,Math.max(0,(.997-dummy.position.dot(dir))*67));
-    const gain=(.47+b*5.5)*elevation*glare;
+    const gain=(.32+b*4.8)*elevation*glare;
     tone.setRGB(.65+warmth*.63,.85+.12*warmth,1.26-.62*warmth).multiplyScalar(gain);
     stars.setColorAt(i,tone);
     dummy.position.multiplyScalar(1610);
-    dummy.scale.setScalar(.48+rand()*.52+1.68*b);
+    dummy.scale.setScalar((.44+rand()*.44+1.41*b)*Math.sqrt(glare));
     dummy.updateMatrix();
     stars.setMatrixAt(i,dummy.matrix);
     if(bright<240&&b>.892&&glare>.95&&elevation>.7){
@@ -71,6 +71,7 @@ export function moonSky(T,scene,camera,env) {
   skyLights.count=bright;
   const heavens=new T.Group();
   heavens.add(body,stars,skyLights,shower.group);
+  const cloudBank=starClouds(T,heavens);
   body.position.copy(dir).multiplyScalar(1250);
   scene.add(heavens);
   let phase=-1, age=-1;
@@ -78,6 +79,7 @@ export function moonSky(T,scene,camera,env) {
     heavens.visible=!!env.cityTime?.night;
     if (!heavens.visible) return;
     heavens.position.copy(camera.position);
+    cloudBank.ensure(phase<0?(opened?1:.3):phase);
     const elapsed=Math.max(0,Math.min(.1,dt));
     age=opened?Math.max(age,0)+elapsed:-1;
     if(dt>0||!opened)shower.tick(age-.55);
@@ -91,13 +93,14 @@ export function moonSky(T,scene,camera,env) {
     for(let i=0;i<n.count;i++){
       const t=light.x*n.getX(i)+light.y*n.getY(i)+light.z*n.getZ(i);
       const l=stone[i]*(.012+1.48*sqrt(Math.max(0,t))+.61*Math.min(1,Math.max(0,t*15)));
-      colour.setXYZ(i,l*1.18+.052,l*1.1+.085,l+.133);
+      colour.setXYZ(i,l*1.57+.079,l*1.24+.099,l*.87+.128);
     }
     colour.needsUpdate=true;
   }
   return {step,dispose(){
     scene.remove(heavens);
     shower.dispose();
+    cloudBank.dispose();
     body.material.dispose();sphere.dispose();
     gleam.dispose();skyLights.material.dispose();skyLights.dispose();
     stars.geometry.dispose();stars.material.dispose();stars.dispose();
@@ -113,10 +116,10 @@ function shootingStars(T, axis, right, up) {
   const tracks = [
     // start, flight, origin (east, altitude), end, bend, radiant width
     [2.06,1.07,-.16,.16,-.54,-.07,.025,.51],
-    [2.91,2.13,.75,.35,-.313,-.12,.108,1.00],
+    [2.89,2.23,.76,.24,-.415,-.14,.171,1.06],
     [3.63,1.41,.84,.269,.4,.063,.024,.49],
   ];
-  const segments=64, sides=6, grains=88;
+  const segments=64, sides=6, grains=472;
   const dust=new T.InstancedMesh(new T.OctahedronGeometry(1,0),
     new T.MeshBasicMaterial({color:0xffffff,fog:false,transparent:true,
       blending:T.AdditiveBlending,depthWrite:false}),grains*tracks.length);
@@ -154,34 +157,34 @@ function shootingStars(T, axis, right, up) {
       const line=tracks[id],t=(time-line[0])/line[1],w=line[7];
       const strength=u=>clamp(u*9)*clamp((1-u)*4.5);
       for(let i=0;i<=segments;i++){
-        const f=(i/segments)**1.43,u=t-.405*f;
+        const f=(i/segments)**1.43,u=t-.566*f;
         curve(line,u);
         const taper=strength(u)*(1-f)**1.8;
         const light=taper*(.75+.39*Math.exp(-f*21));
         for(const shell of shells){
-          const radius=w*shell.width*taper*(1+1.27*Math.exp(-f*58))*Math.sqrt(clamp(f*59));
+          const radius=w*1.31*shell.width*taper*(1+1.27*Math.exp(-f*58))*Math.sqrt(clamp(f*59));
           const l=light*shell.power*(.48+w*.52);
           for(let j=0;j<sides;j++){
             const a=j*2*Math.PI/sides,x=Math.cos(a)*radius,y=Math.sin(a)*radius;
             const m=(id*(segments+1)+i)*sides+j;
             shell.p.setXYZ(m,center.x+x*up.x+y*axis.x,center.y+x*up.y+y*axis.y,center.z+x*up.z+y*axis.z);
-            shell.c.setXYZ(m,l*1.55,l*(1.25-.73*f),l*(1.22-1.09*Math.sqrt(f)));
+            shell.c.setXYZ(m,l*3.03,l*(1.26-.74*f),l*(.52-.48*Math.sqrt(f)));
           }
         }
       }
       for(let i=0;i<grains;i++){
         const offset=(i+.33)/grains;
         const delay=(t-offset)*line[1];
-        const life=.32+1.01*frac(i*.75487766);
+        const life=.47+1.46*frac(i*.75487766);
         const fade=clamp(delay*12)*clamp(1-delay/life)*strength(offset);
         const a=frac(i*.41421356)*6.283;
-        obj.position.copy(curve(line,offset)).addScaledVector(up,delay*(15*Math.sin(a)-15*delay))
+        obj.position.copy(curve(line,offset)).addScaledVector(up,delay*(22*Math.sin(a)-14*delay))
           .addScaledVector(right,delay*16*Math.cos(a));
-        obj.scale.setScalar(w*fade*(.65+1.04*frac(.31+i*.32633)));
+        obj.scale.setScalar(w*fade*(1.34+2.12*frac(.31+i*.32633)));
         obj.updateMatrix();
         dust.setMatrixAt(id*grains+i,obj.matrix);
-        const fire=fade*(.35+3.91*Math.cos(i+time*8)**4);
-        dust.setColorAt(id*grains+i,tint.setRGB(fire,fire*.6,fire*.24));
+        const fire=fade*(1.18+10.11*Math.cos(i+time*6)**6);
+        dust.setColorAt(id*grains+i,tint.setRGB(fire,fire*.56,fire*.114));
       }
     }
     for(const s of shells)s.p.needsUpdate=s.c.needsUpdate=true;
@@ -191,5 +194,48 @@ function shootingStars(T, axis, right, up) {
   return {group,tick,dispose(){
     for(const {geo,mesh} of shells){geo.dispose();mesh.material.dispose()}
     dust.geometry.dispose();dust.material.dispose();dust.dispose();
+  }};
+}
+
+// A celestial shell below the distant sky and behind the moon. Repeat
+// in longitude only. The poles taper into the common atmospheric sky.
+// Original painted star field for Moon Bay, generated with OpenAI ImageGen.
+function starClouds(T,parent) {
+  let requested=false,disposed=false,shell;
+  function ensure(illumination) {
+    if(shell)shell.material.opacity=.24+.76*T.MathUtils.smoothstep(illumination,.19,1);
+    if(requested || typeof document==='undefined')return;
+    requested=true;
+    new T.TextureLoader().load('/art-desk/assets/showcase/moon-bay/star-clouds.png?v=1a6abc2ec23c',map=>{
+      if(disposed){map.dispose();return}
+      map.colorSpace=T.SRGBColorSpace;
+      map.wrapS=T.MirroredRepeatWrapping;
+      const sphere=new T.SphereGeometry(1790,144,80);
+      const uv=sphere.attributes.uv;
+      const colours=new T.BufferAttribute(new Float32Array(uv.count*3),3);
+      for(let i=0;i<uv.count;i++){
+        const a=(uv.getY(i)-.5)*Math.PI;
+        const gain=T.MathUtils.smoothstep(a,.026,.20)*(1-T.MathUtils.smoothstep(a,.72,.837));
+        const longitude=(.75-uv.getX(i))*4;
+        const bend=.021*Math.sin(longitude*Math.PI*1.5)*Math.sin(7*a);
+        uv.setXY(i,.48+longitude+.022*Math.sin(12*a+Math.PI*longitude),
+          T.MathUtils.clamp((a-.04+bend)/.786,0,1));
+        const exposure=gain*(1-.21*T.MathUtils.smoothstep(Math.abs(longitude),.28,.48));
+        colours.setXYZ(i,exposure*1.24,exposure*.91,exposure*.76);
+      }
+      sphere.setAttribute('color',colours);
+      const ink=new T.MeshBasicNodeMaterial({map,opacity:.24,
+        side:T.BackSide,blending:T.AdditiveBlending,transparent:true,depthWrite:false,fog:false});
+      const {texture,attribute,vec3}=T.TSL;
+      ink.colorNode=texture(map).rgb.pow(vec3(1.35,1.46,1.52)).mul(attribute('color','vec3'));
+      shell=new T.Mesh(sphere,ink);
+      shell.renderOrder=-1200;
+      parent.add(shell);
+    },undefined,()=>{if(!disposed)console.warn('Moon Bay: using the atmospheric sky alone')});
+  }
+  return {ensure,dispose(){
+    disposed=true;
+    if(!shell)return;
+    shell.geometry.dispose();shell.material.map.dispose();shell.material.dispose();
   }};
 }
