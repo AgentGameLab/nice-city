@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Box3, Matrix4, Quaternion, Vector3 } from '../../vendor/three/build/three.core.js';
 
@@ -87,6 +88,82 @@ export async function measureGltf(file, { surfaces = false, document, externalBu
   for (const node of gltf.scenes[gltf.scene ?? 0].nodes ?? []) await visit(node, new Matrix4());
   if (bounds.isEmpty()) throw new Error(`模型没有可测量的 POSITION: ${file}`);
   return { min: bounds.min.toArray(), max: bounds.max.toArray(), surfaces: horizontalSurfaces(faces) };
+}
+
+// Triangle soup of a static model with its node hierarchy applied, for exact
+// footprint slicing. Returns null when any primitive cannot be read exactly
+// (non-float or compressed positions, non-triangle modes, external files), so
+// callers fall back to the bounding box instead of guessing.
+export function readGltfTrianglesSync(file) {
+  const data = readFileSync(file);
+  let gltf, bin;
+  if (path.extname(file).toLowerCase() === '.glb') {
+    const jsonEnd = 20 + data.readUInt32LE(12);
+    gltf = JSON.parse(data.toString('utf8', 20, jsonEnd));
+    for (let offset = jsonEnd; offset + 8 <= data.length;) {
+      const end = offset + 8 + data.readUInt32LE(offset);
+      if (data.readUInt32LE(offset + 4) === 0x004E4942) {
+        bin = data.subarray(offset + 8, end);
+        break;
+      }
+      offset = end;
+    }
+  } else {
+    gltf = JSON.parse(data.toString('utf8'));
+  }
+  const buffer = (index) => {
+    const { uri } = gltf.buffers?.[index] ?? {};
+    if (uri === undefined) return index === 0 ? bin : null;
+    if (uri.startsWith('data:')) return Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64');
+    if (!/^[a-zA-Z0-9_.-]+$/.test(uri)) return null;
+    return readFileSync(path.join(path.dirname(file), uri));
+  };
+  const reader = (index, components) => {
+    const accessor = gltf.accessors?.[index];
+    const view = gltf.bufferViews?.[accessor?.bufferView];
+    if (!accessor || !view || accessor.sparse) return null;
+    const bytes = buffer(view.buffer);
+    const types = { 5121: [1, 'readUInt8'], 5123: [2, 'readUInt16LE'], 5125: [4, 'readUInt32LE'], 5126: [4, 'readFloatLE'] };
+    if (!bytes || !types[accessor.componentType] || (components === 3 && accessor.componentType !== 5126)) return null;
+    const [width, method] = types[accessor.componentType];
+    const start = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+    const stride = view.byteStride ?? width * components;
+    return { count: accessor.count, read: (i, axis = 0) => bytes[method](start + i * stride + axis * width) };
+  };
+  const points = [];
+  let exact = true;
+  const visit = (index, parent) => {
+    const node = gltf.nodes[index];
+    const local = node.matrix ? new Matrix4().fromArray(node.matrix) : new Matrix4().compose(
+      new Vector3(...(node.translation ?? [0, 0, 0])),
+      new Quaternion(...(node.rotation ?? [0, 0, 0, 1])),
+      new Vector3(...(node.scale ?? [1, 1, 1])),
+    );
+    const world = parent.clone().multiply(local);
+    for (const primitive of gltf.meshes?.[node.mesh]?.primitives ?? []) {
+      const position = primitive.attributes?.POSITION;
+      if (position === undefined) continue;
+      const positions = reader(position, 3);
+      const indices = primitive.indices === undefined ? null : reader(primitive.indices, 1);
+      if (!positions || (primitive.mode ?? 4) !== 4 || primitive.extensions?.KHR_draco_mesh_compression
+        || (primitive.indices !== undefined && !indices)) {
+        exact = false;
+        continue;
+      }
+      const v = new Vector3();
+      const count = indices ? indices.count : positions.count;
+      for (let i = 0; i + 2 < count; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          const at = indices ? indices.read(i + k) : i + k;
+          v.set(positions.read(at, 0), positions.read(at, 1), positions.read(at, 2)).applyMatrix4(world);
+          points.push(v.x, v.y, v.z);
+        }
+      }
+    }
+    for (const child of node.children ?? []) visit(child, world);
+  };
+  for (const node of gltf.scenes?.[gltf.scene ?? 0]?.nodes ?? []) visit(node, new Matrix4());
+  return exact && points.length ? Float64Array.from(points) : null;
 }
 
 function horizontalSurfaces(planes) {

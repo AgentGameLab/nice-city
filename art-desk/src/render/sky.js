@@ -17,11 +17,11 @@ const C = (hex) => new THREE.Color(hex);
 const lerpC = (a, b, t) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
 
 // 24h atmospheric palette (calibrated for AgX tone mapping)
-const HORIZON_DAY = C('#c3e2f8');
+const HORIZON_DAY = C('#9ae0fa');
 const HORIZON_SET = C('#ff9362');
 const HORIZON_NIGHT = C('#344975');
 const HORIZON_GREY = C('#92a9c0');
-const ZENITH_DAY = C('#2762b8');
+const ZENITH_DAY = C('#1160c4');
 const ZENITH_SET = C('#363075');
 const ZENITH_NIGHT = C('#101c40');
 const SUN_NOON = C('#fff5e6');
@@ -129,7 +129,7 @@ export function computeAtmosphere(env = {}) {
     if (elev > -0.10) {
       sunDir = rawSun.y < 0.08 ? rawSun.clone().setY(0.08).normalize() : rawSun;
       sunColor = lerpC(SUN_LOW, SUN_NOON, sstep(0.05, 0.52, elev));
-      sunIntensity = Math.max(2.7 * sstep(-0.10, 0.24, elev), 1.45 * dusk) * sstep(-0.10, 0, elev);
+      sunIntensity = Math.max(3.65 * sstep(-0.10, 0.24, elev), 1.85 * dusk) * sstep(-0.10, 0, elev);
     } else {
       sunDir = moonDir.clone();
       sunColor = MOON_COL.clone();
@@ -221,9 +221,11 @@ function createSkyNodeMaterial(u, noiseTex, { forIbl = false } = {}) {
     const h = clamp(dir.y, 0.0, 1.0);
 
     // Rayleigh vertical gradient: zenith -> mid -> horizon -> warm sunward horizon scatter
-    const tHor = pow(float(1.0).sub(h), float(3.4));
+    // A street camera sees mostly the bottom fifteen degrees of the sky.
+    // Concentrate marine haze there and leave room for blue above it.
+    const tHor = pow(float(1.0).sub(h), float(9.5));
     const tMid = pow(float(1.0).sub(h), float(1.35));
-    const midSky = mix(u.zenith, u.horizon, float(0.48));
+    const midSky = mix(u.zenith, u.horizon, float(0.16));
     let col = mix(u.zenith, midSky, tMid);
     col = mix(col, u.horizon, tHor);
     const sunset = mix(u.horizon, vec3(0.68, 0.19, 0.24), smoothstep(0.0, 0.22, h));
@@ -336,8 +338,11 @@ export function createSkySystem(scene, renderer) {
   iblScene.add(iblDome);
 
   let pmrem = null;
-  const iblCache = new Map(); // cacheKey -> RenderTarget
-  const MAX_IBL_CACHE = 10;
+  // WebGPU keys its scene environment node by texture identity. Replacing
+  // that texture on every clock tick invalidates every lit material graph.
+  // Bake into the same PMREM surface until the actual resolution changes.
+  let iblTarget = null;
+  let iblSize = 0;
   let activeIblKey = '';
   let lastBakeMs = 0;
   let pendingBakeTimer = null;
@@ -374,28 +379,20 @@ export function createSkySystem(scene, renderer) {
     // retaining exact colour keys only for manually authored skies.
     const palette = atmo.timed ? atmo.groundKey : atmo.horizon.getHexString() + atmo.ground.getHexString();
     const key = `${timeBucket}|${azimuth}|${atmo.weather}|${pmremSize}|${palette}`;
-    if (key === activeIblKey && scene.environment) return;
-
-    const cached = iblCache.get(key);
-    if (cached) {
-      activeIblKey = key;
-      scene.environment = cached.texture;
-      return;
-    }
+    if (key === activeIblKey && iblTarget && scene.environment === iblTarget.texture) return;
 
     try {
       const gen = ensurePmrem();
       if (!gen) return;
-      const rt = gen.fromScene(iblScene, 0.04, 0.1, 100, { size: pmremSize });
-      if (iblCache.size >= MAX_IBL_CACHE) {
-        const oldestKey = iblCache.keys().next().value;
-        const oldestRT = iblCache.get(oldestKey);
-        iblCache.delete(oldestKey);
-        oldestRT?.dispose?.();
-      }
-      iblCache.set(key, rt);
+      const previous = iblTarget;
+      const rt = gen.fromScene(iblScene, 0.04, 0.1, 100, {
+        size: pmremSize, renderTarget: iblSize === pmremSize ? previous : null,
+      });
+      iblTarget = rt;
+      iblSize = pmremSize;
       activeIblKey = key;
       scene.environment = rt.texture;
+      if (previous && previous !== rt) previous.dispose();
       lastBakeMs = performance.now();
     } catch (err) {
       console.warn('[art-desk] Sky PMREM bake failed, falling back to RoomEnvironment:', err);
@@ -447,7 +444,8 @@ export function createSkySystem(scene, renderer) {
     u.cloudDetail.value = qualityPreset?.tier === 'low' ? 0.0 : 1.0;
 
     dome.visible = true;
-    scene.environmentIntensity = 0.92 - atmo.night * 0.16 - atmo.skyKey * 0.18;
+    const clearDay = atmo.timed ? (1 - atmo.night) * (1 - atmo.dusk) * (1 - atmo.overcast) : 0;
+    scene.environmentIntensity = 0.92 - atmo.night * 0.16 - atmo.skyKey * 0.18 - 0.25 * clearDay;
     scheduleIblBake(atmo, pmremSize, immediateIbl);
   }
 
@@ -473,8 +471,8 @@ export function createSkySystem(scene, renderer) {
     iblDomeGeo.dispose();
     iblDomeMat.dispose();
     noiseTex.dispose();
-    for (const rt of iblCache.values()) rt?.dispose?.();
-    iblCache.clear();
+    iblTarget?.dispose();
+    iblTarget = null;
     roomFallbackRT?.dispose?.();
     pmrem?.dispose?.();
   }

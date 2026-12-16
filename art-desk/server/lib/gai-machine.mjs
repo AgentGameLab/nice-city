@@ -182,15 +182,25 @@ export function createMachineRuntime({
       chorus, contributors: chorus ? (live.contributors ?? []) : undefined };
   }
 
-  function project({ world, node, subjectRev, generation, current, stateRev, chorus, contributors }) {
+  function project({ world, node, rule, subjectRev, generation, current, stateRev, chorus, contributors }) {
     const labels=node.meta.machine.labels;
     const actions=[...current.on.keys()].filter(id=>id!==chorus?.event || contributors.length<chorus.goal);
     const visible=labels && Object.fromEntries([current.id,...actions]
       .filter(id=>Object.hasOwn(labels,id)).map(id=>[id,sanitizePublicI18nMap(labels[id],96)]));
+    // One step ahead for each available ordinary action, so a visitor can try it locally.
+    // A chorus contribution is excluded: it is a credited self-edge, not a preview.
+    const next={};
+    for (const id of actions) {
+      if (id===chorus?.event) continue;
+      const to=rule.states.get(current.on.get(id));
+      next[id]={ state: to.id, visual: to.visual,
+        ...(labels && Object.hasOwn(labels,to.id) && { label: sanitizePublicI18nMap(labels[to.id],96) }) };
+    }
     return {
       nodeId: node.id, workId: node.meta.workId, subjectRev, generation, stateRev,
       ...(visible && Object.keys(visible).length && {labels:visible}),
       state: current.id, visual: current.visual, actions,
+      ...(Object.keys(next).length && { next }),
       ...(chorus && {chorus:{event:chorus.event,count:contributors.length,goal:chorus.goal}}),
       expected: { policyVer: world.policyVersion ?? 1, runtimeEpoch, subjectRev, generation, stateRev },
     };

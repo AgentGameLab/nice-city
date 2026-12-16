@@ -162,6 +162,10 @@ test('realtime live ux · public v4 agent commit propagates to head.json, live_p
   const headEtag1 = headRes1.headers.get('etag');
   assert.notEqual(headEtag1, headEtag0);
 
+  // The pulse ETag changes every second, even without another commit. Keep
+  // the chunk round-trips in the same bucket, then exercise the next one.
+  let pulseNow = Date.now();
+  const clock = t.mock.method(Date, 'now', () => pulseNow);
   const pulseRes1 = await fetch(`${api}/public/world/polite-coast/live_pulse.json`, {
     headers: { 'if-none-match': pulseEtag0 },
   });
@@ -204,6 +208,14 @@ test('realtime live ux · public v4 agent commit propagates to head.json, live_p
     headers: { 'if-none-match': pulseEtag1 },
   });
   assert.equal(pulseRes304.status, 304);
+  pulseNow += 1000;
+  const later = await fetch(`${api}/public/world/polite-coast/live_pulse.json`, {
+    headers: { 'if-none-match': pulseEtag1 },
+  });
+  assert.equal(later.status, 200);
+  assert.notEqual(later.headers.get('etag'), pulseEtag1);
+  await later.arrayBuffer();
+  clock.mock.restore();
 
   // 6. 验证前端无刷新增量拉取与 diffSceneNodes 精准定位新增节点
   const nextScene = await loadWorldScene({ slug: 'polite-coast', name: 'Nice City', publishedRev: head1.publishedRev }, true, reqWithCookie);

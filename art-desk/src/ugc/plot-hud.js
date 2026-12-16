@@ -4,9 +4,11 @@ import { workLink } from './work-link.js';
 import { getLang, onLangChange, t, resolveText } from './i18n.js';
 import { msg } from './fluent.js';
 import { safeFetchJson, whileSubmitting } from './request.js';
+import { writeErrorText } from './write-errors.js';
 import { localLink, openSocialPanel, receptionView } from './social-panel.js';
 import { socialText, soloCredit } from './social-text.js';
-import { BUILTIN_KIND_BUDGETS, HAVEN_CAPABILITIES, PARCEL_BUDGET_LIMITS, canonicalJson, validateOpsBatchPayload } from '../../tools/wishdesk-contract.mjs';
+import { captureGeoAttribution } from './geo-attribution.js';
+import { BUILTIN_KIND_BUDGETS, HAVEN_CAPABILITIES, PARCEL_BUDGET_LIMITS, canonicalJson, isMoonTemplate, validateOpsBatchPayload } from '../../tools/wishdesk-contract.mjs';
 
 const MAX_PROPOSAL_BYTES = 256 * 1024;
 
@@ -186,6 +188,35 @@ async function postTelemetrySilent(eventType, payload, { apiBase = '/api/v4', wo
 
 export function recordHumanCorrection(payload, opts = {}) {
   return postTelemetrySilent('human_correction_delta', payload, opts);
+}
+
+const FUNNEL_ONCE_KEYS = new Set();
+function funnelCommonMeta(extra = {}) {
+  const geo = captureGeoAttribution();
+  const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+  const deviceClass = /Mobi|Android|iPhone|iPad/i.test(ua) ? 'mobile' : 'desktop';
+  const eventId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return {
+    session_id: geo.session_id,
+    landing_path: geo.landing_path,
+    referrer_host: geo.referrer_host,
+    ai_engine: geo.ai_engine,
+    utm_source: geo.utm_source,
+    utm_medium: geo.utm_medium,
+    campaign_id: geo.campaign || geo.utm_campaign || '',
+    creative_id: geo.utm_content || '',
+    platform: geo.utm_source || geo.ai_engine || '',
+    device_class: deviceClass,
+    event_id: eventId,
+    ...extra,
+  };
+}
+
+export async function recordFunnelEvent(eventType, payload = {}, { onceKey = '', ...opts } = {}) {
+  if (onceKey && FUNNEL_ONCE_KEYS.has(onceKey)) return false;
+  const ok = await postTelemetrySilent(eventType, funnelCommonMeta(payload), opts);
+  if (ok && onceKey) FUNNEL_ONCE_KEYS.add(onceKey);
+  return ok;
 }
 
 export function recordPlaySample(payload, opts = {}) {
@@ -372,6 +403,7 @@ export function mountPlotHud({
   renderer = null,
   scene = null,
   camera = null,
+  buildTarget = null,
   runtime = null,
   onToast = () => {},
   onSwitchBuild = () => {},
@@ -383,6 +415,7 @@ export function mountPlotHud({
   onOpenDrawer = () => {},
   getBetaCode = () => '',
   getClaimedParcels = () => [],
+  getWorldHead = () => null,
   onFlyToParcel = () => {},
   getRevision = () => 0,
   getGround = () => null,
@@ -469,6 +502,13 @@ export function mountPlotHud({
         <span class="nc-quick-plot-status ugc-tabular" data-el="quick-plot-status">p_0_0</span>
         <button type="button" class="ugc-btn ugc-btn-primary ugc-btn-sm nc-quick-plot-btn" data-el="quick-plot-btn"></button>
       </div>
+      <form data-el="plot-wish-form" class="nc-plot-wish-form" hidden>
+        <label class="nc-plot-wish-label" data-el="plot-wish-label"></label>
+        <div class="nc-plot-wish-row">
+          <input class="ugc-input" name="wishBody" maxlength="240" required data-el="plot-wish-input">
+          <button class="ugc-btn ugc-btn-primary ugc-btn-sm" type="submit" data-el="plot-wish-submit"></button>
+        </div>
+      </form>
       <div class="nc-budget-drawer-inline" data-el="budget-body" hidden>
         <div class="ugc-budget-title" style="margin-bottom:8px;">
           <span data-el="hud-title"></span>
@@ -482,13 +522,6 @@ export function mountPlotHud({
           <button type="button" class="ugc-btn ugc-btn-primary ugc-btn-sm" data-el="claim"></button>
           <button type="button" class="ugc-btn ugc-btn-sm" data-el="find-free-plot" hidden></button>
         </div>
-        <form data-el="plot-wish-form" class="nc-plot-wish-form" hidden>
-          <label class="nc-plot-wish-label" data-el="plot-wish-label"></label>
-          <div class="nc-plot-wish-row">
-            <input class="ugc-input" name="wishBody" maxlength="240" required data-el="plot-wish-input">
-            <button class="ugc-btn ugc-btn-primary ugc-btn-sm" type="submit" data-el="plot-wish-submit"></button>
-          </div>
-        </form>
         <form data-el="revert" class="ugc-card-actions">
           <input class="ugc-input" name="commit" maxlength="96" required aria-label="Commit ID" placeholder="Commit ID">
           <button class="ugc-btn ugc-btn-sm" type="submit"></button>
@@ -694,6 +727,12 @@ export function mountPlotHud({
     const allWorks = listAttributedWorks();
     if (guestbookOpen && activeWork) return allWorks.find(w => w.workId === activeWork.workId) || activeWork;
     if (playModeName !== 'build') return allWorks.find(w => w.nodeId === nearbyNode);
+    // Returning from a drive restores the author's car at its own plot.
+    // A remote vehicle must not replace the selection under this camera.
+    if (!explicitFocus && !shareState.open && budgetScratch.parcelId) {
+      const local = allWorks.filter(w => w.parcelId === budgetScratch.parcelId);
+      return local.find(w => w.workId === activeWork?.workId) || local[0];
+    }
     if (activeWork) {
       const matched = allWorks.find((w) => w.workId === activeWork.workId);
       if (matched) return matched;
@@ -771,7 +810,11 @@ export function mountPlotHud({
 
     const viewerId = getViewerId();
     const slug = activeSlug;
-    const ticket = pending = { workId:work.workId, write:!!action };
+    // 同一作品、同一访客的读请求还在途：复用它的结果，不再发第二个 reception 请求。
+    // 已经返回的旧请求不算（它返回时若焦点已移开，pending 不会被清，不能让它挡住回来后的刷新）
+    if (!action && pending && !pending.write && !pending.settled && pending.workId === work.workId &&
+        pending.slug === slug && pending.viewerId === viewerId) return;
+    const ticket = pending = { workId:work.workId, write:!!action, slug, viewerId };
     const current = () => pending === ticket && slug === activeSlug && activeWork?.workId === work.workId &&
       viewerId === getViewerId() && canShare();
     if (!action) reception = null;
@@ -804,6 +847,7 @@ export function mountPlotHud({
       cache:'no-store',
       ...(action === 'counts' ? {method:'POST', body:JSON.stringify({countsVisibility:visibility})} : {}),
     });
+    ticket.settled = true;
     if (!current()) return;
     pending = null;
     reception = res.ok ? res.data : null;
@@ -821,6 +865,15 @@ export function mountPlotHud({
   }
 
   function resolveCurrentFocusInto(out) {
+    // The camera can be several parcels behind its orbit centre. Zooming or
+    // pitching the camera should never implicitly select a different plot.
+    const center = playModeName === 'build' && !explicitFocus && buildTarget?.();
+    if (center && Number.isFinite(center.x) && Number.isFinite(center.z)) {
+      out.x = center.x;
+      out.y = center.y;
+      out.z = center.z;
+      return out;
+    }
     if (explicitFocus) {
       out.x = focusPos.x;
       out.y = focusPos.y;
@@ -885,10 +938,10 @@ export function mountPlotHud({
     if (playModeName === 'build' && (parcelChanged || force) && !guestbookOpen && !shareState.open) {
       const works = listAttributedWorks();
       const onParcel = works.find((w) => w.parcelId === budgetScratch.parcelId);
-      if (onParcel && activeWork?.workId !== onParcel.workId) {
+      if (!explicitFocus && activeWork?.workId !== onParcel?.workId) {
         activeWork = onParcel;
         renderLandmarkCard();
-        syncLikeStatus(onParcel);
+        if (onParcel) syncLikeStatus(onParcel);
       }
     }
     renderClaimShare();
@@ -1444,19 +1497,48 @@ export function mountPlotHud({
     return set;
   }
 
+  function isMoonWorld() {
+    const head = getWorldHead?.();
+    if (isMoonTemplate(head?.template?.id)) return true;
+    return activeSlug === 'moon-bay';
+  }
+
+  function syncWishPlaceholder() {
+    if ($plotWishInput) {
+      $plotWishInput.placeholder = t(isMoonWorld() ? 'hud.wishPlaceholderMoon' : 'hud.wishPlaceholder');
+    }
+  }
+
   function findNearestFreeCoastalParcel(originGx = 0, originGz = 0) {
     const occupied = collectOccupiedParcels();
     const candidates = [];
-    for (let gz = -2; gz <= 3; gz++) {
-      for (let gx = -4; gx <= 4; gx++) {
+    const commons = getWorldHead?.()?.template?.environment?.commons;
+    if (Array.isArray(commons?.cells) && commons.cells.length > 0) {
+      const deckY = Number.isFinite(commons.deckM) ? commons.deckM : 4;
+      for (const cell of commons.cells) {
+        const gx = Number(cell?.gx);
+        const gz = Number(cell?.gz);
+        if (!Number.isInteger(gx) || !Number.isInteger(gz)) continue;
         const id = `p_${gx}_${gz}`;
         if (occupied.has(id)) continue;
         const dist = Math.hypot(gx - originGx, gz - originGz) + Math.hypot(gx, gz) * 0.15;
-        candidates.push({ gx, gz, id, dist });
+        candidates.push({ gx, gz, id, dist, focusY: deckY });
+      }
+    }
+    if (candidates.length === 0) {
+      for (let gz = -2; gz <= 3; gz++) {
+        for (let gx = -4; gx <= 4; gx++) {
+          const id = `p_${gx}_${gz}`;
+          if (occupied.has(id)) continue;
+          const dist = Math.hypot(gx - originGx, gz - originGz) + Math.hypot(gx, gz) * 0.15;
+          candidates.push({ gx, gz, id, dist, focusY: 15.8 });
+        }
       }
     }
     candidates.sort((a, b) => a.dist - b.dist);
-    return candidates[0] || { gx: 3, gz: -2, id: 'p_3_-2' };
+    return candidates[0] || (isMoonWorld()
+      ? { gx: -2, gz: 1, id: 'p_-2_1', focusY: 4 }
+      : { gx: 3, gz: -2, id: 'p_3_-2', focusY: 15.8 });
   }
 
   function expandBudgetDrawer() {
@@ -1510,8 +1592,9 @@ export function mountPlotHud({
     }
 
     if ($plotWishForm) {
-      $plotWishForm.hidden = !isMine;
+      $plotWishForm.hidden = playModeName !== 'build';
     }
+    syncWishPlaceholder();
 
     if ($quickPlotStatus && $quickPlotBtn) {
       const statusText = isMine
@@ -1553,7 +1636,7 @@ export function mountPlotHud({
     if (!canShare() || !isAuthenticated()) event.preventDefault();
   });
   claim.addEventListener('click', async () => {
-    if (!isAuthenticated()) return onRequireAuth();
+    if (!isAuthenticated()) return onRequireAuth('claim_plot');
     const session = claimSession;
     claim.disabled = true;
     const result = await safeFetchJson(`${base}/worlds/${encodeURIComponent(activeSlug)}/parcels/claim`, {
@@ -1574,9 +1657,10 @@ export function mountPlotHud({
   $findFreePlotBtn?.addEventListener('click', () => {
     const target = findNearestFreeCoastalParcel(Number.isFinite(lastGx) ? lastGx : 0, Number.isFinite(lastGz) ? lastGz : 0);
     onFlyToParcel(target.id);
-    updateFocus([target.gx * PARCEL_SIZE + 8, 15.8, target.gz * PARCEL_SIZE + 8]);
+    updateFocus([target.gx * PARCEL_SIZE + 8, target.focusY ?? 15.8, target.gz * PARCEL_SIZE + 8]);
     expandBudgetDrawer();
-    emitToast(t('hud.findFreePlot'), t('hud.flewToFreePlot', { id: target.id }), 'info');
+    $plotWishInput?.focus?.();
+    emitToast(t('hud.findFreePlot'), t(isMoonWorld() ? 'hud.flewToFreePlotMoon' : 'hud.flewToFreePlot', { id: target.id }), 'info');
   });
 
   $quickPlotBtn?.addEventListener('click', () => {
@@ -1587,7 +1671,7 @@ export function mountPlotHud({
       if (pid) onFlyToParcel(pid);
       if (m) updateFocus([Number(m[1]) * PARCEL_SIZE + 8, 15.8, Number(m[2]) * PARCEL_SIZE + 8]);
       expandBudgetDrawer();
-      $plotWishInput?.focus();
+      $plotWishInput?.focus?.();
       emitToast(t('hud.plotMine'), t('hud.flewToMyPlot', { id: pid }), 'info');
       return;
     }
@@ -1596,7 +1680,7 @@ export function mountPlotHud({
       return;
     }
     if (!isAuthenticated()) {
-      onRequireAuth();
+      onRequireAuth('claim_plot');
       return;
     }
     expandBudgetDrawer();
@@ -1644,12 +1728,12 @@ export function mountPlotHud({
     try {
       const preview = await send('reverts:preview', { commitId });
       if (!preview.ok || !preview.data?.canApply) {
-        return emitToast(t('hud.revert'), preview.errorMessage || 'Cannot apply this revert', 'bad');
+        return emitToast(t('hud.revert'), writeErrorText(preview, t, 'Cannot apply this revert'), 'bad');
       }
       const { previewHash, compensatingOpsCount } = preview.data;
       if (!window.confirm(`Revert ${commitId} (${compensatingOpsCount} ops)?`)) return;
       const result = await send('reverts', { previewHash });
-      if (!result.ok) return emitToast(t('hud.revert'), result.errorMessage || 'Network error', 'bad');
+      if (!result.ok) return emitToast(t('hud.revert'), writeErrorText(result, t, 'Network error'), 'bad');
       location.reload();
     } finally { button.disabled = false; }
   });
@@ -1701,7 +1785,7 @@ export function mountPlotHud({
         } else if (res.errorCode === 'FEATURE_PRIVATE_BETA') {
           emitToast(t('beta.comingSoon'), t('beta.lockedError'), 'info', 4200);
         } else {
-          emitToast(t('gb.toastRemixTitle'), res.errorMessage || 'Could not remix this build.', 'bad');
+          emitToast(t('gb.toastRemixTitle'), writeErrorText(res, t, 'Could not remix this build.'), 'bad');
         }
         return;
       }
@@ -1854,7 +1938,7 @@ export function mountPlotHud({
           onRequireAuth();
           emitToast(t('auth.loginRequiredTitle'), t('auth.loginRequiredBody'), 'info');
         } else {
-          emitToast(t('gb.title'), res.errorMessage || t('gb.sendFailed'), 'bad', 4200);
+          emitToast(t('gb.title'), writeErrorText(res, t, t('gb.sendFailed')), 'bad', 4200);
         }
         if (approval && current()) {
           setGuestbookMode('comment');
@@ -1935,7 +2019,7 @@ export function mountPlotHud({
     $openShareLabel.textContent = t('nav.sharePostcard');
     $openGuestbookLabel.textContent = t('hud.guestbookBtn');
     if ($plotWishLabel) $plotWishLabel.textContent = t('hud.wishLabel');
-    if ($plotWishInput) $plotWishInput.placeholder = t('hud.wishPlaceholder');
+    syncWishPlaceholder();
     if ($plotWishSubmit) $plotWishSubmit.textContent = t('hud.wishSubmit');
 
     for (let i = 0; i < meterRefs.length; i++) {
@@ -2061,6 +2145,7 @@ export function mountPlotHud({
       receptionFailed = false;
       activeWork = null;
       budgetDirty = true;
+      syncWishPlaceholder();
       renderLandmarkCard();
       refreshBudget(true);
     },

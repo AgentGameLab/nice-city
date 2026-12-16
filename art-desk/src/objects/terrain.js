@@ -323,7 +323,7 @@ export async function build(params, { THREE, quality, env } = {}) {
       bed[k] = hAt(wPos.getX(k), wPos.getZ(k));
     }
     waterGeo.setAttribute('aBedY', new THREE.BufferAttribute(bed, 1));
-    waterUniforms = matsMod.createWaterUniforms(p, seaY);
+    waterUniforms = matsMod.createWaterUniforms(p, seaY, { heights, n, size });
     matsMod.syncWaterUniforms(waterUniforms, p, seaY, env?.lastAtmo);
     const waterMat = matsMod.createWaterMaterial(waterUniforms, waterDetail);
     waterMat.userData.managed = true;

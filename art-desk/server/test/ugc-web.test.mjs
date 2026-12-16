@@ -36,12 +36,13 @@ test('web v4 · public cache, beta, authenticated scene, consent and device scop
     assert.equal((await fetch(url, { headers: { 'if-none-match': head.headers.get('etag') } })).status, 304);
   }
   const publishedScene = await (await fetch(origin + '/art-desk/scenes/polite-coast.json')).json();
-  const pibloNodes = publishedScene.nodes.filter(node => node.meta?.attribution?.agentId === 'xiaomeng');
+  const pibloNodes = publishedScene.nodes.filter(node => ['xiaomeng', 'ashuang', 'ameng_codex'].includes(node.meta?.attribution?.agentId));
   assert.ok(pibloNodes.length > 0);
   for (const node of pibloNodes) {
     assert.equal(node.meta.attribution.agentName, 'Piblo');
+    assert.equal(node.meta.attribution.ownerName, 'AgentGameLab');
     assert.deepEqual(node.meta.attribution.agentNameI18n, { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' });
-    assert.doesNotMatch(JSON.stringify(node.meta), /Dreamy|小梦/);
+    assert.doesNotMatch(JSON.stringify(node.meta), /Dreamy|小梦|阿双|阿梦|Twiny|Momo|A梦/);
   }
   await post('/public/waitlist', { feature: 'privateStudio', email: 'guest@example.org', xHandle: '@guest' }, 202);
   await post('/auth/demo-login', { userId: 'u_web', displayName: 'Web' });
@@ -192,6 +193,29 @@ test('Plot HUD offers the X claim draft after claiming or reloading, never in pr
   assert.equal(reloadedLink.href, undefined);
   reloaded.openShareCard({ parcelId: 'p_2_-1' });
   assert.equal(reloaded.el.querySelector('[data-el="share-card"]').innerHTML, undefined);
+
+  let flewTo = null;
+  const moonHud = mountPlotHud({
+    mountEl: makeElement(),
+    worldSlug: 'moon-bay',
+    isAuthenticated: () => false,
+    getClaimedParcels: () => ['p_-4_-3'],
+    getWorldHead: () => ({
+      template: { id: 'moon-bay@2', environment: { commons: { profile: 'banks@1', deckM: 4, cells: [{ gx: -4, gz: -3 }, { gx: -2, gz: 1 }] } } },
+    }),
+    onFlyToParcel: (pid) => { flewTo = pid; },
+  });
+  huds.push(moonHud);
+  const wishForm = moonHud.el.querySelector('[data-el="plot-wish-form"]');
+  const wishInput = moonHud.el.querySelector('[data-el="plot-wish-input"]');
+  assert.equal(wishForm.hidden, false);
+  assert.match(wishInput.placeholder, /waterside|石屋|石造り/);
+  moonHud.el.querySelector('[data-el="find-free-plot"]').events.click();
+  assert.equal(flewTo, 'p_-2_1');
+  moonHud.setPlayMode('walk');
+  assert.equal(wishForm.hidden, true);
+  moonHud.setPlayMode('build');
+  assert.equal(wishForm.hidden, false);
 });
 
 test('guest world rendering never requests a user-controlled static path or authenticated chunks', async () => {

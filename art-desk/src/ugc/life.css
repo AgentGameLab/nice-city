@@ -87,3 +87,74 @@ body:is(.nc-wardrobe-open,.nc-drawer-open) :is(.life-bar,.life-panel) { display:
   .life-return-note { top: calc(100% + 8px); bottom: auto; max-width: calc(100vw - 30px); }
   body:has(.life-return-note) .play-bubble { display: none; }
 }
+/* Private homes: entry and room prompts, the room strip, the panel and the way-home buttons. */
+.home-bar, .home-strip, .home-panel {
+  --home-ink: #fff7e8;
+  position: absolute;
+  box-sizing: border-box;
+  color: var(--home-ink);
+  font: 500 14px/1.45 system-ui, sans-serif;
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+}
+.home-bar {
+  left: 50%; transform: translateX(-50%); bottom: 150px; z-index: 24;
+  width: max-content; max-width: min(520px, calc(100vw - 40px));
+  padding: 10px 12px; border-radius: 18px;
+  background: rgba(20,29,40,.94); border: 1px solid #e1e7ef40; box-shadow: 0 8px 28px #080e1f4d;
+}
+.home-strip {
+  left: 50%; transform: translateX(-50%); top: 14px; z-index: 26;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center;
+  max-width: min(640px, calc(100vw - 420px)); padding: 8px 12px; border-radius: 18px;
+  background: rgba(20,29,40,.94); border: 1px solid rgba(240,180,90,.5);
+}
+.home-strip p, .home-bar p { margin: 0 0 6px; }
+.home-strip p { margin: 0; flex: 1 1 200px; }
+.home-bar .home-note, .home-panel .home-note { color: #bee2e6; font-size: 13px; }
+.home-bar .home-warn, .home-panel .home-warn { color: #ffd59a; }
+.home-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.home-panel {
+  right: 20px; bottom: 132px; z-index: 34;
+  width: min(360px, calc(100vw - 40px)); max-height: calc(100dvh - 262px); overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 20px; background: rgba(20,29,40,.96); border: 1px solid #e1e7ef40; box-shadow: 0 10px 38px #080e1f54;
+  padding: 0 13px 13px;
+}
+.home-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0 6px; background: #151e2b; }
+.home-head strong { font-weight: 680; }
+.home-panel p { margin: 7px 0; }
+.home-panel section { padding: 8px 0 2px; border-top: 1px solid #ffffff25; }
+.home-panel section strong { display: block; margin-bottom: 6px; }
+.home-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.home-list button { text-align: start; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; }
+.home-list button span { color: #d6e9ec; font-weight: 500; font-size: 13px; }
+.home-check { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border-radius: 12px; background: #263345; cursor: pointer; }
+.home-check input { width: 20px; height: 20px; margin: 0; accent-color: #ffd08a; flex: none; }
+.home-sign { margin: 8px 0; background: #2d3a2f; }
+.home-bar button, .home-strip button, .home-panel button, .home-corner button {
+  color: var(--home-ink, #fff7e8); background: #303e51; min-height: 40px; min-width: 44px;
+  border: 1px solid #ecf6ff45; border-radius: 13px; font: inherit; font-weight: 600; padding: 6px 12px; cursor: pointer; max-width: 100%;
+}
+.home-bar .home-primary, .home-strip .home-primary, .home-panel .home-primary { color: #18141c; background: #ffd08a; }
+.home-bar button:hover, .home-strip button:hover, .home-panel button:hover, .home-corner button:hover { filter: brightness(1.16); }
+.home-bar :focus-visible, .home-strip :focus-visible, .home-panel :focus-visible, .home-corner :focus-visible { outline: 3px solid #86efff; outline-offset: 2px; }
+.home-bar button:disabled, .home-strip button:disabled, .home-panel button:disabled { color: #edddc2; background: #514139; cursor: default; }
+.home-corner:not([hidden]) { display: flex; gap: 6px; }
+.home-corner button { min-height: 34px; font-size: 13px; background: #123f46eb; color: #fffdf0; border-color: #ffffff4d; border-radius: 24px; }
+.home-corner .home-go { background: #ffd08a; color: #18141c; }
+.home-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.home-fade { position: fixed; inset: 0; z-index: 40; background: #0b1018; opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+.home-fade.on { opacity: 1; }
+.home-bar[hidden], .home-strip[hidden], .home-panel[hidden],
+body:is(.nc-wardrobe-open,.nc-drawer-open) :is(.home-bar,.home-strip,.home-panel) { display: none; }
+@media (prefers-reduced-motion: reduce) { .home-fade { transition: none; } }
+@media (max-width: 760px), (max-height: 560px) {
+  .home-bar { left: 12px; right: 12px; transform: none; width: auto; max-width: none; bottom: 268px; }
+  .home-strip { left: 12px; right: 12px; transform: none; max-width: none; top: 112px; justify-content: flex-start; }
+  .home-panel { left: 12px; right: 12px; width: auto; bottom: 74px; max-height: calc(100dvh - 190px); }
+  .home-bar button, .home-strip button, .home-panel button { min-height: 44px; }
+}
+@media (max-height: 410px) {
+  .home-bar { bottom: 120px; }
+  .home-panel { bottom: 14px; max-height: calc(100dvh - 92px); }
+}

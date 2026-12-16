@@ -36,7 +36,8 @@ export function followClock({slug, apply, get = fetch, mono = () => performance.
     loading = true;
     const start = mono();
     try {
-      const res = await get('/api/v4/gai/v5/worlds/'+encodeURIComponent(slug)+'/clock', {cache:'no-store',signal:AbortSignal.timeout(8000)});
+      const sig = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(8000) : undefined;
+      const res = await get('/api/v4/gai/v5/worlds/'+encodeURIComponent(slug)+'/clock', {cache:'no-store',signal:sig});
       if (!res.ok) return;
       const value = await res.json();
       if (closed || value.worldSlug !== slug || !Number.isFinite(value.serverNow) || !Array.isArray(value.weather)) return;

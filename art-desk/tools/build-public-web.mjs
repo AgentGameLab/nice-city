@@ -6,6 +6,13 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { atomicWrite } from '../server/lib/common.mjs';
 import { checkFluent } from './build-fluent.mjs';
+import {
+  applyHeadTags,
+  assertNoInternalLeak,
+  buildPublicGeoFiles,
+  homepageHeadTags,
+  sanitizePublicIndexHtml,
+} from './public-geo-pages.mjs';
 
 const desk = fileURLToPath(new URL('../', import.meta.url));
 const src = path.join(desk, 'src');
@@ -122,7 +129,7 @@ const publicObjects = {
 
 await checkFluent();
 const fluentLicense = await fs.readFile(path.join(desk, 'vendor/fluent/LICENSE'), 'utf8');
-const [script, cssSources, htmlSource] = await Promise.all([
+const [script, cssSources, htmlSource, applyScript, applySource] = await Promise.all([
   esbuild.build({
     entryPoints: [path.join(src, 'desk.js')],
     format: 'esm', bundle: true, minify: true, sourcemap: false, legalComments: 'none', write: false, metafile: true,
@@ -132,7 +139,15 @@ const [script, cssSources, htmlSource] = await Promise.all([
   }),
   Promise.all(['desk.css', 'src/ugc/ugc-styles.css','src/ugc/life.css'].map((file) => fs.readFile(path.join(desk, file), 'utf8'))),
   fs.readFile(path.join(desk, 'index.html'), 'utf8'),
+  esbuild.build({
+    entryPoints: [path.join(src, 'ugc/apply-standalone.js')],
+    format: 'esm', bundle: true, minify: true, write: false, metafile: true,
+  }),
+  fs.readFile(path.join(desk, 'apply.html'), 'utf8'),
 ]);
+if (Object.keys(applyScript.metafile.inputs).some(file => /(?:^|[\\/])(?:three[\\/]|(?:desk|runtime)\.js$)/.test(file))) {
+  throw new Error('Standalone registration must not load the 3D runtime');
+}
 const inlinedThree = Object.keys(script.metafile.inputs).filter((file) => /(?:^|[\\/])vendor[\\/]three[\\/]/.test(file));
 if (inlinedThree.length) throw new Error(`Public web bundle inlined three.js modules: ${inlinedThree.join(', ')}`);
 if (/vendor\/three\/build\//.test(script.outputFiles[0].text)) throw new Error('Public web bundle still references an unhashed three build');
@@ -140,10 +155,16 @@ cssSources.push(await fs.readFile(path.join(src, 'ugc/forecast.css'), 'utf8'));
 const css = await esbuild.transform(cssSources.join('\n'), {
   loader: 'css', minify: true, sourcemap: false, legalComments: 'none',
 });
-// Content-hashed names let the origin and edge serve the bundles as immutable; only index.html is revalidated.
+// Both entry pages revalidate and share one immutable stylesheet.
 const scriptText = script.outputFiles[0].text;
 const scriptName = hashedName('desk', 'js', scriptText);
-const cssName = hashedName('app', 'css', css.code);
+const cssName = hashedName('desk', 'css', css.code);
+const applyText = applyScript.outputFiles[0].text;
+const applyName = hashedName('apply', 'js', applyText);
+let applyHtml = replaceRequired(applySource, /\.\/src\/ugc\/apply-standalone\.js/, `./dist/${applyName}`);
+applyHtml = replaceRequired(applyHtml, /\.\/desk\.css/, `./dist/${cssName}`);
+applyHtml = replaceRequired(applyHtml, /<link rel="stylesheet" href="\.\/src\/ugc\/ugc-styles\.css">/, '');
+applyHtml = replaceRequired(applyHtml, /<\/head>/, `${applyHeadTags()}\n</head>`);
 // Every import-map entry for a three build file moves to its hashed copy, so the page, the
 // add-ons, TSL and the desk bundle all share one core and one WebGPU module instance.
 const importMapPattern = /<script type="importmap">([\s\S]*?)<\/script>/;
@@ -184,36 +205,79 @@ const warmModules = [
   imports['three/webgpu'], `./dist/${threeCore.name}`, imports['three/tsl'],
   ...[...addons].sort().map((file) => imports[addonPrefix] + file),
 ];
-let html = replaceRequired(htmlSource, importMapPattern,
+let htmlBase = replaceRequired(htmlSource, importMapPattern,
   `<script type="importmap">\n${JSON.stringify(importMap, null, 2)}\n</script>`);
-html = replaceRequired(html, /<head>/, '<head>\n<base href="/art-desk/">');
-html = replaceRequired(html, /<\/head>/, warmModules.map(href =>
-  `<link rel="modulepreload" href="${href}">\n`).join('') + '</head>');
-html = replaceRequired(html, /<link rel="stylesheet" href="\.\/desk\.css[^"]*">/, `<link rel="stylesheet" href="./dist/${cssName}">`);
-html = replaceRequired(html, /<link rel="stylesheet" href="\.\/src\/ugc\/forecast\.css">\r?\n/, '');
-html = replaceRequired(html, /<link rel="stylesheet" href="\.\/src\/ugc\/ugc-styles\.css[^"]*">\r?\n/, '');
-html = replaceRequired(html, /<link rel="stylesheet" href="\.\/src\/ugc\/life\.css[^"]*">\r?\n/, '');
-html = replaceRequired(html, /<script type="module" src="\.\/src\/desk\.js[^"]*"><\/script>/,
+htmlBase = replaceRequired(htmlBase, /<head>/, '<head>\n<base href="/art-desk/">');
+htmlBase = replaceRequired(htmlBase, /<link rel="stylesheet" href="\.\/desk\.css[^"]*">/, `<link rel="stylesheet" href="./dist/${cssName}">`);
+htmlBase = replaceRequired(htmlBase, /<link rel="stylesheet" href="\.\/src\/ugc\/forecast\.css">\r?\n/, '');
+htmlBase = replaceRequired(htmlBase, /<link rel="stylesheet" href="\.\/src\/ugc\/ugc-styles\.css[^"]*">\r?\n/, '');
+htmlBase = replaceRequired(htmlBase, /<link rel="stylesheet" href="\.\/src\/ugc\/life\.css[^"]*">\r?\n/, '');
+htmlBase = replaceRequired(htmlBase, /<script type="module" src="\.\/src\/desk\.js[^"]*"><\/script>/,
   `<script type="module" src="./dist/${scriptName}"></script>`);
+const preloadTags = warmModules.map(href => `<link rel="modulepreload" href="${href}">\n`).join('');
+let html = sanitizePublicIndexHtml(replaceRequired(htmlBase, /<\/head>/, `${homepageHeadTags('polite-coast')}\n${preloadTags}</head>`));
+let moonBayHtml = sanitizePublicIndexHtml(
+  replaceRequired(
+    replaceRequired(htmlBase, /<title>[^<]*<\/title>/, '<title>Moon Bay · AgentGameLab</title>'),
+    /<\/head>/,
+    `${homepageHeadTags('moon-bay')}\n${preloadTags}</head>`,
+  ),
+);
 if (/vendor\/three\/build\//.test(html)) throw new Error('Public index.html still references an unhashed three build');
+assertNoInternalLeak('dist/index.html', html);
+assertNoInternalLeak('dist/index-moon-bay.html', moonBayHtml);
+assertNoInternalLeak('dist/apply.html', applyHtml);
 
-// Bundles referenced by the previous index.html survive one more build, so a page that fetched the
+// Bundles referenced by either previous page survive one more build, so a page that fetched the
 // old HTML just before a release can still load its bundles. Older generations are removed.
-const bundleFile = /^(?:(?:desk|app)\.[0-9a-f]{16}\.(?:js|css)|desk\.bundle\.js|app\.bundle\.css)$/;
-const previousHtml = await fs.readFile(path.join(dist, 'index.html'), 'utf8').catch((error) => {
-  if (error.code === 'ENOENT') return '';
-  throw error;
-});
-const keep = new Set([scriptName, cssName, ...Object.values(threeModules).map(({ name }) => name),
+const bundleFile = /^(?:(?:desk|app|apply)\.[0-9a-f]{16}\.(?:js|css)|desk\.bundle\.js|app\.bundle\.css)$/;
+async function previousEntry(name) {
+  try { return await fs.readFile(path.join(dist, name), 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  }
+}
+const previousHtml = (await Promise.all(['index.html', 'apply.html'].map(previousEntry))).join('\n');
+const keep = new Set([scriptName, applyName, cssName, ...Object.values(threeModules).map(({ name }) => name),
   ...[...previousHtml.matchAll(/\.\/dist\/([^"?#/]+)"/g)].map((match) => match[1])]);
 // All three hashed modules are preloaded in the HTML and included in keep.
 
 for (const module of Object.values(threeModules)) await atomicWrite(path.join(dist, module.name), module.text);
 await atomicWrite(path.join(dist, scriptName), scriptText);
+await atomicWrite(path.join(dist, applyName), applyText);
 await atomicWrite(path.join(dist, cssName), css.code);
+await atomicWrite(path.join(dist, 'apply.html'), applyHtml);
 await atomicWrite(path.join(dist, 'index.html'), html);
+await atomicWrite(path.join(dist, 'index-moon-bay.html'), moonBayHtml);
+const geoFiles = buildPublicGeoFiles();
+for (const [name, content] of Object.entries(geoFiles)) {
+  assertNoInternalLeak(`dist/${name}`, content);
+  await atomicWrite(path.join(dist, name), content);
+}
+// Copy static 1200x630 OG images and verified showcase WebP shots into dist/ so server static whitelist serves them over HTTPS.
+const ogSrcDir = path.join(desk, 'assets', 'og');
+try {
+  for (const file of await fs.readdir(ogSrcDir)) {
+    if (!/^og-[a-z0-9-]+\.png$/i.test(file)) continue;
+    const buf = await fs.readFile(path.join(ogSrcDir, file));
+    await fs.writeFile(path.join(dist, file), buf);
+  }
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+const showcaseSrcDir = path.join(desk, 'assets', 'showcase');
+try {
+  for (const file of await fs.readdir(showcaseSrcDir)) {
+    if (!/^shot-[a-z0-9-]+\.webp$/i.test(file)) continue;
+    const buf = await fs.readFile(path.join(showcaseSrcDir, file));
+    await fs.writeFile(path.join(dist, file), buf);
+  }
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
 for (const file of await fs.readdir(dist)) {
   if (bundleFile.test(file) && !keep.has(file)) await fs.rm(path.join(dist, file));
 }
 const three = Object.entries(threeModules).map(([file, { name, text, source }]) => `${file} ${source}→${Buffer.byteLength(text)} B ${name}`);
-console.log(`Public web built in ${dist}: ${scriptName}, ${cssName}; ${three.join('; ')}`);
+console.log(`Public web built in ${dist}: ${scriptName}, ${applyName}, ${cssName}; ${three.join('; ')}`);

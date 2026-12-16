@@ -185,7 +185,7 @@ export function compileTrustedCatalog(catalogItems, trustedSources) {
   return Object.freeze({ index, trustedSources, verifiedErrors });
 }
 
-function resolveAssetBudget(asset, options) {
+export function resolveAssetBudget(asset, options) {
   if (!vector(asset.min) || !vector(asset.max)
     || asset.min[0] > asset.max[0] || asset.min[1] > asset.max[1] || asset.min[2] > asset.max[2]) {
     return null;

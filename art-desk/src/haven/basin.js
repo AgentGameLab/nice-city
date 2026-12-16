@@ -13,7 +13,7 @@ const up=new T.Vector3(0,1,0);
 
 // An explicit visitor choice. A scene containing another author's marker alone
 // cannot replace the sky. All coordinates, tint and terrain seeds are ordinary data.
-export function mountBasin({ scene, env, camera, runtime, quality, anchor, canvas, playMode, resume, firstPerson, moonBay=false,commons }) {
+export function mountBasin({ scene, env, camera, runtime, quality, anchor, playMode, resume, moonBay=false,commons }) {
   const root=new T.Group(), controller=new AbortController(), signal=controller.signal;
   const spec=anchor.json.params.haven;
   const origin=anchor.group.getWorldPosition(new T.Vector3());
@@ -239,7 +239,6 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     tide.survey(runtime,origin,datum,banks?.sync(runtime)||[]);
     lastScan=-10;
   }
-  const prevFov=camera.fov;
   function refresh() {
     goods.refresh();
     scan();
@@ -250,7 +249,6 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
       const decks=(x,z)=>deckAt(runtime,x,z);
       passageStage.arrival={x:arrive.x,z:arrive.z,yaw:Math.atan2(forward.x,forward.z)};
       playMode.walkDeck(decks,resume ? null : passageStage.arrival);
-      if(resume && !firstPerson)playMode.toggleEyes();
       walked=true;
     }
   }
@@ -336,25 +334,6 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
         T.MathUtils.smoothstep(slot.gain,0,1)*(1-T.MathUtils.smoothstep(a.score,196,676));
     });
   }
-  let previous=null;
-  canvas.addEventListener('pointerdown',e=>{
-    if(!playMode.inFirstPerson()||e.button!==0)return;
-    previous={x:e.clientX,y:e.clientY,id:e.pointerId};
-    canvas.setPointerCapture(e.pointerId);
-  },{signal});
-  canvas.addEventListener('pointermove',e=>{
-    if(previous?.id!==e.pointerId)return;
-    playMode.panWalk(e.clientX-previous.x,e.clientY-previous.y);
-    previous.x=e.clientX;previous.y=e.clientY;
-  },{signal});
-  canvas.addEventListener('lostpointercapture',()=>{previous=null},{signal});
-  window.addEventListener('keydown',e=>{
-    if(e.code==='KeyV'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey &&
-      playMode.getMode()==='walk' && !e.target?.closest?.('input,textarea,select,dialog,[contenteditable]')){
-      playMode.toggleEyes();
-      if(!playMode.inFirstPerson()){camera.fov=prevFov;camera.updateProjectionMatrix()}
-    }
-  },{signal});
 
   const sunColor=new T.Color('#ffdfb4'),moonColor=new T.Color('#94b6ff');
   const mist=new T.Color('#b1c7d2'),nightFog=new T.Color('#263750');
@@ -388,9 +367,6 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     if(!anchor.group.visible)return;
     const night=env.cityTime?.night?1:0;
     const cloud=env.lastAtmo?.overcast||0;
-    if(!recording&&playMode.inFirstPerson()&&camera.fov!==61){
-      camera.fov=61;camera.updateProjectionMatrix();
-    }
     env.sky.dome.visible=!sky.visible;
     sky.position.copy(camera.position);
     if(daySky){
@@ -438,7 +414,6 @@ export function mountBasin({ scene, env, camera, runtime, quality, anchor, canva
     if(blank)blank.visible=true;
     if(surround)surround.visible=true;
     playMode.walkDeck(null);
-    camera.fov=prevFov;camera.updateProjectionMatrix();
     scene.remove(sky,root,...bulbs);
     for(const bulb of bulbs)bulb.dispose();
     smoke?.dispose();

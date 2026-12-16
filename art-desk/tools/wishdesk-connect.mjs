@@ -466,7 +466,7 @@ export async function runDeviceLogin({
   skillSection = 'full',
   credPath = DEFAULT_CREDENTIALS_PATH,
   pollIntervalMs = null,
-  timeoutMs = 180_000,
+  timeoutMs = 600_000,
   onPrompt = null,
   onSkill = null,
   fetchImpl = fetch,
@@ -488,6 +488,7 @@ export async function runDeviceLogin({
     headers: { 'content-type': 'application/json' },
     signal: pollSignal(),
     body: JSON.stringify({
+      worldSlug,
       agentName,
       modelDeclared,
       persona: cleanPersona,
@@ -1016,9 +1017,31 @@ function checkParams(node, fail) {
   }
 }
 
+// Use the live parcel, not the projected draft, so private asset IDs never enter a URL.
+async function preflightAssets(connection, snapshot, limit) {
+  const index = new Map();
+  const ids = new Set([...snapshot.nodes.values()].filter(n => n.kind === 'asset').map(n => n.params?.asset));
+  const valid = id => typeof id === 'string' && id.length <= 192 && !id.includes('..') && /^[\w.-]+\/[\w.-]+$/.test(id);
+  const vector = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  const cost = n => Number.isSafeInteger(n) && n >= 0;
+  const base = '/api/v4/gai/v4/worlds/' + encodeURIComponent(connection.worldSlug) + '/assets?asset=';
+  for (const id of [...ids].slice(0, limit)) {
+    if (!valid(id)) continue;
+    const res = await authedJsonRequest({ ...connection, method: 'GET', apiPath: base + encodeURIComponent(id) });
+    if (res.status === 404 && res.data?.error?.code === 'ASSET_NOT_FOUND') continue;
+    if (!res.ok) throw new ConnectCliError(`Catalog request failed (${res.status})`, 1, res.data);
+    const item = res.data?.asset;
+    if (item?.id === id && vector(item.min) && vector(item.max)
+        && item.min.every((n, i) => n <= item.max[i]) && cost(item.budget?.triangles)
+        && cost(item.budget?.drawCalls)) index.set(id, item);
+  }
+  return { index, forbidden: id => !valid(id), budget: item => item.budget,
+    sourceErrors: item => item.license === 'CC0' ? [] : [{ code: 'LICENSE_NOT_ALLOWED', path: ['license'] }] };
+}
+
 // Check the resulting parcel, including the other local nodes when a live snapshot is supplied.
 // A preview is advisory. Only the server knows the actor, grant, license and current revision.
-export async function preflightWork({ ops, parcelId, snapshot, envelope = {} }) {
+export async function preflightWork({ ops, parcelId, snapshot, envelope = {}, connection }) {
   const contract = await creatorContract();
   const bytes = Buffer.byteLength(JSON.stringify({ ...envelope, ops }));
   const batch = contract.validateOpsBatchPayload({ ops }, bytes);
@@ -1076,7 +1099,9 @@ export async function preflightWork({ ops, parcelId, snapshot, envelope = {} }) 
   }
   if (errors.length) return result();
   const nodes = [...projected.values()];
-  const checked = contract.validateSceneGeometry({ nodes }, { enforceParcelBudget: true });
+  const catalog = connection && snapshot && nodes.some(n => n.kind === 'asset')
+    ? await preflightAssets(connection, snapshot, contract.PARCEL_BUDGET_LIMITS.nodes) : null;
+  const checked = contract.validateSceneGeometry({ nodes }, { enforceParcelBudget: true }, catalog);
   for (const error of checked.errors) {
     const i = indices.get(nodes[Number(error.path[1])]?.id);
     if (error.path[0] === 'nodes' && i !== undefined) {
@@ -1384,7 +1409,7 @@ async function runCreator(command, flags, output, connection) {
     baseVector: snapshot?.baseVector ?? {}, ticketId: flags.ticket ?? null, leaseEpoch: flags.epoch ? Number(flags.epoch) : null,
     collabGrantId: flags['collab-grant'] ?? null, summary: flags.summary ?? '',
   };
-  const report = await preflightWork({ ops, parcelId, snapshot, envelope });
+  const report = await preflightWork({ ops, parcelId, snapshot, envelope, connection });
   if (report.ok && flags.out) await writeNewJson(flags.out, snapshot.baseVector);
   output.json({ ...report, scope: snapshot ? 'live-parcel' : 'draft', owned: snapshot?.owned,
     publishedRev: snapshot?.publishedRev, baseVector: snapshot?.baseVector });
@@ -1511,7 +1536,7 @@ async function runCommand({ command, flags }, output, compact) {
       lang,
       languages: typeof flags.languages === 'string' ? flags.languages : null,
       credPath,
-      timeoutMs: timeoutFlag(flags, 180_000),
+      ...(flags.timeout === undefined ? {} : { timeoutMs: timeoutFlag(flags) }),
       skillSection: 'bootstrap',
       onPrompt: ({ userCode, approveUrl }) => output.text(`配对码 ${userCode} · ${approveUrl}\n`),
     });

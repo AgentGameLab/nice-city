@@ -7,7 +7,10 @@ import { QualityManager } from './render/quality.js';
 import { createRenderPipeline } from './render/pipeline.js';
 import { captureContactSheet as buildContactSheet, computePixelTelemetry, findHeroBox, projectBoxCoverage } from './render/contact-sheet.js';
 import { createLightPool } from './render/light-pool.js';
+import { createShadowScheduler } from './render/shadow-scheduler.js';
+import { createWarmScheduler, planWarm } from './render/prewarm.js';
 import { createContactShadows } from './render/contact-shadows.js';
+import { syncRoadReflections } from './render/street-materials.js';
 import { createBuildShow } from './render/build-show.js';
 import { WEATHER_UNIFORMS } from './render/weather-uniforms.js';
 import { api, setLegacyEnabled, newNodeId, getClientSessionId, setUnauthorizedHandler } from './api.js?v=20261211h';
@@ -19,17 +22,21 @@ import { createInspector } from './ui/inspector.js';
 import { createCollabStage } from './collab/collab-stage.js';
 import { createCollabUI } from './ui/auth-gate.js?v=20261211h';
 import { createPlayMode } from './play/play-mode.js';
+import { mountTourHosts } from './play/tour-hosts.js';
 import { mountMachines } from './ugc/machines.js';
 import { mountLife } from './ugc/life.js';
+import { mountPlayerVisibility } from './ugc/player-visibility.js';
+import { mountHome } from './ugc/home.js';
 import { buildHumanAvatar, buildAgentAvatar, HUMAN_PALETTES, disposeAvatar } from './play/avatar-builder.js';
 import { mountWorldShell } from './ugc/world-shell.js';
-import { mountPlotHud, recordHumanCorrection, recordPlaySample } from './ugc/plot-hud.js';
+import { mountPlotHud, recordFunnelEvent, recordHumanCorrection, recordPlaySample } from './ugc/plot-hud.js';
 import { createLivePulseStage } from './ugc/live-pulse-stage.js';
 
 import { loadCatalogMap } from './objects/gltf-loader.js';
 import { loadWorldScene, loadWorldHead, loadWorldDelta, loadWorldWindow, diffSceneNodes, prefetchPublicScene } from './ugc/world-scene.js';
 import { CHUNK_SIZE_M, isMoonTemplate } from '../tools/wishdesk-contract.mjs';
 import { safeFetchJson } from './ugc/request.js';
+import { writeErrorText } from './ugc/write-errors.js';
 import { t } from './ugc/i18n.js';
 import { mountProposalReview, projectProposal, rehearseMachines } from './ugc/proposal.js';
 import { resolveWorkLink } from './ugc/work-link.js';
@@ -39,9 +46,11 @@ import { mountForecast } from './ugc/forecast.js';
 import { mountBasin, deckAt, indexDecks } from './haven/basin.js';
 
 const URL_PARAMS = new URLSearchParams(location.search);
-const requested = URL_PARAMS.get('world') || URL_PARAMS.get('scene') || 'polite-coast';
+const RAW_PATH_WORLD = location.pathname.match(/^\/worlds\/([a-z0-9][a-z0-9-]{1,48})\/?$/i)?.[1] || '';
+const PATH_WORLD = RAW_PATH_WORLD === 'nice-city' ? 'polite-coast' : RAW_PATH_WORLD;
+const requested = PATH_WORLD || URL_PARAMS.get('world') || URL_PARAMS.get('scene') || 'polite-coast';
 const SCENE_ID = /^[a-z0-9][a-z0-9-]{1,48}$/.test(requested) ? requested : 'polite-coast';
-const localScene = URL_PARAMS.has('scene') && !URL_PARAMS.has('world');
+const localScene = URL_PARAMS.has('scene') && !PATH_WORLD && !URL_PARAMS.has('world');
 const bootFeatures = localScene ? await safeFetchJson('/api/v4/public/features') : null;
 const legacy = bootFeatures?.ok && bootFeatures.data?.publicMode === false;
 setLegacyEnabled(Boolean(legacy));
@@ -52,8 +61,79 @@ let collabStage = null;
 let collabUI = null;
 let playMode = null;
 let initialWalk = false;
+let tourHosts = null;
 let machines = null;
 let life = null;
+let nearby = null;
+let home = null;
+// A single local welcome on confirmed token exchange. Never publish a presence or move a live worker.
+let arrival = null;
+function endArrival() {
+  if (arrival?.model) {
+    arrival.model.removeFromParent();
+    disposeAvatar(arrival.model);
+    arrival.label.remove();
+    markShadowsDirty();
+  }
+  arrival = null;
+}
+function tickArrival(dt) {
+  if (!arrival) return;
+  const a = arrival;
+  if (a.owner !== worldShell.getAuthState().user?.id || a.worldSlug !== activeWorld?.slug
+    || performance.now() > a.deadline) return endArrival();
+  if (!a.model) {
+    if (document.hidden || document.querySelector('dialog[open]') || preloaderCovers()) return;
+    const spot = playMode?.isWalkingInWorld() && !home?.inside() && !proposalId;
+    const {x,z} = playMode.getState();
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    const yaw = Math.atan2(forward.x,forward.z);
+    const projected = new THREE.Vector3();
+    const pos = spot && playMode.standSpot(x,z,x+Math.sin(yaw+.52),z+Math.cos(yaw+.52), {
+      floating:true,
+      inView(px,py,pz) {
+        projected.set(px,py+1,pz).project(camera);
+        if (Math.abs(projected.x) < .16 || Math.abs(projected.x) > .70 || Math.abs(projected.z) > 1) return false;
+        if (Math.abs(projected.y) > .60) return false;
+        return Math.abs(projected.set(px,py+2.05,pz).project(camera).y) < .74;
+      },
+    });
+    if (!pos) {
+      showToast(t('pair.done'),a.name,'done');
+      return endArrival();
+    }
+    const style = worldShell.getWardrobeState();
+    a.model = buildAgentAvatar({agentId:a.agentId,paletteId:style.agentPaletteId,expression:style.agentExpression,
+      accessory:style.agentAccessory,visor:'pixel',antenna:'single'});
+    a.model.position.set(pos.x,pos.y,pos.z);
+    a.model.rotation.y = Math.atan2(camera.position.x-pos.x,camera.position.z-pos.z);
+    a.label = document.createElement('div');
+    a.label.className = 'nc-companion-arrival';
+    a.label.setAttribute('role','status');
+    a.label.textContent = a.caption;
+    a.point = new THREE.Vector3();
+    a.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    a.start = performance.now();
+    a.deadline = a.start + 7000;
+    scene.add(a.model);
+    document.body.append(a.label);
+    markShadowsDirty();
+  }
+  if (!playMode.isWalkingInWorld() || home?.inside()) return endArrival();
+  const now = performance.now();
+  const k = a.reduced ? 1 : Math.min(1,(now-a.start)/320,(a.deadline-now)/320);
+  a.model.scale.setScalar(1-(1-k)**3);
+  a.model.userData.avatarApi?.update(dt,runtime.elapsed,{reducedMotion:a.reduced});
+  const p = a.point.copy(a.model.position);
+  p.y += 2.05;
+  p.project(camera);
+  a.label.hidden = p.z < -1 || p.z > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1;
+  if (!a.label.hidden) {
+    const rect = canvas.getBoundingClientRect();
+    a.label.style.left = `${rect.left+(p.x+1)*rect.width/2}px`;
+    a.label.style.top = `${rect.top+(1-p.y)*rect.height/2}px`;
+  }
+}
 const previewSignals = new Set();
 let worldShell = null;
 let plotHud = null;
@@ -62,18 +142,39 @@ let playSampleAccum = 0;
 const r2 = (v) => Math.round(v * 1000) / 1000;
 const rad2deg = THREE.MathUtils.radToDeg;
 
-// ---------- 渲染底座（WebGPU，无 WebGPU 或 ?renderer=webgl 时安全退 WebGL2） ----------
+// ---------- 渲染底座（WebGPU，无 WebGPU 或 ?renderer=webgl / 已知残缺 WebGPU 壳浏览器时安全退 WebGL2） ----------
 window.__ncPreloader?.setStage?.(36, 'engine');
 const canvas = $('view');
-const renderer = new THREE.WebGPURenderer({
-  canvas,
-  antialias: true,
-  forceWebGL: FORCE_WEBGL,
-  powerPreference: 'high-performance',
-});
-renderer.toneMapping = THREE.AgXToneMapping;
-renderer.shadowMap.enabled = true;
-await renderer.init();
+const preferWebGL = FORCE_WEBGL || /Quark|UCBrowser/i.test(navigator.userAgent || '');
+const createRenderer = (forceWebGL) => {
+  const r = new THREE.WebGPURenderer({
+    canvas,
+    antialias: true,
+    forceWebGL,
+    powerPreference: 'high-performance',
+  });
+  r.toneMapping = THREE.AgXToneMapping;
+  r.shadowMap.enabled = true;
+  return r;
+};
+let renderer = createRenderer(preferWebGL);
+try {
+  await renderer.init();
+} catch (initError) {
+  if (!preferWebGL) {
+    console.warn('WebGPU init failed, falling back to WebGL2:', initError);
+    renderer = createRenderer(true);
+    try {
+      await renderer.init();
+    } catch (webglError) {
+      window.__ncPreloader?.failBrowser?.();
+      throw webglError;
+    }
+  } else {
+    window.__ncPreloader?.failBrowser?.();
+    throw initError;
+  }
+}
 const isWebGPU = !!renderer.backend?.isWebGPUBackend;
 
 // 跨机型低/中/高三档画质配置（CONTRACT.md §11）
@@ -103,6 +204,7 @@ const runtime = new SceneRuntime(world, {
   onMaterialReady: id => { if (id === selected && !$('tune').hidden) renderInspector(); },
 });
 runtime.setQuality(quality.preset);
+env.precipSystem.bindRoofs(runtime);
 const contacts = !legacy && createContactShadows(scene, runtime, groundY);
 let basin = null;
 let basinId = URL_PARAMS.get('basin');
@@ -116,7 +218,6 @@ function syncBasin() {
   const anchor = basinId && runtime.nodes.get(basinId);
   const enabled = basinAnchor();
   const resume=!!basin && enabled;
-  const firstPerson=playMode.inFirstPerson();
   const anchorKey=enabled ? JSON.stringify([anchor.json.transform,anchor.json.params]) : null;
   if (basin && (!enabled || basin.anchor !== anchor || basin.tier !== quality.preset.tier ||
       basin.anchorKey !== anchorKey)) {
@@ -127,7 +228,7 @@ function syncBasin() {
     pipeline.setLook(current?.env?.look);
   }
   if (enabled && !basin) {
-    basin = mountBasin({scene,env,camera,runtime,quality,anchor,canvas,playMode,resume,firstPerson,
+    basin = mountBasin({scene,env,camera,runtime,quality,anchor,playMode,resume,
       moonBay:isMoonTemplate(activeWorld?.template?.id),commons:activeWorld?.template?.environment?.commons});
     basin.anchorKey = anchorKey;
     if (!current?.env?.look) pipeline.setLook(basin.look);
@@ -140,11 +241,18 @@ function syncBasin() {
 }
 
 let lastSceneRadius = 0;
+// 阴影按需重画：哪张阴影图这一帧要画由调度器统一决定（render/shadow-scheduler.js）。
+// ?shadows=always 或 artDesk.shadows.setMode('always') 回到每帧全画。
+// 港湾（basin）自己管单张太阳阴影图的节奏，调度器不接管太阳。
+const shadows = createShadowScheduler({
+  scene, camera,
+  getCsm: () => pipeline?.getCsm?.() ?? null,
+  getSun: () => env.sun,
+  sunExternal: () => !!basin,
+  mode: URL_PARAMS.get('shadows') === 'always' ? 'always' : 'ondemand',
+});
 function markShadowsDirty() {
-  if (env?.sun?.shadow) {
-    env.sun.shadow.autoUpdate = true;
-    env.sun.shadow.needsUpdate = true;
-  }
+  shadows.invalidate();
 }
 pipeline = createRenderPipeline(renderer, scene, camera, quality.preset);
 env.sun = pipeline.configureShadows(env.sun, quality.preset, { sceneRadius: lastSceneRadius });
@@ -178,6 +286,11 @@ function applyQualityTier(preset) {
   syncQualityUI();
 }
 quality.addEventListener('qualitychange', (e) => {
+  // Pinning the active tier changes the selector, not the lighting graph.
+  if (e.detail.prevTier === e.detail.tier) {
+    syncQualityUI();
+    return;
+  }
   applyQualityTier(e.detail.preset);
   if (e.detail.mode === 'auto' && String(e.detail.reason || '').startsWith('auto:fps-downgrade')) {
     showToast('画质保护', `已自动切至${e.detail.preset.label}画质保流畅`, 'info', 5500);
@@ -188,7 +301,17 @@ const orbit = new OrbitControls(camera, canvas);
 orbit.maxPolarAngle = Math.PI * 0.495; // 不翻到地平线以下
 orbit.enableDamping = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 const gizmo = new TransformControls(camera, canvas);
-scene.add(gizmo.getHelper());
+// 手柄只在建造模式且真的挂了目标时进场景：不可见的 helper 每帧仍会被 scene.updateMatrixWorld 遍历重算
+function syncGizmoHelper() {
+  const helper = gizmo.getHelper();
+  const want = gizmo.object !== undefined && (playMode?.getMode?.() ?? 'build') === 'build';
+  if (want && !helper.parent) scene.add(helper);
+  else if (!want && helper.parent) helper.removeFromParent();
+}
+for (const name of ['attach', 'detach']) {
+  const original = gizmo[name].bind(gizmo);
+  gizmo[name] = (...args) => { original(...args); syncGizmoHelper(); return gizmo; };
+}
 
 // 落点标记：点地面时出现的贴地圆环
 const marker = new THREE.Mesh(
@@ -223,12 +346,34 @@ orbit.addEventListener('start', () => { cameraTouched = true; placeStep = 0; });
 new ResizeObserver(resize).observe(canvas);
 resize();
 
-const preloaderEl = $('nc-preloader');
-const preloaderCovers = () => !!preloaderEl && !preloaderEl.hidden && !preloaderEl.classList.contains('is-leaving');
+// 每次 renderer.render(scene, …) 都会在 scene.matrixWorldAutoUpdate 为真时遍历全场景重算世界矩阵，
+// 一帧里阴影各 pass、后处理各 pass 加起来几十次。出图前显式算一次，出图期间关掉自动更新，结束（含抛错）恢复。
+// 级联占位灯与点光阴影相机在引擎 updateBefore / renderShadow 里自己 updateMatrixWorld，不依赖这里。
+// 主相机不在场景树里（parent 为 null），引擎每次 render 单独更新它，同样先算一次再关掉。
+// 只管这个出图入口；联系表、分享卡等直接调 renderer.render 的路径保持自动更新。
 let firstViewWarming = false; // 首屏并发预编译在途：不出图，未就绪的管线不进 draw
 function renderFrame() {
   if (firstViewWarming) return;
-  views.render();
+  const sceneAuto = scene.matrixWorldAutoUpdate;
+  const cameraAuto = camera.matrixWorldAutoUpdate;
+  scene.updateMatrixWorld();
+  if (camera.parent === null && cameraAuto) camera.updateMatrixWorld();
+  scene.matrixWorldAutoUpdate = false;
+  // A planar reflector clones the incoming camera on its first render.
+  // Freezing the clone also freezes its reflected pose on later frames.
+  // Keep the world frozen, but let a basin's cameras update independently.
+  if (!basin) camera.matrixWorldAutoUpdate = false;
+  const rides = nearby?.rides;
+  try {
+    if (rides) for (const {cover} of rides) if (cover) cover.visible = false;
+    shadows.beforeRender();
+    views.render();
+    shadows.afterRender();
+  } finally {
+    if (rides) for (const {cover} of rides) if (cover) cover.visible = true;
+    scene.matrixWorldAutoUpdate = sceneAuto;
+    camera.matrixWorldAutoUpdate = cameraAuto;
+  }
 }
 
 const buildShow = createBuildShow({
@@ -256,12 +401,18 @@ function applyCityHour(sample, table) {
   env.apply(sample ? {...base,time:sample.hour,weather:sample.weatherKind} : base);
 }
 let budgetTick = 0, savedLens = null;
+// 加载遮罩不透明地盖着时只推进逻辑、不出图：那些帧没人看得见。startWorld 在 done() 之前
+// 显式 renderFrame() 出首帧，遮罩开始淡出（is-leaving）起主循环照常出图。
+// 遮罩期间的帧也不计入自动画质：加载期的长任务不代表设备稳态帧时。
+const preloaderEl = $('nc-preloader');
+const preloaderCovers = () => !!preloaderEl && !preloaderEl.hidden && !preloaderEl.classList.contains('is-leaving');
 renderer.setAnimationLoop(() => {
   if (capturingSheet || savedLens || firstViewWarming) return;
+  const covered = preloaderCovers();
   const now = performance.now();
   const rawFrameMs = now - lastFrameStamp;
   lastFrameStamp = now;
-  quality.recordFrame(rawFrameMs, now);
+  if (!covered) quality.recordFrame(rawFrameMs, now, playMode?.getMode() === 'drive');
   clock.update(now);
   const dt = Math.min(clock.getDelta(), 0.1);
   cityTime?.tick();
@@ -269,12 +420,15 @@ renderer.setAnimationLoop(() => {
   const night = env.cityTime ? Number(env.cityTime.night) : WEATHER_UNIFORMS.uNightFactor.value;
   if (playMode?.isPlaying()) {
     playMode.update(dt, runtime.elapsed, night);
+    tourHosts?.update(dt, runtime.elapsed);
   } else {
+    tourHosts?.update(dt, runtime.elapsed);
     orbit.update();
     keepAboveTerrain();
     playMode?.update(dt, runtime.elapsed, night);
   }
-  drawWorld(dt);
+  home?.tick(night);
+  drawWorld(dt, !covered);
 });
 
 // Deterministic local camera advance for creators recording a sequence. Use the
@@ -293,6 +447,8 @@ function exposeFrame(pos, target, fov, dt, fStop=0, roll=0) {
   camera.lookAt(orbit.target);
   if(roll)camera.rotateZ(roll);
   camera.updateProjectionMatrix();
+  tourHosts?.layoutCaption();
+  shadows.forceAll(); // 摆好机位出图：这一帧所有阴影都重画
   drawWorld(dt);
 }
 
@@ -304,11 +460,12 @@ function releaseLens() {
   camera.lookAt(orbit.target);
   camera.updateProjectionMatrix();
   pipeline.setLens();
+  tourHosts?.layoutCaption();
   savedLens=null;
   lastFrameStamp=performance.now();
   clock.update(lastFrameStamp);
 }
-function drawWorld(dt) {
+function drawWorld(dt, present = true) {
   // 远近裁面跟着镜头距离走：凑近摆小物件不被裁，拉远看整片开放世界也不被切
   const camDist = camera.position.distanceTo(orbit.target);
   const near = Math.min(Math.max(camDist / 400, 0.05), 2), far = Math.max(camDist * 20, 4000);
@@ -321,8 +478,11 @@ function drawWorld(dt) {
   if (marker.visible) marker.scale.setScalar(Math.max(1, camera.position.distanceTo(marker.position) / 25)); // 远看也看得见落点
   runtime.tick(dt, camera);
   basin?.tick(runtime.elapsed, !!savedLens);
+  nearby?.tick(dt, runtime.elapsed);
+  if (arrival) tickArrival(dt);
+  syncRoadReflections(runtime, camera, nearby?.rides);
   life?.tick();
-  if (contacts) contacts.update(camera, playMode?.getMode() === 'walk' ? playMode.getHumanAvatar() : null);
+  if (contacts) contacts.update(camera, playMode?.getMode() === 'walk' ? playMode.getHumanAvatar() : null, nearby?.rides);
   lightPool.trackMobile();
   buildShow.update(dt);
   collabStage?.tick(dt);
@@ -332,7 +492,8 @@ function drawWorld(dt) {
       reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     });
   }
-  if (!legacy && playMode?.isPlaying()) {
+  // A private room's position is nobody's business: no play samples from inside one.
+  if (!legacy && playMode?.isPlaying() && !home?.inside()) {
     playSampleAccum += dt;
     if (playSampleAccum >= 3.0) {
       playSampleAccum = 0;
@@ -347,10 +508,11 @@ function drawWorld(dt) {
       });
     }
   }
+  if ((budgetTick & 63) === 7) followWarm();
   if ((budgetTick++ & 15) === 0) lastLightBudget = lightPool.update(runtime, camera.position, quality.preset, WEATHER_UNIFORMS.uNightFactor.value);
   if (selected && runtime.nodes.get(selected)) selBox.box.setFromObject(partMesh() || runtime.nodes.get(selected).group);
   placeObjbar();
-  renderFrame();
+  if (present) renderFrame();
 }
 
 // ---------- 场景状态 ----------
@@ -520,6 +682,9 @@ function focusLiveTarget({ nodeIds = [], center = null, parcelId = '', stroll = 
 const streamRequested = !legacy && URL_PARAMS.get('stream') === '1'
   && !proposalId && !URL_PARAMS.get('work') && !URL_PARAMS.get('plot');
 function interestPoint() {
+  // A private room is far from every map; streaming keeps following the building it belongs to.
+  const anchor = home?.anchor();
+  if (anchor) return anchor;
   const player = playMode?.getState();
   return player && player.mode !== 'build' ? player : orbit.target;
 }
@@ -587,6 +752,7 @@ async function refreshPublicWorldDelta(build = null, pulse = null, move = null) 
           : null;
         await adopt({ rev: nextRev, scene: nextScene, skipAutoFrame: true, delta: deltaPayload });
         if (viewerEpoch !== epoch) return { updated: false, changedIds: [] };
+        if (warmState?.epoch === epoch) warmPlayMaterials(epoch);
         activeWorld = { ...latestWorld, publishedRev: nextRev };
         plotHud?.refreshLandmark?.();
         if (!move && changedIds.length && !playMode?.isPlaying()) {
@@ -749,6 +915,48 @@ async function send(label, ops) {
   return false;
 }
 
+// ---------- 漫步时拖拽转镜头、滚轮调远近 ----------
+// 第三人称与第一人称共用：拖拽转身并俯仰，滚轮推到最近进第一人称。
+// 触屏：左下半屏按下就地出摇杆，其余位置拖动转视角，两根手指互不抢。
+let gaze = null, thumb = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (legacy || e.button !== 0 || !playMode?.isPlaying()) return;
+  const rect = canvas.getBoundingClientRect();
+  if (thumb === null && e.pointerType !== 'mouse' &&
+      e.clientX - rect.left < rect.width * .5 && e.clientY - rect.top > rect.height * .42) {
+    thumb = e.pointerId;
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    playMode.stickStart(e.clientX, e.clientY);
+    return;
+  }
+  if (gaze || playMode.getMode() !== 'walk') return;
+  gaze = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false };
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (thumb === e.pointerId) return playMode.stickMove(e.clientX, e.clientY);
+  if (gaze?.id !== e.pointerId) return;
+  const dx = e.clientX - gaze.x, dy = e.clientY - gaze.y;
+  if (!gaze.moved && Math.hypot(dx, dy) <= 4) return; // 留给点选
+  if (!gaze.moved) { gaze.moved = true; playMode.setPanning(true); }
+  playMode.panWalk(dx, dy);
+  gaze.x = e.clientX; gaze.y = e.clientY;
+});
+const endGaze = (e) => {
+  if (thumb === e.pointerId) { thumb = null; playMode?.stickEnd(); return; }
+  if (gaze?.id !== e.pointerId) return;
+  gaze = null;
+  playMode?.setPanning(false);
+};
+canvas.addEventListener('pointerup', endGaze);
+canvas.addEventListener('pointercancel', endGaze);
+canvas.addEventListener('lostpointercapture', endGaze);
+canvas.addEventListener('wheel', (e) => {
+  if (legacy || playMode?.getMode() !== 'walk') return;
+  e.preventDefault();
+  playMode.zoomWalk(e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY);
+}, { passive: false });
+
 // ---------- 点选 ----------
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
@@ -861,6 +1069,7 @@ function groundY(x, z) {
 let dragOnGround = false;
 const _wp = new THREE.Vector3();
 gizmo.addEventListener('objectChange', () => {
+  shadows.markUrgent(); // 拖拽是编辑：这一帧的投影物变化不分频
   if (!dragOnGround || gizmo.mode !== 'translate' || !gizmo.axis || gizmo.axis.includes('Y')) return;
   const g = gizmo.object;
   g.getWorldPosition(_wp);
@@ -943,7 +1152,7 @@ addEventListener('keydown', async (e) => {
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); await undoRedo(e.shiftKey); return; }
   if (mod && e.key.toLowerCase() === 'd' && selected) { e.preventDefault(); await duplicate(selected); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selected) { await removeSelected(); return; }
-  if (!mod && !e.altKey && e.key.toLowerCase() === 'v') { controls.setView(viewModes[(viewModes.indexOf(views.mode)+1)%viewModes.length]); return; }
+  if (!mod && !e.altKey && e.key.toLowerCase() === 'v' && (legacy || !playMode?.isPlaying())) { controls.setView(viewModes[(viewModes.indexOf(views.mode)+1)%viewModes.length]); return; }
   if (!mod && !e.altKey && e.key.toLowerCase() === 'b') { studio.toggle(); return; }
   if (!mod && !e.altKey && e.key.toLowerCase() === 'm') { studio.toggle('materials'); return; }
   if (e.key === 'Escape') { if (closeTopPanel()) return; select(null); marker.visible = false; hit = null; return; }
@@ -1098,6 +1307,7 @@ $('say').addEventListener('submit', async (e) => {
 
 // 当前画面＋落点红圈，给会话看「指的是哪」
 async function captureShot(maxWidth = 1280) {
+  shadows.forceAll();
   renderFrame();
   const src = renderer.domElement;
   const w = Math.min(Math.max(1, Math.floor(maxWidth) || 1280), src.width);
@@ -1249,6 +1459,7 @@ async function handleShotRequest(ev) {
       let telemetry = null;
       try {
         await new Promise((resolve) => requestAnimationFrame(resolve));
+        shadows.forceAll();
         renderFrame();
         const src = renderer.domElement;
         const w = Math.min(1280, src.width || 1280);
@@ -1856,8 +2067,10 @@ playMode = createPlayMode({
   onHudUpdate: (telemetry) => worldShell?.updatePlayHud?.(telemetry),
   getSignals: () => proposalId ? previewSignals : machines?.signals,
   getTidePhase: () => proposalId ? null : currentTide?.name,
+  getWorldSlug: () => activeWorld?.slug || SCENE_ID,
   onNearbyWork: (nodeId) => plotHud?.setNearbyWork?.(nodeId),
   onCustomizeAvatar: !legacy ? () => worldShell?.openWardrobe?.('human') : null,
+  onViewChange: (eyes) => worldShell?.setWalkView?.(eyes),
   onModeChange: (nextMode) => {
     for (const btn of document.querySelectorAll('#play-mode-switch [data-play-mode]')) {
       btn.setAttribute('aria-checked', String(btn.dataset.playMode === nextMode));
@@ -1882,6 +2095,7 @@ playMode = createPlayMode({
     } else {
       gizmo.getHelper().visible = legacy || Boolean(selected);
     }
+    syncGizmoHelper();
   },
 });
 
@@ -1893,11 +2107,17 @@ $('parcel-grid-btn')?.addEventListener('click', (e) => {
   e.currentTarget.setAttribute('aria-pressed', String(next));
 });
 
+const PUBLIC_WORLD_PATHS = { 'polite-coast': '/worlds/nice-city', 'moon-bay': '/worlds/moon-bay' };
 function navigateWorld(slug) {
   if (!slug) return;
   const url = new URL(location.href);
-  for (const key of ['scene', 'plot', 'work', 'node', 'v', 'rev', 'proposal', 'device_code','basin']) url.searchParams.delete(key);
-  url.searchParams.set('world', slug);
+  for (const key of ['world', 'scene', 'plot', 'work', 'node', 'v', 'rev', 'proposal', 'device_code', 'basin']) url.searchParams.delete(key);
+  if (PUBLIC_WORLD_PATHS[slug]) {
+    url.pathname = PUBLIC_WORLD_PATHS[slug];
+  } else {
+    url.pathname = '/art-desk/index.html';
+    url.searchParams.set('world', slug);
+  }
   location.assign(url);
 }
 
@@ -2045,6 +2265,11 @@ function mountPlayground() {
     },
     onMoreAction: (act) => {
       if (act === 'walk') playMode?.setMode('walk');
+      else if (act === 'walk-view') {
+        if (playMode.getMode() !== 'walk') playMode.setMode('walk');
+        playMode.toggleEyes();
+        canvas.focus({ preventScroll: true });
+      }
       else if (act === 'parcel-grid') {
         const next = playMode.setParcelGridVisible(!playMode.isParcelGridVisible());
         $('parcel-grid-btn')?.setAttribute('aria-pressed', String(next));
@@ -2073,9 +2298,23 @@ function mountPlayground() {
     },
     onOpenPostcard: () => plotHud?.openShareCard?.(),
     getFocus: () => plotHud?.getFocus(),
+    onPairReturn: () => {
+      URL_PARAMS.delete('device_code');
+      nearby?.refresh();
+    },
+    onAgentArrival: event => {
+      endArrival();
+      arrival = {...event,deadline:performance.now()+60000};
+    },
+    onAgentRevoke: grantId => {
+      if (arrival?.grantId === grantId) endArrival();
+    },
     onAuthChange: () => {
+      endArrival();
       viewerEpoch++;
+      playMode?.resetVisitorVehicles();
       life?.reset();
+      if (!new URLSearchParams(location.search).has('device_code')) nearby?.refresh();
       publicSyncInFlight = null;
       plotHud?.clearSessionLikes?.();
       if (activeWorld && activeWorld.visibility !== 'open') location.reload();
@@ -2103,6 +2342,7 @@ function mountPlayground() {
     onMinimapFocus: focusLiveTarget,
     onToast: showToast,
   });
+  worldShell.setWalkView?.(playMode.prefersEyes());
 
   plotHud = mountPlotHud({
     mountEl: $('stage'),
@@ -2110,6 +2350,7 @@ function mountPlayground() {
     renderer,
     scene,
     camera,
+    buildTarget: () => orbit.target,
     runtime,
     onToast: (title, msg, kind, ttl) => showToast(title, msg, kind, ttl),
     onSwitchBuild: (_, result) => navigateWorld(result.work.worldSlug),
@@ -2128,7 +2369,7 @@ function mountPlayground() {
       if (!focusLiveTarget({ nodeIds: [id], stroll: false })) return;
       playMode.visit(id);
     },
-    onRequireAuth: () => worldShell?.openWelcomeModal?.({ focusAuth: true, authReason: 'action' }),
+    onRequireAuth: (authReason = 'action') => worldShell?.openWelcomeModal?.({ focusAuth: true, authReason }),
     getViewerId: () => worldShell.getAuthState().user?.id ?? null,
     onOpenDrawer: () => {
       closePublicUtilityPopovers();
@@ -2136,6 +2377,7 @@ function mountPlayground() {
     },
     getBetaCode: () => worldShell?.getFeatureState?.()?.betaCode || '',
     getClaimedParcels: () => worldShell?.getClaimedParcels?.() || [],
+    getWorldHead: () => worldShell?.getWorldHead?.() || activeWorld || null,
     onFlyToParcel: (parcelId) => focusLiveTarget({ parcelId }),
   });
 
@@ -2187,34 +2429,99 @@ async function previewProposal(world, original) {
       const res = await safeFetchJson(endpoint + '/approve', {
         method: 'POST', body: JSON.stringify({ decision }),
       });
-      if (!res.ok) throw new Error(res.errorMessage || t('visit.stale'));
+      if (!res.ok) throw new Error(writeErrorText(res, t, t('visit.stale')));
       back();
     },
   });
 }
 
+// ---------- 空闲预热 ----------
+// 第一次转镜时视野外的物件才进渲染列表，同步建材质会卡一大帧。空闲片里一次只预热
+// 一个视野外的近处静止物件（或一种通用表面），离访客由近到远；同一份材质签名只预热一次。
+// 没有 WebGPU / compileAsync、或浏览器没有 requestIdleCallback 时什么也不做。
+const warmFrustum = new THREE.Frustum();
+const warmMatrix = new THREE.Matrix4();
+const warmSphere = new THREE.Sphere();
+const warmer = createWarmScheduler({
+  requestIdle: typeof window.requestIdleCallback === 'function'
+    ? (fn, timeout) => window.requestIdleCallback(fn, { timeout }) : null,
+  cancelIdle: handle => window.cancelIdleCallback?.(handle),
+  nextFrame: fn => requestAnimationFrame(() => fn()),
+  warm: root => pipeline.warmObject(root),
+  log: (stage, error) => console.warn('Gameplay pipeline warmup failed', stage, error),
+});
+let warmState = null; // { epoch, key, origin, radius }
+const warmBudget = () => quality.preset?.tier === 'low' ? { radius: 24, limit: 6 } : { radius: 48, limit: 24 };
+function warmInView(position) {
+  warmMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  warmFrustum.setFromProjectionMatrix(warmMatrix, camera.coordinateSystem, camera.reversedDepth);
+  warmSphere.center.copy(position);
+  warmSphere.radius = 2;
+  return warmFrustum.intersectsSphere(warmSphere);
+}
+function warmQueue() {
+  const queue = [];
+  // Compile the translucent tyre spray before the first acceleration, also
+  // when rain begins after arriving. The hidden mesh has no simulated drops.
+  if (quality.preset?.tier === 'high' && !warmer.warmed.has('tyre-spray') &&
+      Array.from(runtime.nodes.values()).some(r => r.content?.userData?.isVehicle)) {
+    const spray = playMode?.prepareWheelSpray();
+    if (spray && !spray.visible) queue.push({ root: spray, keys: ['tyre-spray'], alive: () => !spray.visible });
+  }
+  const actor = playMode?.getHumanAvatar();
+  // 建造态里隐藏的角色：进漫步第一帧就要画它。已经可见（第三人称开场）的跳过，后面照常。
+  if (actor && !actor.visible && playMode.getMode() === 'build' && !warmer.warmed.has('actor:' + actor.uuid)) {
+    queue.push({
+      root: actor, keys: ['actor:' + actor.uuid],
+      prepare: () => actor.userData.avatarApi?.setVisualMode('solid'),
+      alive: () => !actor.visible && playMode.getMode() === 'build',
+    });
+  }
+  const records = [];
+  const point = new THREE.Vector3();
+  for (const [id, rec] of runtime.nodes) {
+    const content = rec.content;
+    if (!content || !rec.json || !rec.group?.parent) continue;
+    const behaviors = rec.json.meta?.behaviors;
+    if (Array.isArray(behaviors) && behaviors.length) continue; // 会动的物件交给第一次出图
+    const params = rec.json.params || {};
+    const surface = rec.json.kind === 'box' && params.finish && !params.pack ? String(params.finish) : null;
+    const position = point.setFromMatrixPosition(rec.group.matrixWorld).clone();
+    records.push({
+      root: content, position, surface, path: rec.json.kind === 'path',
+      alive: () => runtime.nodes.get(id) === rec && rec.content === content && !!rec.group.parent && !warmInView(position),
+    });
+  }
+  const { radius, limit } = warmBudget();
+  const origin = interestPoint();
+  warmState.origin = { x: origin.x, z: origin.z };
+  warmState.radius = radius;
+  const common = { origin, inView: rec => warmInView(rec.position) };
+  // Long roads, railings and light strings can extend across neighbourhoods.
+  // Their origin can be far outside the walking radius even in a close-up.
+  const paths = planWarm({ ...common, records: records.filter(r => r.path),
+    radius: radius * 4, limit: Math.floor(limit / 2), warmed: warmer.warmed });
+  const near = planWarm({ ...common, records, radius, limit: limit - paths.length,
+    warmed: new Set([...warmer.warmed, ...paths.flatMap(r => r.keys)]) });
+  return queue.concat(near, paths);
+}
 function warmPlayMaterials(epoch) {
-  if (!window.requestIdleCallback || !pipeline.warmObject) return;
-  const valid = () => viewerEpoch === epoch && !wardrobePreview.open && playMode.getMode() === 'build';
-  requestAnimationFrame(() => requestIdleCallback(async () => {
-    const actor = playMode.getHumanAvatar();
-    if (!valid() || !actor || actor.visible) return;
-    try {
-      actor.userData.avatarApi.setVisualMode('solid');
-      await pipeline.warmObject(actor);
-      const seen = new Set();
-      for (const rec of runtime.nodes.values()) {
-        const finish = rec.json.kind === 'box' && rec.json.params?.finish;
-        if (!finish || seen.has(finish) || rec.json.params.pack || !rec.content) continue;
-        seen.add(finish);
-        await new Promise(done => requestIdleCallback(() => done()));
-        if (!valid()) return;
-        await pipeline.warmObject(rec.content);
-      }
-    } catch (error) {
-      console.warn('Gameplay pipeline warmup failed', error);
-    }
-  }));
+  if (proposalId || !pipeline.canWarm?.()) return;
+  // 换世界或画质重建管线后，旧的签名不再代表已编译。
+  const key = `${quality.preset?.tier}|${pipeline.getInfo().mode}`;
+  if (warmState?.epoch !== epoch || warmState.key !== key) warmer.reset();
+  warmState = { epoch, key, origin: null, radius: 0 };
+  warmer.request({
+    valid: () => viewerEpoch === epoch && !wardrobePreview.open && !capturingSheet && !savedLens,
+    plan: warmQueue,
+  });
+}
+// 访客走出上一轮预热半径的一半时，围绕新位置再排一轮（只排没见过的签名）。
+function followWarm() {
+  if (!warmState?.origin || warmState.epoch !== viewerEpoch) return;
+  const p = interestPoint();
+  if (Math.hypot(p.x - warmState.origin.x, p.z - warmState.origin.z) < warmState.radius / 2) return;
+  warmPlayMaterials(viewerEpoch);
 }
 
 async function startWorld(world) {
@@ -2253,10 +2560,20 @@ async function startWorld(world) {
       } else if (shared.status === 'updated') {
         showToast(world.name, t('visit.updated'), 'info', 6000);
       }
-    } else if (!proposalId && world.visibility === 'open' && !URL_PARAMS.has('device_code')) {
+    } else if (!proposalId && world.visibility === 'open') {
       openWalk = !streaming;
       initialWalk = true;
-      try { playMode.beginWalk(); } finally { initialWalk = false; }
+      // 镇民与委托条：作者摆了有序打卡线的世界才会出现。
+      tourHosts ||= mountTourHosts({
+        scene, camera, canvas, playMode, slug: world.slug,
+        worldName: () => activeWorld?.name || world.name || '',
+        onPostcard: () => plotHud?.openShareCard?.(),
+        onBringAgent: () => document.querySelector('[data-el="connect-btn"]')?.click(),
+        paused: () => !!home?.inside(),
+        homeHint: () => home?.hint() ?? '',
+        operable: operableWorks,
+      });
+      try { playMode.beginWalk({ glide: !URL_PARAMS.has('device_code') && tourHosts.firstVisit() }); } finally { initialWalk = false; }
       cameraTouched = true;
     }
     if (playMode.getMode() === 'walk') playMode.update(0, runtime.elapsed || 0);
@@ -2275,25 +2592,45 @@ async function startWorld(world) {
       if (epoch !== viewerEpoch) return location.reload();
     }
     renderFrame();
+    // renderFrame only submits the street. On a cold device the GPU can
+    // still be compiling it when the loading card would normally disappear.
+    if (isWebGPU && preloaderCovers()) {
+      await renderer.backend.device.queue.onSubmittedWorkDone();
+      if (epoch !== viewerEpoch) return location.reload();
+    }
     worldShell.markSceneReady();
     forecast?.dispose();
     forecast = !proposalId && world.visibility === 'open' ? mountForecast($('stage')) : null;
     cityTime?.tick(true);
     machines?.dispose();
     life?.dispose();
+    home?.dispose();
+    home = null;
+    nearby?.dispose();
+    nearby = null;
     if (!proposalId && world.visibility === 'open') {
       livePulse.start();
       if (streaming) followPublicWindow(epoch);
+      nearby = mountPlayerVisibility({
+        scene, runtime, play:playMode, slug:world.slug, auth:() => worldShell.getAuthState(),
+        defer: URL_PARAMS.has('device_code'),
+        revision:() => adoptedRev, seat:() => life?.visibleSeat(), validSeat:ref => life?.validSeat(ref),
+        checkStep:act => machines?.checkStep(act), machineVersion:nodeId => machines?.knownVersion(nodeId),
+      });
       machines = mountMachines({
+        nearby,
         instrument: { owns: item=>bayVisit?.owns(item),
           intercept: (...args)=>bayVisit?.intercept(...args),
           acknowledge: (...args)=>bayVisit?.acknowledge(...args) },
         nodes: runtime.nodes, slug: world.slug, player: () => playMode.getState(),
         revision: () => adoptedRev, focus: () => plotHud.getFocus(), toast: showToast,
         authenticated: () => worldShell.getAuthState().authenticated,
-        login: () => worldShell.openWelcomeModal({ focusAuth: true, authReason: 'action' }),
+        viewer: () => worldShell.getAuthState().user,
+        login: () => worldShell.openWelcomeModal({ focusAuth: true, authReason: 'guest_machine' }),
+        tried: item => tourHosts?.tried(item.workId),
       });
       life = mountLife({
+        seatVisible:(nodeId, gripId) => nearby?.seatVisible(nodeId, gripId),
         runtime, scene, slug: world.slug, play: playMode, orbit,
         cycleSec: () => cityTime?.table()?.cycleSec,
         thank: ({workId,nodeId}) => plotHud.openWork(workId, { originalNode: nodeId }),
@@ -2301,8 +2638,14 @@ async function startWorld(world) {
         auth: () => worldShell.getAuthState(),
         login: () => worldShell.openWelcomeModal({ focusAuth: true, authReason: 'action' }),
       });
+      home = mountHome({
+        scene, camera, canvas, runtime, play: playMode, slug: world.slug, tour: tourHosts, kit: runtime.kit,
+        auth: () => worldShell.getAuthState(), toast: showToast,
+        login: () => worldShell.openWelcomeModal({ focusAuth: true, authReason: 'home' }),
+      });
     }
     window.__ncPreloader?.done?.();
+    recordFunnelEvent('world_ready', { worldSlug: activeWorld?.slug || SCENE_ID }, { onceKey: `world_ready:${activeWorld?.slug || SCENE_ID}` });
     if (!proposalId) warmPlayMaterials(epoch);
   } catch (error) {
     window.__ncPreloader?.done?.();
@@ -2313,6 +2656,22 @@ async function startWorld(world) {
   }
 }
 
+
+// Works with a publicly discoverable machine, keyed to where the machine stands.
+let operableKey = '', operable = new Map();
+function operableWorks() {
+  const key = adoptedRev + ':' + runtime.nodes.size;
+  if (key === operableKey) return operable;
+  operableKey = key;
+  operable = new Map();
+  for (const { json } of runtime.nodes.values()) {
+    const p = json?.transform?.p;
+    if (json?.meta?.interactive && json.meta.workId && p && !operable.has(json.meta.workId)) {
+      operable.set(json.meta.workId, { x: p[0], z: p[2] });
+    }
+  }
+  return operable;
+}
 
 function stopAuthenticatedSession() {
   pendingAgentArrival = null;
@@ -2354,6 +2713,7 @@ setUnauthorizedHandler(async () => {
 
 if (legacy) {
   window.__ncPreloader?.done?.();
+  recordFunnelEvent('world_ready', { worldSlug: SCENE_ID }, { onceKey: `world_ready:${SCENE_ID}` });
   document.body.dataset.publicUi = 'false';
   const initialAuth = await api.authMe();
   if (initialAuth.ok && (initialAuth.data?.authenticated || initialAuth.data?.authDisabled)) {
@@ -2429,6 +2789,7 @@ window.artDesk = {
   worldShell,
   plotHud,
   livePulse,
+  get home() { return home; },
   syncPublicWorld: refreshPublicWorldDelta,
   focusLiveTarget,
   clientSessionId: CLIENT_SESSION_ID,
@@ -2438,10 +2799,17 @@ window.artDesk = {
   setQuality(tier) { return quality.setQuality(tier, { persist: false, reason: 'api' }); },
   getQuality() { return quality.getQuality(); },
   stats: getStats,
+  shadows: {
+    setMode: mode => shadows.setMode(mode), getMode: () => shadows.getMode(), stats: () => shadows.stats(),
+    setDebug: opts => shadows.setDebug(opts), invalidate: () => shadows.invalidate(), forceAll: () => shadows.forceAll(),
+    get last() { return shadows.last; },
+  },
+  // 空闲预热计数（实机验收用）：scheduler 是排程，pipeline.matched 是命中真实出图 context 的次数。
+  warm: { stats: () => ({ scheduler: warmer.stats(), pipeline: pipeline.getWarmStats?.() ?? null }) },
   async captureContactSheet(opts) {
     return buildContactSheet({
       camera, orbit, renderer, runtime, world, env, renderFrame: pipeline.render, setHelpersVisible,
-      setCapturing: (flag) => { capturingSheet = !!flag; },
+      setCapturing: (flag) => { capturingSheet = !!flag; shadows.hold(!!flag); },
       get selected() { return selected; },
       getQuality: () => quality.getQuality(),
     }, opts);

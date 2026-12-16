@@ -20,6 +20,7 @@ export function createSignals({ state, machines, emitEvent, nowIso, assertWorldA
       ? normalizeReaction(node.meta.behaviors.find(b => b?.type === 'reaction')) : null;
     const outputs = new Set();
     if (rule?.emit) outputs.add(workId + '/' + rule.emit);
+    if (rule?.relay) outputs.add(workId + '/' + rule.relay);
     // Machine visuals have their own state budget. They can be observed, but
     // subscriptions cannot advance the machine or inject an additional edge.
     if (machines.active(slug, node)) {

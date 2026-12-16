@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { lifeNode } from './life-state.js';
+import { label } from './life-menu.js';
 
 function frameOf(group, p, rotation) {
   const position = group.localToWorld(new THREE.Vector3(...p));
@@ -11,6 +12,125 @@ function frameOf(group, p, rotation) {
 
 export function seatTransform(rec, grip) {
   return {...frameOf(rec.group,grip.p,grip.r),pose:grip.pose,nodeId:rec.json.id};
+}
+
+// A folded enamel card reads from either side of a bench. It describes the
+// seat, never the visitor or their actions. Both faces use the same print.
+function printSeatCard(canvas, text) {
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#a65825';
+  ctx.fillRect(0,0,512,288);
+  ctx.fillStyle = '#e3ab54';
+  ctx.fillRect(2,3,508,282);
+  ctx.fillStyle = '#fff1ca';
+  ctx.fillRect(10,13,492,260);
+  ctx.strokeStyle = '#995022';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(24,28,464,230);
+  // Use the same closed mark at a distance and the menu's words up close.
+  ctx.fillStyle = '#c2371f';
+  ctx.beginPath();
+  ctx.arc(256,86,49,0,Math.PI*2);
+  ctx.fill();
+  for (const x of [81,330]) {
+    ctx.fillRect(x,87,101,4);
+    ctx.fillRect(x+22,99,57,3);
+  }
+  ctx.fillStyle = '#fff8e8';
+  ctx.fillRect(223,76,66,20);
+  ctx.fillStyle = '#162f2f';
+  ctx.font = 'bold 76px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text,256,195,428);
+}
+
+function seatCards(runtime,scene,play,seatVisible) {
+  const max = 12, slope = .43, h = .244;
+  const face = new THREE.Object3D(), matrix = new THREE.Matrix4();
+  const sides = [0,Math.PI].map(yaw=>{
+    face.rotation.set(-slope,yaw,0,'YXZ');
+    face.position.set(0,.004+h*Math.cos(slope)/2, Math.cos(yaw)*h*Math.sin(slope)/2);
+    face.updateMatrix();
+    return face.matrix.clone();
+  });
+  const position = new THREE.Vector3(), orientation = new THREE.Quaternion(), scale = new THREE.Vector3();
+  let cards, caption, text, pending = [];
+  function create() {
+    const paper = document.createElement('canvas');
+    paper.width = 512;
+    paper.height = 288;
+    const map = new THREE.CanvasTexture(paper);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.MeshStandardMaterial({map,roughness:.49,metalness:.08,
+      emissiveMap:map,emissive:0xffffff,emissiveIntensity:.18});
+    const geo = new THREE.BoxGeometry(.434,h,.012);
+    const uv = geo.getAttribute('uv');
+    // The folds and the inside use only the brass trim.
+    for (let i=0;i<uv.count;i++) if (geo.attributes.normal.getZ(i)<.9) uv.setXY(i,.005,.5);
+    cards = new THREE.InstancedMesh(geo,material,max*2);
+    cards.name = 'occupied-seat-cards';
+    cards.raycast = () => {};
+    cards.castShadow = cards.receiveShadow = true;
+    cards.frustumCulled = false;
+    cards.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(cards);
+  }
+  function set(items) {
+    pending = [];
+    if (cards) cards.visible = false;
+    if (!items.length) return;
+    text = label('life-taken');
+    const {x,y,z} = play.getState();
+    for (const {nodeId,grip} of items) {
+      const rec = runtime.nodes.get(nodeId);
+      if (!rec?.group || grip.pose!=='sit') continue;
+      const {position:p} = seatTransform(rec,grip);
+      const distance = Math.hypot(p.x-x,p.y-y,p.z-z);
+      const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(...grip.r.map(THREE.MathUtils.degToRad)));
+      pending.push({nodeId,grip,rec,json:rec.json,rotation,distance});
+    }
+    pending.sort((a,b)=>a.distance-b.distance);
+  }
+  function tick() {
+    if (!pending.length) return;
+    if (cards) cards.visible = false;
+    if (play.getMode() === 'build') return;
+    const player = play.getState();
+    let count = 0;
+    for (const {nodeId,rec,grip,json,rotation} of pending) {
+      if (runtime.nodes.get(nodeId)!==rec || rec.json!==json || !rec.group.visible || json.overrides?.visible === false) continue;
+      if (seatVisible?.(nodeId, grip.id)) continue;
+      rec.group.localToWorld(position.fromArray(grip.p));
+      if (Math.hypot(position.x-player.x,position.y-player.y,position.z-player.z)>12) continue;
+      if (!cards) create();
+      rec.group.getWorldQuaternion(orientation).multiply(rotation);
+      rec.group.getWorldScale(scale);
+      scale.setScalar(Math.min(1,Math.abs(scale.x),Math.abs(scale.z)));
+      matrix.compose(position,orientation,scale);
+      for (const side of sides) cards.setMatrixAt(count++,face.matrix.multiplyMatrices(matrix,side));
+      if (count === max*2) break;
+    }
+    if (!count) return;
+    if (caption !== text) {
+      caption = text;
+      printSeatCard(cards.material.map.image,text);
+      cards.material.map.needsUpdate = true;
+    }
+    cards.instanceMatrix.needsUpdate = true;
+    cards.count = count;
+    cards.visible = true;
+  }
+  function dispose() {
+    pending = [];
+    if (!cards) return;
+    cards.removeFromParent();
+    cards.dispose();
+    cards.geometry.dispose();
+    cards.material.map.dispose();
+    cards.material.dispose();
+  }
+  return {set,tick,dispose};
 }
 
 export function handTransform(avatar, group, grip) {
@@ -48,7 +168,8 @@ export function displayPlan(nodes, rows, equipped, now) {
 
 // A second SceneRuntime owns only the currently shown instances. This keeps
 // the original transforms, attribution, materials and serialized scene intact.
-export function mountLifeScene({runtime, scene, play, serverNow}) {
+export function mountLifeScene({runtime, scene, play, serverNow, seatVisible}) {
+  const occupied = seatCards(runtime,scene,play,seatVisible);
   const root = new THREE.Group();
   scene.add(root);
   const mobile = new Map();
@@ -134,6 +255,7 @@ export function mountLifeScene({runtime, scene, play, serverNow}) {
   }
 
   function tick() {
+    occupied.tick();
     if (collection) {
       const t = Math.min(1,(performance.now()-collection.start)/360);
       if (t < 1) collection.group.scale.copy(collection.scale).multiplyScalar(1-t*t*(3-2*t));
@@ -175,6 +297,7 @@ export function mountLifeScene({runtime, scene, play, serverNow}) {
   }
   function dispose() {
     disposed = true;
+    occupied.dispose();
     cancelCollection();
     mobile.clear();
     if (runtime.mobileLights === mobile) delete runtime.mobileLights;
@@ -190,5 +313,5 @@ export function mountLifeScene({runtime, scene, play, serverNow}) {
     play.setRestSeat(null);
     play.setLifeHands(false);
   }
-  return {collect,cancelCollection,sync,tick,showSlot,dispose};
+  return {collect,cancelCollection,sync,tick,showSlot,dispose,setTakenSeats:occupied.set};
 }

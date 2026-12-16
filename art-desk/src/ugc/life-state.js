@@ -55,6 +55,38 @@ export function currentSeat(rows, now) {
   return null;
 }
 
+// Evidence from one read stays usable from the moment it was requested, so a
+// late reply or a stalled poll can never keep a seat looking taken. Polls run
+// every 2.2s with a 3.2s read timeout, so steady reads never lapse.
+export const SEAT_EVIDENCE_MS = 5500;
+const sameVec = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length === 3 && b.length === 3 &&
+  a.every((n,i) => Number.isFinite(n) && n === b[i]);
+
+// Seats the reply reports as full and not held by this viewer. Only the local
+// declaration of the same node, work, revision and grip may steer rendering,
+// and only its sit pose. The result carries no information about who sits.
+export function takenSeats(nodes, rows) {
+  const items = [];
+  for (const [nodeId,row] of rows) {
+    if (!row || row.nodeId !== nodeId || row.item || !Array.isArray(row.grips)) continue;
+    const meta = nodes.get(nodeId)?.json?.meta;
+    if (!meta?.workId || meta.workId !== row.workId || !Number.isInteger(meta.subjectRev)
+        || meta.subjectRev !== row.expected?.subjectRev || !Array.isArray(meta.grips)) continue;
+    const declared = meta.grips;
+    const seen = new Set();
+    for (const g of row.grips) {
+      if (!g || seen.has(g.id)) continue;
+      seen.add(g.id);
+      const own = declared.find(d => d?.id === g.id);
+      if (g.pose !== 'sit' || own?.pose !== 'sit' || g.mine !== false || !Number.isInteger(g.used) ||
+          !Number.isInteger(g.cap) || g.cap < 1 || g.cap !== own.cap || g.used < g.cap ||
+          !sameVec(g.p,own.p) || !sameVec(g.r,own.r)) continue;
+      items.push({nodeId,grip:{id:own.id,pose:own.pose,p:[...own.p],r:[...own.r]}});
+    }
+  }
+  return items;
+}
+
 export function leasePlan(seat, now, lastInput, limits = LIFE_LIMITS) {
   if (!seat || seat.grip.until <= now || seat.grip.idleUntil <= now) return null;
   if (now-lastInput >= limits.idleSec*1000) return {kind:'world.release'};
@@ -100,7 +132,7 @@ function receipts(data, account, slug) {
 // anonymous replies nor an old account's delayed replies can restore a pocket.
 export function createLifeClient({slug, owner, revision, request = safeFetchJson, now = Date.now, changed, failure, onReturn}) {
   const url = base + '/worlds/' + enc(slug);
-  const empty = () => ({rows:new Map(), personal:[], returns:[], ready:false, busy:false, unavailable:false});
+  const empty = () => ({rows:new Map(), personal:[], returns:[], ready:false, busy:false, unavailable:false, observedAt:0});
   let state = empty(), epoch = 0, account = owner(), rev = revision(), polling = false, stopped = false;
   let capabilities, offset = 0, authExpired = false;
   const serverNow = () => now()+offset;
@@ -129,6 +161,7 @@ export function createLifeClient({slug, owner, revision, request = safeFetchJson
         if (!r.ok || !r.data?.life?.actions) throw r;
         capabilities = r.data.life;
       }
+      const observedAt = now();
       const replies = await Promise.all([...(account ? [read('')] : []), ...chunks.map(id=>read('?chunkId='+enc(id)))]);
       if (!valid(token)) return;
       const personalData = account ? replies[0]?.data : null;
@@ -138,6 +171,9 @@ export function createLifeClient({slug, owner, revision, request = safeFetchJson
       let time = 0;
       function merge(result) {
         if (!result.ok || !Array.isArray(result.data?.items)) throw result;
+        // Public chunks omit these fields; when present they must be this view's.
+        if (('worldSlug' in result.data && result.data.worldSlug !== slug)
+            || ('viewerId' in result.data && result.data.viewerId !== account)) throw {status:0};
         time = Math.max(time,result.data.serverTime);
         for (const row of result.data.items) {
           const prior = rows.get(row.nodeId);
@@ -171,7 +207,7 @@ export function createLifeClient({slug, owner, revision, request = safeFetchJson
           && prior.item?.mine === false && prior.item.loanUntil === r.returnedAt
           && !state.returns.some(previous => previous.id === r.id);
       });
-      state = {rows,personal,returns,ready:true,busy:false,unavailable:false};
+      state = {rows,personal,returns,ready:true,busy:false,unavailable:false,observedAt};
     } catch (error) {
       if (!valid(token)) return;
       state = {...empty(),unavailable:true};
@@ -233,6 +269,16 @@ export function createLifeClient({slug, owner, revision, request = safeFetchJson
     if (!result.ok) failure(lifeError(result.errorCode,result.status));
     return result.ok;
   }
-  return {refresh,act,dismiss,reset,serverNow,get state(){return state},get limits(){return capabilities?.limits || LIFE_LIMITS},
+  // Taken seats from the current account's fresh read, never one requested
+  // before `since` (the page last became visible) or older than the bound.
+  function seats(nodes, since = 0) {
+    const at = state.observedAt, until = at + SEAT_EVIDENCE_MS;
+    if (stopped || !at || at < since || state.unavailable || owner() !== account || revision() !== rev || now() >= until) {
+      return {items:[],until:0};
+    }
+    const items = takenSeats(nodes,state.rows);
+    return {items,until:items.length ? until : 0};
+  }
+  return {refresh,act,dismiss,reset,serverNow,seats,get state(){return state},get limits(){return capabilities?.limits || LIFE_LIMITS},
     dispose(){stopped=true; ++epoch; state=empty()}};
 }

@@ -135,7 +135,10 @@ function createWeatherGraph() {
       .mul(0.06).mul(highMask);
     const wetRough = clamp(float(0.16).add(ripple), 0.08, 0.32);
 
-    let r = mix(baseR, wetRough, upWet);
+    // Preserve broad highlights on coarse surfaces. The same shower leaves
+    // a much smoother film on glazed paint than on a rough stone block.
+    const film = upWet.mul(float(1).sub(smoothstep(.44, .91, baseR).mul(.68)));
+    let r = mix(baseR, wetRough, film);
     const snowMask = smoothstep(0.55, 0.80, ny).mul(WEATHER_UNIFORMS.uSnowAmount);
     r = mix(r, float(0.58), clamp(snowMask, 0.0, 1.0));
     return clamp(r, 0.06, 0.98);

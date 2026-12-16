@@ -105,8 +105,9 @@ export function createLivePulseStage({
     }
   }
 
-  let viewW = overlayEl?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0);
-  let viewH = overlayEl?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 0);
+  // 视口尺寸由 ResizeObserver 首次回调给出，挂载时不做同步布局读；没有 ResizeObserver 时才直接读
+  let viewW = 0;
+  let viewH = 0;
   const syncViewportSize = () => {
     viewW = overlayEl?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0);
     viewH = overlayEl?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 0);
@@ -123,6 +124,8 @@ export function createLivePulseStage({
       }
     });
     resizeObserver.observe(overlayEl);
+  } else {
+    syncViewportSize();
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', syncViewportSize, { passive: true });
@@ -140,7 +143,13 @@ export function createLivePulseStage({
   }
 
   // 方案 L：跨 Agent 共享几何模板 + 3 级 LOD 合批渲染器（DrawCalls <= 16，总面 <= 37,168）
-  const crowd = createAgentCrowdRenderer(root, { maxAgents: 512 });
+  // 第一次有在线 Agent 要显示时才建这批 512 容量的实例化网格；无人在线时不建
+  let crowd = null;
+  const ensureCrowd = () => {
+    // ResizeObserver 不为 0×0 元素发首个回调：与挂载时同步读的回退保持一致
+    if (!crowd && !viewW && !viewH) syncViewportSize();
+    return (crowd ??= createAgentCrowdRenderer(root, { maxAgents: 512 }));
+  };
 
   // 共享地面光环、施工光束与金色全息边界框几何体
   const boxUnit = new THREE.BoxGeometry(7.2, 4.6, 7.2);
@@ -170,7 +179,7 @@ export function createLivePulseStage({
       ? zone.avatar
       : ((zone.genome && typeof zone.genome === 'object') ? zone.genome : {});
     const phase = Math.random() * Math.PI * 2;
-    crowd.upsertAgent(key, {
+    ensureCrowd().upsertAgent(key, {
       agentId: zone.agentId || zone.agentName || zone.parcelId || 'agent-pulse',
       position: [cx, cy + HOVER_HEIGHT_M - 0.6, cz],
       scale: 0.95,
@@ -250,7 +259,7 @@ export function createLivePulseStage({
   }
 
   function disposeDroneEntry(entry) {
-    crowd.removeAgent(entry.key);
+    crowd?.removeAgent(entry.key);
     root.remove(entry.group);
     entry.beamMat.dispose();
     entry.groundMat.dispose();
@@ -586,7 +595,8 @@ export function createLivePulseStage({
     for (let i = 0; i < droneList.length; i++) disposeDroneEntry(droneList[i]);
     drones.clear();
     droneList = [];
-    crowd.dispose();
+    crowd?.dispose();
+    crowd = null;
     if (scene && typeof scene.remove === 'function') {
       scene.remove(root);
     }
@@ -612,7 +622,7 @@ export function createLivePulseStage({
       seenCommitCount: seenCommitIds.size,
       onlineAgents: Number(lastPulse?.onlineAgents) || 0,
       lastPulseTs: lastPulse?.ts || null,
-      crowd: crowd.getStats(),
+      crowd: crowd ? crowd.getStats() : null,
     }),
     destroy,
   };

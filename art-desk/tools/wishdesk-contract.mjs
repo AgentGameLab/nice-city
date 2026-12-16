@@ -51,6 +51,23 @@ export const CHUNK_BUDGET_LIMITS = Object.freeze({
   dynamicLights: 2,
 });
 
+// Public roads in open worlds (open-ugc-v4-contracts.md 契约 4「路面净空」). Judged by
+// the server preflight and commit only: an offline check cannot see the roads.
+export const ROAD_CLEARANCE = Object.freeze({
+  code: 'ROAD_CLEARANCE', status: 422,
+  surface: Object.freeze({ kind: 'path', style: 'asphalt' }),
+  clearanceM: 4.5,
+  exemptKinds: Object.freeze(['path', 'vehicle']),
+  noFootprintKinds: Object.freeze(['group', 'terrain']),
+  jumpPad: Object.freeze({ behavior: 'jump_pad', maxRiseM: 2.5, attachmentTopM: 0.1 }),
+  checkpoint: Object.freeze({ behavior: 'checkpoint_collect', maxExtentM: 2 }),
+  assetFootprint: 'below-clearance',
+  maxConflicts: 16,
+  serverOnly: true,
+});
+export const isRoadSurface = (node) => node?.kind === ROAD_CLEARANCE.surface.kind
+  && node?.params?.style === ROAD_CLEARANCE.surface.style;
+
 const havenComponent = (size, triangles, drawCalls) =>
   Object.freeze({ size: Object.freeze(size), triangles, drawCalls });
 export const HAVEN_CAPABILITIES = Object.freeze({
@@ -248,12 +265,29 @@ export const PACK_CAPABILITIES = Object.freeze({
   finishes: Object.freeze(['wood','stone','plank','wick']),
   forms: ['lathe', 'rail', 'block'], levels: [1, 0.5, 0.25],
   guide: '/pack-guide.md', tool: '/wishdesk-pack.mjs',
+  vertexColors: true,
 });
 
 const inRange = (x, lo, hi) => Number.isFinite(x) && x >= lo && x <= hi;
 const packKeys = (obj, keys) => record(obj) && Object.keys(obj).every(k => keys.includes(k));
 const validTriplet = (v, min, max) => vector(v) && v.every(x => inRange(x, min, max));
 const packColor = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+
+// With pack.vertexColors, plain solid surfaces that differ only in color share
+// one mesh. Renderer and meter both call this, so billing equals actual draws.
+const plainSurface = m => record(m) && m.finish === undefined && (m.emit ?? 0) === 0;
+export function assemblyDrawSlot(pack, slot) {
+  const materials = pack?.vertexColors === true && Array.isArray(pack.materials) ? pack.materials : null;
+  const self = materials?.[slot];
+  if (!plainSurface(self)) return slot;
+  const r = self.roughness ?? 0.65, m = self.metalness ?? 0, c = self.clearcoat ?? 0;
+  for (let i = 0; i < slot; i++) {
+    const other = materials[i];
+    if (plainSurface(other) && (other.roughness ?? 0.65) === r && (other.metalness ?? 0) === m
+      && (other.clearcoat ?? 0) === c) return i;
+  }
+  return slot;
+}
 
 // Only client-shipped geometry can use this reserve. No meshes, material
 // resolvers, URLs or caller-supplied cost/extent estimates enter the recipe.
@@ -320,7 +354,8 @@ export function inspectAssembly(params) {
   const limit = PACK_CAPABILITIES;
   const pack = params?.pack;
   const fail = (code, path = []) => ({ ok: false, code, path });
-  if (!packKeys(pack, ['format','materials','parts']) || pack.format !== limit.format) return fail('PACK_VERSION');
+  if (!packKeys(pack, ['format','materials','parts','vertexColors']) || pack.format !== limit.format) return fail('PACK_VERSION');
+  if (pack.vertexColors !== undefined && typeof pack.vertexColors !== 'boolean') return fail('PACK_VERTEX_COLORS', ['vertexColors']);
   if (!validTriplet(params.size, 0.02, limit.maxSide)) return fail('PACK_PROXY', ['size']);
   const { materials, parts } = pack;
   if (!Array.isArray(materials) || !inRange(materials.length, 1, limit.materials)) return fail('PACK_MATERIALS');
@@ -342,7 +377,7 @@ export function inspectAssembly(params) {
     const p = parts[i], key = ['parts', i];
     if (!record(p) || !limit.forms.includes(p.form) || !Number.isInteger(p.slot) ||
         !inRange(p.slot, 0, materials.length - 1)) return fail('PACK_PART', key);
-    slots.add(p.slot);
+    slots.add(assemblyDrawSlot(pack, p.slot));
     const copies = p.copies;
     if (!Array.isArray(copies) || !copies.length || (instances += copies.length) > limit.instances) {
       return fail('PACK_INSTANCES', [...key, 'copies']);
@@ -487,7 +522,102 @@ export function checkLifeCounts(nodes) {
   return errors;
 }
 
-export const SIGNAL_LIMITS = Object.freeze({ emit: 4, listen: 8, perSecond: 2 });
+// GAI v5 §3.2.3 homes: a building's public `meta.housing` declaration opens per-account private rooms.
+// Room geometry comes from a public plan file; only lease state and the layout are stored per person.
+export const HOME_LIMITS = Object.freeze({
+  leaseDays: 30, homesPerWorld: 1, planSlots: 6,
+  modelNodes: 48, modelTriangles: 4000, modelDrawCalls: 12,
+  showcaseItems: 3, showcaseGroups: 8, actionsPerMinute: 30, trackedWorks: 512,
+});
+export const HOME_ACTIONS = Object.freeze(['home.rent', 'home.enter', 'home.place', 'home.move', 'home.stow',
+  'home.leave', 'home.showcase', 'home.unshowcase', 'home.visit']);
+export const HOME_SLOT_TYPES = Object.freeze(['sill', 'desk', 'wall', 'cabinet']);
+export const HOUSING_KINDS = Object.freeze(['apartment']);
+const homeId = id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(id);
+const near = (v, max) => vector(v) && v.every(x => Math.abs(x) <= max);
+const i18nTitle = v => record(v) && ['en', 'zh-CN', 'ja'].every(k => text(v[k]) && v[k].length <= 80) && Object.keys(v).length === 3;
+
+// A plan is public repository data (format nc-home-plan/1). Interior metres, origin at floor centre,
+// +z toward the door. The client builds floor, walls, door and window from these numbers.
+export function inspectHomePlan(plan) {
+  const fail = field => ({ ok: false, field });
+  if (!record(plan) || !Object.keys(plan).every(k => ['format', 'id', 'titleI18n', 'size', 'door', 'window', 'spawn', 'slots'].includes(k))) return fail('plan');
+  if (plan.format !== 'nc-home-plan/1') return fail('format');
+  if (!homeId(plan.id)) return fail('id');
+  if (!i18nTitle(plan.titleI18n)) return fail('titleI18n');
+  const [w, h, d] = Array.isArray(plan.size) ? plan.size : [];
+  if (!vector(plan.size) || !(w >= 3 && w <= 8 && h >= 2.4 && h <= 4 && d >= 3 && d <= 8)) return fail('size');
+  const inside = (p, margin = 0) => vector(p) && Math.abs(p[0]) <= w / 2 - margin && p[1] >= 0 && p[1] <= h && Math.abs(p[2]) <= d / 2 - margin;
+  if (!record(plan.door) || !inside(plan.door.p) || !(plan.door.width >= 0.8 && plan.door.width <= 2)) return fail('door');
+  if (!record(plan.window) || !inside(plan.window.p) || !Array.isArray(plan.window.size) || plan.window.size.length !== 2 ||
+      !plan.window.size.every(x => Number.isFinite(x) && x > 0 && x <= 4)) return fail('window');
+  if (!record(plan.spawn) || !inside(plan.spawn.p, 0.4) || !Number.isFinite(plan.spawn.yaw)) return fail('spawn');
+  if (!Array.isArray(plan.slots) || !plan.slots.length || plan.slots.length > HOME_LIMITS.planSlots) return fail('slots');
+  const ids = new Set();
+  for (const s of plan.slots) {
+    if (!record(s) || !Object.keys(s).every(k => ['id', 'type', 'p', 'size', 'yaw'].includes(k)) || !homeId(s.id) || ids.has(s.id) ||
+        !HOME_SLOT_TYPES.includes(s.type) || !inside(s.p) || !vector(s.size) || !s.size.every(x => x > 0.1 && x <= 2) ||
+        (s.yaw !== undefined && !Number.isFinite(s.yaw))) return fail('slots');
+    ids.add(s.id);
+  }
+  return { ok: true };
+}
+
+// `meta.housing` on a work's root node: {kind, plan, entry, exit, showcase?}. Points are metres in the
+// node frame: world = transform.p + yaw(transform.r[1]) · point, not scaled by transform.s.
+export function inspectHousingNode(node, planIds = []) {
+  const housing = node?.meta?.housing;
+  if (housing == null) return null;
+  const fail = field => ({ code: 'INVALID_HOUSING', field });
+  if (!text(node.meta.workId) || node.parent != null || ['terrain', 'ground', 'path'].includes(node.kind)) return fail('node');
+  if (!record(housing) || !Object.keys(housing).every(k => ['kind', 'plan', 'entry', 'exit', 'showcase'].includes(k))) return fail('housing');
+  if (!HOUSING_KINDS.includes(housing.kind)) return fail('kind');
+  if (!planIds.includes(housing.plan)) return fail('plan');
+  if (!near(housing.entry, 32)) return fail('entry');
+  if (!near(housing.exit, 32)) return fail('exit');
+  const run = Math.hypot(housing.entry[0] - housing.exit[0], housing.entry[2] - housing.exit[2]);
+  if (run < 0.3 || run > 4 || Math.abs(housing.entry[1] - housing.exit[1]) > 0.6) return fail('exit');
+  if (housing.showcase !== undefined && (!record(housing.showcase) ||
+      !Object.keys(housing.showcase).every(k => ['p', 'yaw'].includes(k)) || !near(housing.showcase.p, 32) ||
+      (housing.showcase.yaw !== undefined && !(Number.isFinite(housing.showcase.yaw) && Math.abs(housing.showcase.yaw) <= 360)))) {
+    return fail('showcase');
+  }
+  return { ok: true, housing };
+}
+
+// Node-frame point to world, the rule `meta.housing` points use.
+export function housingPoint(node, point) {
+  const p = node?.transform?.p ?? [0, 0, 0], yaw = (node?.transform?.r?.[1] ?? 0) * Math.PI / 180;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [p[0] + point[0] * c + point[2] * s, p[1] + point[1], p[2] - point[0] * s + point[2] * c];
+}
+
+// A home model's render cost: the whole source work, priced like the public budget gate prices it.
+export function inspectModelCost(nodes, assetBudget = () => null) {
+  const total = { nodes: 0, triangles: 0, drawCalls: 0 };
+  for (const node of nodes) {
+    let cost = null;
+    if (node?.params?.haven !== undefined) {
+      const result = inspectHaven(node.params);
+      cost = result.ok && result.cost;
+    } else if (node?.kind === 'box' && node.params?.pack !== undefined) {
+      const result = inspectAssembly(node.params);
+      cost = result.ok && result.cost;
+    } else if (node?.kind === 'asset') cost = assetBudget(node.params?.asset);
+    else cost = Object.hasOwn(BUILTIN_KIND_BUDGETS, node?.kind) ? BUILTIN_KIND_BUDGETS[node.kind] : null;
+    if (!cost) return { ok: false, field: 'kind' };
+    total.nodes++;
+    total.triangles += cost.triangles;
+    total.drawCalls += cost.drawCalls;
+  }
+  for (const [field, limit] of [['nodes', HOME_LIMITS.modelNodes], ['triangles', HOME_LIMITS.modelTriangles],
+    ['drawCalls', HOME_LIMITS.modelDrawCalls]]) {
+    if (total[field] > limit) return { ok: false, field, limit, actual: total[field] };
+  }
+  return { ok: true, cost: total };
+}
+
+export const SIGNAL_LIMITS = Object.freeze({ emit: 4, listen: 8, perSecond: 2, maxLevel: 15 });
 export const SIGNAL_FALLBACKS = Object.freeze(['idle', 'active']);
 const signalName = /^[a-zA-Z0-9_.-]{1,80}$/;
 
@@ -500,14 +630,19 @@ export function checkSignalCounts(nodes) {
     const meta = node?.meta;
     if (!Array.isArray(meta?.behaviors)) continue;
     for (const rule of meta.behaviors) {
-      if (rule?.type !== 'reaction' || (rule.emit == null && rule.listen == null)) continue;
+      const emitted = rule?.emit ?? rule?.relay;
+      if (rule?.type !== 'reaction' || (emitted == null && rule.listen == null)) continue;
       const path = ['nodes', String(i), 'meta', 'behaviors'];
-      if (typeof meta.workId !== 'string' || !meta.workId || (rule.emit != null && !signalName.test(meta.workId))) {
+      if (typeof meta.workId !== 'string' || !meta.workId || (emitted != null && !signalName.test(meta.workId))) {
         errors.push(issue('INVALID_SIGNAL_BINDING', path));
         continue;
       }
+      if (rule.listen != null && rule.relay != null && rule.listen === meta.workId + '/' + rule.relay) {
+        errors.push(issue('SELF_RELAY_FORBIDDEN', path));
+        continue;
+      }
       const count = totals.get(meta.workId) || { emit: new Set(), listen: 0 };
-      if (rule.emit != null) count.emit.add(rule.emit);
+      if (emitted != null) count.emit.add(emitted);
       if (rule.listen != null) count.listen++;
       totals.set(meta.workId, count);
       for (const [key, actual] of [['emit', count.emit.size], ['listen', count.listen]]) {
@@ -525,16 +660,37 @@ export function normalizeReaction(value) {
   const b = { type: 'reaction' };
   if (value.listen !== undefined) {
     const path = typeof value.listen === 'string' && value.listen.split('/');
-    if (!path || path.length !== 2 || !path.every(part => signalName.test(part)) || value.emit !== undefined) return null;
+    if (!path || path.length !== 2 || !path.every(part => signalName.test(part))
+      || value.emit !== undefined || value.level !== undefined
+      || value.when !== undefined || value.actor !== undefined) return null;
     b.listen = value.listen;
     // Old stored scenes and compensating edits predate explicit fallback.
     b.fallback = value.fallback === undefined ? 'idle' : value.fallback;
     if (!SIGNAL_FALLBACKS.includes(b.fallback)) return null;
+    if (value.relay !== undefined) {
+      if (typeof value.relay !== 'string' || !signalName.test(value.relay)) return null;
+      const drop = value.drop ?? 1;
+      if (!Number.isInteger(drop) || drop < 1 || drop > SIGNAL_LIMITS.maxLevel) return null;
+      b.relay = value.relay;
+      if (drop !== 1) b.drop = drop;
+    } else if (value.drop !== undefined) {
+      return null;
+    }
+    if (value.scaleByLevel !== undefined) {
+      if (typeof value.scaleByLevel !== 'boolean') return null;
+      if (value.scaleByLevel) b.scaleByLevel = true;
+    }
   } else {
-    if (value.fallback !== undefined) return null;
+    if (value.fallback !== undefined || value.relay !== undefined
+      || value.drop !== undefined || value.scaleByLevel !== undefined) return null;
     if (value.emit !== undefined) {
       if (typeof value.emit !== 'string' || !signalName.test(value.emit)) return null;
       b.emit = value.emit;
+      const level = value.level ?? SIGNAL_LIMITS.maxLevel;
+      if (!Number.isInteger(level) || level < 1 || level > SIGNAL_LIMITS.maxLevel) return null;
+      if (level !== SIGNAL_LIMITS.maxLevel) b.level = level;
+    } else if (value.level !== undefined) {
+      return null;
     }
     b.when = value.when ?? 'near';
     b.actor = value.actor ?? 'any';

@@ -631,6 +631,7 @@ test('a declined invitation cannot be immediately resent, including after a rest
   b.advance(day);
   invite();
   request();
+  await b.store.flushPersistence();
 });
 
 test('life matches on both v5 routes, no anonymous inventory, no-store account reads, guest projection and action response',async t=>{

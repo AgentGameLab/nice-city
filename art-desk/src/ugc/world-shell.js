@@ -2,12 +2,14 @@ import { isMoonTemplate } from '../../tools/wishdesk-contract.mjs';
 // Nice City · AgentGameLab Open UGC Shell
 // Single-row minimal topbar + Blurred-Sunset Arrival & X OAuth 2.0 PKCE Welcome Card +
 // Private Beta Teaser/Waitlist/Invite gate + Plaza & Discovery Drawer +
-// 20s Agent Device Flow modal with Step 0 persona & authoritative Clickwrap consent.
+// Human review and verified exchange are distinct states.
+import { mountAgentPairing } from './agent-pairing.js';
 import { worldPrompt, resolveWorkLink } from './work-link.js';
 import { msg } from './fluent.js';
 import { mountLiveMap, mapLabels } from './live-map.js';
 import { getLang, setLang, onLangChange, t, resolveText } from './i18n.js';
 import { safeFetchJson, whileSubmitting } from './request.js';
+import { createSeedApplyCard, guestStayBucket } from './seed-apply-card.js';
 import { conflictsWithPublicAccess } from './world-scene.js';
 import { openSocialPanel, takeSocialReturn, visitLink, milestoneList } from './social-panel.js';
 import { socialText, soloCredit } from './social-text.js';
@@ -16,7 +18,13 @@ const CONSENT_VERSION = 'v4.0-2026-04';
 const AGENT_PROFILE_KEY = 'agl:agentProfile';
 const WELCOME_SEEN_KEY = 'agl:niceCityWelcomeSeen';
 const WARDROBE_KEY_PREFIX = 'agl:wardrobe:';
-const V4_AGENT_SCOPES = ['world:read', 'wish:read', 'ticket:claim', 'scene:commit', 'comment:write'];
+
+export function takeInviteFragment(location, history) {
+  if (!location?.hash?.startsWith('#invite=')) return '';
+  const code = new URLSearchParams(location.hash.slice(1)).get('invite')?.trim() || '';
+  history.replaceState(history.state, '', location.pathname + location.search);
+  return code;
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -25,6 +33,14 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+export function worldTemplateChoices(features) {
+  if (features.selfServeWorlds !== true || !Array.isArray(features.worldTemplates)) return [];
+  return features.worldTemplates.filter(t =>
+    (t?.id === 'moon-bay@2' && t.version === 2) ||
+    ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(t?.version) && t.id === 'polite-coast@' + t.version)
+  ).map(({ id, version }) => ({ template: id, version }));
 }
 
 function safeXHandle(handle) {
@@ -290,6 +306,9 @@ export function mountWorldShell({
   onOpenPostcard = () => {},
   getFocus = () => null,
   onAuthChange = () => {},
+  onAgentArrival = () => {},
+  onAgentRevoke = () => {},
+  onPairReturn = () => {},
   onWardrobeToggle = () => {},
   onWardrobeChange = () => {},
   onMinimapFocus = () => {},
@@ -308,6 +327,11 @@ export function mountWorldShell({
   let activeTab = 'open';
   let isLiveOnline = false;
   let sceneReady = false;
+  let guestSince = null;
+  let guestTriedMachine = false;
+  let applying = false;
+  let registration = null;
+  let fragmentInvite = '';
 
   let headData = { ...baseline.head };
   let liveOnlineAgents = 0;
@@ -333,6 +357,7 @@ export function mountWorldShell({
 
   const featureState = {
     loaded: false,
+    worldTemplates: [],
     publicMode: false,
     privateBetaLock: false,
     features: {
@@ -342,19 +367,40 @@ export function mountWorldShell({
     },
     betaCode: '',
     betaUnlocked: false,
+    // Seed beta sign-in gate. Guests keep browsing; only account sign-in needs a verified invite.
+    loginInviteRequired: false,
+    seedInviteVerified: false,
+    seedInviteHint: '',
+    seedReturningMode: false,
+    seedInviteError: '',
+    seedInviteDraft: '',
   };
 
   // 首屏 0 秒直入日落霓虹海岸：默认不再弹出居中模糊欢迎弹窗（仍可通过右上角账号/登录入口或 API 随时打开）
   let welcomeOpen = false;
   let welcomeAuthReason = '';
+  let pendingSeedAuthError = false;
   let accountDialog = null;
-  let approvedAgentId = '';
   let pendingWardrobeTab = null;
   let loadedWardrobeUserId = '';
   try {
+    fragmentInvite = takeInviteFragment(globalThis.location, globalThis.history);
     const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
     if (params?.get('x_login') === 'ok' && typeof sessionStorage !== 'undefined') {
       sessionStorage.setItem(WELCOME_SEEN_KEY, '1');
+    }
+    const authError = params?.get('auth_error');
+    if (authError) {
+      const cleaned = new URL(location.href);
+      cleaned.searchParams.delete('auth_error');
+      cleaned.searchParams.delete('x_login');
+      history.replaceState?.(null, '', cleaned.pathname + cleaned.search + cleaned.hash);
+      if (authError === 'seed_invite_required' || authError === 'seed_invite_exhausted') {
+        featureState.seedReturningMode = false;
+        featureState.seedInviteVerified = false;
+        featureState.seedInviteError = authError === 'seed_invite_exhausted' ? 'welcome.seedErrLoginExhausted' : 'welcome.seedErrRequired';
+        pendingSeedAuthError = true;
+      }
     }
     if (params?.get('open_wardrobe') === '1') {
       pendingWardrobeTab = 'human';
@@ -462,40 +508,13 @@ export function mountWorldShell({
     }
   }
 
-  // Device Flow + Agent Persona + Clickwrap Consent State
-  const deviceState = {
-    open: false,
-    step: 'idle',
-    userCode: '',
-    grantId: '',
-    busy: false,
-    agentName: savedProfile.agentName,
-    persona: savedProfile.persona,
-    consentAccepted: false,
-    machines: false,
-    life: false,
-    consentRecordId: '',
-  };
-
-  // Consume ?device_code=<userCode> from CLI verificationUri if present
-  try {
-    const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
-    const urlCode = params?.get('device_code')?.trim();
-    if (urlCode && /^AGL-[A-HJ-NP-Z2-9]{6}$/i.test(urlCode)) {
-      deviceState.userCode = urlCode.toUpperCase();
-      deviceState.step = 'code_ready';
-      deviceState.open = true;
-      welcomeOpen = false;
-    }
-  } catch {
-    // ignore
-  }
 
   const root = document.createElement('div');
   root.className = 'ugc-root ugc-world-shell';
   root.innerHTML = `
     <div class="ugc-shell-top nc-topbar nc-corner-hud" role="region" data-el="shell-top">
       <div class="nc-bar-left nc-corner-tl">
+        <a class="ugc-milestone-pill" href="/" title="Back to AgentGameLab Hub" aria-label="Back to AgentGameLab Hub" style="text-decoration:none">← Hub</a>
         <button type="button" class="ugc-milestone-pill nc-brand-pill" data-el="capsule" aria-expanded="false" aria-controls="ugc-plaza-drawer">
           <span class="nc-pin-icon" aria-hidden="true">${iconSvg('pin', 'ugc-ic ugc-ic-sm')}</span>
           <span class="ugc-milestone-text" data-el="capsule-text">
@@ -553,6 +572,14 @@ export function mountWorldShell({
 
     <aside id="nc-wardrobe-panel" class="nc-wardrobe-panel" data-el="wardrobe-panel" role="dialog" aria-label="Character & Agent Wardrobe" hidden></aside>
 
+    <div data-el="star-gain" class="nc-star-gain" aria-hidden="true" hidden>
+      <svg viewBox="0 0 48 48" width="44" height="44" focusable="false">
+        <path fill="#ffbc37" stroke="#674122" stroke-width="3" stroke-linejoin="round" d="M24 3 31 16 46 19 35 30 37 45 24 38 11 45 13 30 2 19 17 16Z"/>
+        <path fill="#ffec87" d="M24 6 24 25 6 20 18 18ZM24 25 42 20 33 29 35 41Z"/>
+        <path fill="#fffadd" d="M24 6 29 17 24 25ZM6 20 24 25 14 29Z"/>
+      </svg>
+      <span></span>
+    </div>
     <div class="nc-drive-bar" data-el="drive-bar" role="region" aria-label="Play Controls" hidden>
       <button type="button" class="nc-drive-badge" data-el="drive-mode-badge" title="F"></button>
       <span class="nc-drive-telemetry ugc-tabular" data-el="drive-telemetry"></span>
@@ -583,7 +610,7 @@ export function mountWorldShell({
     </section>
 
     <div class="ugc-modal-backdrop" data-el="connect-modal" role="dialog" aria-modal="true" aria-labelledby="ugc-connect-title" hidden>
-      <div class="glass ugc-modal-card" data-el="connect-card"></div>
+      <div class="glass ugc-modal-card pair-card" data-el="connect-card" tabindex="-1"></div>
     </div>
 
     <div class="nc-welcome-backdrop" data-el="welcome-modal" role="dialog" aria-modal="true" aria-labelledby="nc-welcome-title" hidden>
@@ -618,6 +645,7 @@ export function mountWorldShell({
   const $driveBar = root.querySelector('[data-el="drive-bar"]');
   const $driveModeBadge = root.querySelector('[data-el="drive-mode-badge"]');
   const $driveTelemetry = root.querySelector('[data-el="drive-telemetry"]');
+  const $starGain = root.querySelector('[data-el="star-gain"]');
   const $driveHint = root.querySelector('[data-el="drive-hint"]');
   const $postcardBtn = root.querySelector('[data-el="postcard-btn"]');
   const $postcardLabel = root.querySelector('[data-el="postcard-label"]');
@@ -669,7 +697,14 @@ export function mountWorldShell({
       emitToast(t('beta.comingSoon'), t('beta.lockedError'), 'info', 4200);
       return true;
     }
-    emitToast(t('connect.errorTitle') || 'Notice', res?.errorMessage || fallbackMsg, 'bad', 4200);
+    if (res?.errorCode === 'SEED_INVITE_REQUIRED' || res?.errorCode === 'INVALID_SEED_INVITE') {
+      applying = false;
+      Object.assign(featureState, { seedInviteVerified: false, seedReturningMode: false, seedInviteError: seedErrorKey(res) });
+      openWelcomeModal();
+      focusSeedInput();
+      return true;
+    }
+    emitToast(t('machine.error'), res?.errorMessage || fallbackMsg, 'bad', 4200);
     return true;
   }
 
@@ -753,6 +788,8 @@ export function mountWorldShell({
     showMilestone();
   }
 
+  let walkEyes = false;
+  function setWalkView(eyes) { walkEyes = !!eyes; }
   function renderMoreMenu() {
     $moreMenu.innerHTML = `
       <button type="button" class="nc-menu-item" data-mact="map" aria-pressed="${!$minimap.hidden}">
@@ -764,13 +801,17 @@ export function mountWorldShell({
       <button type="button" class="nc-menu-item" data-mact="build-show">
         <span>${escapeHtml(t('nav.buildShow'))}</span>
       </button>
+      <button type="button" class="nc-menu-item" data-mact="walk-view">
+        <span>${escapeHtml(t(walkEyes ? 'nav.walkViewShoulder' : 'nav.walkViewEye'))}</span>
+        <span class="nc-menu-badge">V</span>
+      </button>
       <div class="nc-menu-sep"></div>
       <button type="button" class="nc-menu-item" data-mact="quality">
         <span>${escapeHtml(t('nav.quality'))}</span>
       </button>
       <button type="button" class="nc-menu-item" data-mact="view-mode">
         <span>${escapeHtml(t('nav.viewMode'))}</span>
-        <span class="nc-menu-badge">V</span>
+        ${currentPlayMode === 'build' ? '<span class="nc-menu-badge">V</span>' : ''}
       </button>
       <button type="button" class="nc-menu-item" data-mact="lighting">
         <span>${escapeHtml(t('nav.lighting'))}</span>
@@ -786,8 +827,44 @@ export function mountWorldShell({
   }
 
   let lastPlayTelemetryText = '';
+  let starTimer;
+  function hideGain() {
+    clearTimeout(starTimer);
+    $starGain.hidden = true;
+  }
+  function showGain(count, origin) {
+    // Only a real collection event can start this cue. Counts also change
+    // when the world is edited or a creator removes a checkpoint.
+    clearTimeout(starTimer);
+    const icon = $starGain.querySelector('svg'), text = $starGain.querySelector('span');
+    text.textContent = '+' + count;
+    $starGain.hidden = false;
+    for (const animation of $starGain.getAnimations?.({ subtree: true }) ?? []) animation.cancel();
+    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      if (origin) {
+        const box = icon.getBoundingClientRect();
+        const x = innerWidth * origin.x - box.left - box.width / 2;
+        const y = innerHeight * origin.y - box.top - box.height / 2;
+        icon.animate?.([
+          { transform: `translate(${x}px,${y}px) scale(1.42) rotate(-20deg)` },
+          { transform: `translate(${x * .5}px,${y * .5 - 36}px) scale(1.16)` },
+          { transform: 'none' },
+        ], { duration: 320, easing: 'ease-out' });
+      }
+      text.animate?.([
+        { opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'scale(1.16)' }, { transform: 'none' },
+      ], { delay: origin ? 220 : 0, duration: 200, fill: 'backwards' });
+      $starGain.animate?.([
+        { transform: 'none', opacity: 1 },
+        { transform: 'none', opacity: 1, offset: .84 },
+        { transform: 'translateY(-20%)', opacity: 0 },
+      ], { duration: 2400, easing: 'linear', fill: 'forwards' });
+    }
+    starTimer = setTimeout(hideGain, 2400);
+  }
   function syncModeButtons() {
     const build = currentPlayMode === 'build';
+    if (build) hideGain();
     root.dataset.mode = currentPlayMode;
     $modeBuild.textContent = msg(getLang(), build ? 'nav-mode-walk' : 'nav-mode-build');
     $modeBuild.title = $modeBuild.textContent + ' (Tab)';
@@ -804,11 +881,12 @@ export function mountWorldShell({
     $postcardLabel.textContent = t('nav.sharePostcard');
   }
 
-  function updatePlayHud({ mode: m, speedText = '', checkpointsText = '' } = {}) {
+  function updatePlayHud({ mode: m, speedText = '', checkpointsText = '', pickedUp = 0, pickupOrigin } = {}) {
     if (m && m !== currentPlayMode) {
       currentPlayMode = m === 'drive' || m === 'walk' ? m : 'build';
       syncModeButtons();
     }
+    if (pickedUp > 0 && currentPlayMode !== 'build' && !wardrobeState.open) showGain(pickedUp, pickupOrigin);
     if (!$driveTelemetry) return;
     const parts = [];
     if (speedText) parts.push(speedText);
@@ -824,7 +902,7 @@ export function mountWorldShell({
     const lang = getLang();
     $shellTop.setAttribute('aria-label', t('shell.topRegionAria'));
     $capsule.title = t('plaza.title');
-    $connectBtn.title = t('shell.connectCtaTitle');
+    $connectBtn.title = t('pair.invite');
     $connectBtn.setAttribute('aria-label', t('shell.connectCta'));
     $connectBtnLabel.textContent = t('shell.connectCta');
     if ($wardrobeBtnLabel) $wardrobeBtnLabel.textContent = t('nav.wardrobe');
@@ -915,9 +993,70 @@ export function mountWorldShell({
     }
   }
 
-  function renderWelcomeModal() {
+  function seedErrorKey(res) {
+    if (res?.status === 429) return 'welcome.seedErrRate';
+    if (res?.offline || res?.status === 0 || res?.status >= 500) return 'welcome.seedErrNetwork';
+    if (res?.errorCode === 'SEED_INVITE_REQUIRED') return 'welcome.seedErrRequired';
+    const reason = res?.data?.error?.details?.reason;
+    if (reason === 'exhausted') return 'welcome.seedErrExhausted';
+    if (reason === 'expired') return 'welcome.seedErrExpired';
+    return 'welcome.seedErrInvalid';
+  }
+
+  function focusSeedInput() {
+    requestAnimationFrame(() => {
+      const input = $welcomeCard.querySelector('#nc-seed-code');
+      if (input) { input.focus(); input.select(); }
+    });
+  }
+
+  function seedGateHtml() {
+    const err = featureState.seedInviteError ? escapeHtml(t(featureState.seedInviteError)) : '';
+    if (featureState.seedInviteVerified) {
+      return `<div class="nc-seed-ready" role="status">
+        <span>${escapeHtml(t('welcome.seedReady', { hint: featureState.seedInviteHint }))}</span>
+        <button type="button" class="nc-seed-switch" data-wact="seed-change">${escapeHtml(t('welcome.seedChange'))}</button>
+      </div>`;
+    }
+    if (featureState.seedReturningMode) {
+      return `<p class="nc-seed-note">${iconSvg('lock', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('welcome.seedReturningNote'))}</span></p>`;
+    }
+    const switches = `<div class="nc-seed-modes" role="group">
+      <button type="button" data-wact="seed-apply" aria-pressed="${applying}">${escapeHtml(t('welcome.seedApply'))}</button>
+      <button type="button" data-wact="seed-enter" aria-pressed="${!applying}">${escapeHtml(t('welcome.seedEnter'))}</button>
+    </div>
+    <button type="button" class="nc-seed-switch" data-wact="toggle-returning">${escapeHtml(t('welcome.seedReturningLink'))}</button>`;
+    if (applying) return switches + '<div data-registration></div>';
+    return switches + `<section class="nc-seed" aria-labelledby="nc-seed-badge">
+      <span class="nc-seed-badge" id="nc-seed-badge">${iconSvg('lock', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('welcome.seedBadge'))}</span></span>
+      <p class="nc-seed-lead">${escapeHtml(t('welcome.seedLead'))}</p>
+      <form class="nc-seed-form" data-wform="seed-invite-verify" novalidate>
+        <label class="nc-seed-label" for="nc-seed-code">${escapeHtml(t('welcome.seedLabel'))}</label>
+        <div class="nc-seed-row">
+          <input class="ugc-input nc-seed-input" id="nc-seed-code" name="inviteCode" maxlength="64" autocomplete="off"
+            autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-describedby="nc-seed-error"
+            aria-invalid="${err ? 'true' : 'false'}" placeholder="${escapeHtml(t('welcome.seedPlaceholder'))}"
+            value="${escapeHtml(featureState.seedInviteDraft)}">
+          <button type="submit" class="ugc-btn ugc-btn-primary nc-seed-submit">${escapeHtml(t('welcome.seedVerify'))}</button>
+        </div>
+        <p class="nc-seed-error" id="nc-seed-error" role="alert"${err ? '' : ' hidden'}>${err}</p>
+      </form>
+    </section>`;
+  }
+
+  function registrationContext() {
+    const entryPoint = ['guest_machine','claim_plot','connect_agent','wardrobe','action'].includes(welcomeAuthReason)
+      ? welcomeAuthReason : welcomeAuthReason ? 'action' : 'welcome_modal';
+    return { entryWorld: activeSlug, moon: activeSlug === 'moon-bay' || isBay(), entryPoint, sceneLoaded: sceneReady,
+      guestTriedMachine, guestStayBucket: guestStayBucket(guestSince === null ? 0 : performance.now() - guestSince) };
+  }
+
+  function renderWelcomeModal(force = false) {
     $welcomeModal.hidden = !welcomeOpen;
-    if (!welcomeOpen || $welcomeCard.querySelector('input:focus')) return;
+    if (!welcomeOpen || (!force && $welcomeCard.querySelector('input:focus'))) return;
+    const seedGate = featureState.loginInviteRequired && authState.loaded && !authState.authenticated;
+    const seedLocked = seedGate && !featureState.seedInviteVerified && !featureState.seedReturningMode;
+    if (!force && applying && seedLocked && $welcomeCard.querySelector('[data-registration]')) return;
     const { xOAuth, demoLogin, emailLogin } = authState.providers;
     const lang = getLang();
     const ms = headData?.milestones || baseline.head.milestones;
@@ -939,13 +1078,14 @@ export function mountWorldShell({
       </form>
     ` : '';
 
-    const authReasonHtml = welcomeAuthReason ? `
+    const authReasonHtml = welcomeAuthReason && !(seedGate && featureState.seedInviteError) ? `
       <div class="nc-auth-reason-banner" role="status">
         ${iconSvg(welcomeAuthReason === 'wardrobe' ? 'hanger' : 'lock', 'ugc-ic ugc-ic-sm')}
-        <span>${escapeHtml(t(welcomeAuthReason === 'wardrobe' ? 'welcome.authPromptWardrobe' : 'welcome.authPromptAction'))}</span>
+        <span>${escapeHtml(t(welcomeAuthReason === 'wardrobe' ? 'welcome.authPromptWardrobe' : welcomeAuthReason === 'home' ? 'welcome.authPromptHome' : 'welcome.authPromptAction'))}</span>
       </div>
     ` : '';
 
+    $welcomeCard.dataset.sky = activeSlug === 'moon-bay' || isBay() ? 'moon' : 'sun';
     $welcomeCard.innerHTML = `
       <div class="nc-welcome-top">
         <span class="nc-eyebrow">${escapeHtml(t('welcome.eyebrow'))}</span>
@@ -967,6 +1107,11 @@ export function mountWorldShell({
           <span class="ugc-tabular">${escapeHtml(readyText)}</span>
         </div>
       </div>
+      <button type="button" class="nc-btn-guest" data-wact="enter-guest">
+        <span>${escapeHtml(t(seedGate ? 'welcome.seedGuest' : 'welcome.guestBtn'))}</span>
+      </button>
+      ${seedGate ? seedGateHtml() : ''}
+      ${seedLocked ? '' : `<div class="nc-login-methods${seedGate && featureState.seedInviteVerified ? ' is-seed-ready' : ''}">
       ${xOAuth ? `<button type="button" class="nc-btn-x-primary" data-wact="continue-x">
         ${iconSvg('x', 'ugc-ic')}
         <span>${escapeHtml(t('welcome.continueX'))}</span>
@@ -983,18 +1128,20 @@ export function mountWorldShell({
         !xOAuth && !demoLogin && !emailLogin ? `<p class="nc-x-benefit">${socialText(authState.loaded ? 'unavailable' : 'wait')}</p>` : ''}
       ${!xOAuth && demoLogin && !devXFormOpen ? `<button type="button" class="nc-btn-guest" data-wact="continue-x">${socialText('demo')}</button>` : ''}
       ${devXHtml}
-      <button type="button" class="nc-btn-guest" data-wact="enter-guest">
-        <span>${escapeHtml(t('welcome.guestBtn'))}</span>
-      </button>
-      <div class="nc-welcome-foot">
-        <span class="nc-welcome-foot-left">${iconSvg('lock', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('welcome.betaTeaser'))}</span></span>
-        <button type="button" class="nc-link-amber" data-wact="open-beta">${escapeHtml(t('welcome.haveInvite'))}</button>
-      </div>
+      </div>`}
+      ${seedGate && featureState.seedReturningMode && !featureState.seedInviteVerified
+        ? `<button type="button" class="nc-seed-switch" data-wact="seed-back">${escapeHtml(t('welcome.seedBackToCode'))}</button>` : ''}
     `;
+    const slot = $welcomeCard.querySelector('[data-registration]');
+    if (slot) {
+      registration ??= createSeedApplyCard({ base, context: registrationContext, onGuest: () => closeWelcomeModal() });
+      slot.append(registration.card);
+    }
   }
 
   function openWelcomeModal({ focusAuth = false, authReason = '' } = {}) {
     welcomeOpen = true;
+    if (authReason === 'guest_machine') guestTriedMachine = true;
     welcomeAuthReason = authReason || (focusAuth ? 'action' : '');
     if (welcomeAuthReason !== 'wardrobe') pendingWardrobeTab = null;
     if (focusAuth && !authState.providers.xOAuth && !authState.providers.emailLogin && authState.providers.demoLogin) {
@@ -1007,6 +1154,9 @@ export function mountWorldShell({
 
   function closeWelcomeModal({ keepPendingWardrobe = false } = {}) {
     welcomeOpen = false;
+    applying = false;
+    registration = null;
+    $welcomeCard.querySelector('[data-registration]')?.remove();
     welcomeAuthReason = '';
     if (!keepPendingWardrobe) pendingWardrobeTab = null;
     devXFormOpen = false;
@@ -1045,13 +1195,16 @@ export function mountWorldShell({
     const list = worlds.filter((w) => w.visibility === 'open')
       .sort((a,b) => Number(b.official) - Number(a.official));
     const createLocked = isFeatureLocked('createOpenWorld');
-    const templates = featureState.coastTemplate && !featureState.betaCode ? `
+    const templates = featureState.worldTemplates.length && !featureState.betaCode ? `
       <label class="nc-template-picker">
         ${escapeHtml(msg(getLang(),'life-templateLabel'))}
         <select class="ugc-input" name="template">
           <option value="blank">${escapeHtml(msg(getLang(),'life-newWorld'))}</option>
-          <option value="polite-coast@1">${escapeHtml(msg(getLang(),'life-coastTemplate'))}</option>
-          ${featureState.moonTemplate ? '<option value="moon-bay@2">'+escapeHtml(msg(getLang(),'mb-world-moon-bay-name'))+'</option>' : ''}
+          ${featureState.worldTemplates.map(({ template, version }) => {
+            const label = isMoonTemplate(template) ? msg(getLang(), 'mb-world-moon-bay-name')
+              : msg(getLang(), 'life-coastTemplate') + ' · v' + version;
+            return `<option value="${escapeHtml(template)}">${escapeHtml(label)}</option>`;
+          }).join('')}
         </select>
         <small hidden>${escapeHtml(msg(getLang(),'life-templateHint'))}</small>
       </label>` : '';
@@ -1353,14 +1506,14 @@ export function mountWorldShell({
   function getConnectCommand() {
     const origin = getConnectOrigin();
     const lang = getLang();
-    const nameFlag = shellArg(deviceState.agentName) ? ` --agent ${shellArg(deviceState.agentName)}` : '';
-    const personaFlag = shellArg(deviceState.persona) ? ` --persona ${shellArg(deviceState.persona)}` : '';
-    return `curl -fsSL ${origin}/wishdesk-connect.mjs -o wishdesk-connect.mjs && node wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}${nameFlag}${personaFlag}${deviceState.machines ? ' --machines' : ''}${deviceState.life ? ' --life' : ''}`;
+    const nameFlag = shellArg(savedProfile.agentName) ? ` --agent ${shellArg(savedProfile.agentName)}` : '';
+    const personaFlag = shellArg(savedProfile.persona) ? ` --persona ${shellArg(savedProfile.persona)}` : '';
+    return `curl -fsSL ${origin}/wishdesk-connect.mjs -o wishdesk-connect.mjs && node wishdesk-connect.mjs device-login --url ${origin} --world ${activeSlug} --lang ${lang}${nameFlag}${personaFlag}`;
   }
 
   function getAgentOneLinePrompt(style = '') {
     return worldPrompt({ skill: getSkillUrl(), slug: activeSlug, focus: getFocus(),
-      name: deviceState.agentName.trim(), persona: deviceState.persona.trim(), style });
+      name: savedProfile.agentName.trim(), persona: savedProfile.persona.trim(), style });
   }
 
   function getSkillUrl() {
@@ -1373,116 +1526,14 @@ export function mountWorldShell({
     return `${origin}${prefix}/skill.md`;
   }
 
-  function canApproveDevice() {
-    const isCodeReady = Boolean(deviceState.userCode) && worlds.some((w) => w.slug === activeSlug);
-    const isApproved = deviceState.step === 'approved';
-    return isCodeReady && !isApproved && !deviceState.busy && deviceState.consentAccepted;
-  }
-
-  function renderConnectModal() {
-    const lang = getLang();
-    const cmd = getConnectCommand();
-    const skillUrl = getSkillUrl();
-    const isApproved = deviceState.step === 'approved';
-    const worldVis = getCurrentWorldVisibility();
-    const strict = worlds.find((w) => w.slug === activeSlug)?.dataLicenseTier === 'private_strict';
-    const isPrivateScope = worldVis !== 'open' || strict;
-
-    const consentBlockHtml = isPrivateScope ? `
-      <div class="ugc-privacy-banner ugc-privacy-banner-compact" role="note">
-        ${iconSvg('shield', 'ugc-ic ugc-ic-sm')}
-        <span>${strict ? 'private_strict' : escapeHtml(t('consent.privateNote'))}</span>
-      </div>
-      <label class="ugc-consent-box" data-tier="private">
-        <input type="checkbox" class="ugc-consent-check" data-consent="connect" ${deviceState.consentAccepted ? 'checked' : ''}>
-        <span class="ugc-consent-text">${escapeHtml(t(strict ? 'consent.strictCheck' : 'consent.privateCheck'))}</span>
-      </label>
-    ` : `
-      <label class="ugc-consent-box" data-tier="open">
-        <input type="checkbox" class="ugc-consent-check" data-consent="connect" ${deviceState.consentAccepted ? 'checked' : ''}>
-        <span class="ugc-consent-text">${escapeHtml(t('consent.openLabel'))}</span>
-      </label>
-    `;
-
-    const statusSection = isApproved ? `
-      <div class="ugc-status-banner" data-tone="ok">
-        <div>
-          <strong>${escapeHtml(t('connect.approvedTitle'))}</strong><br>
-          ${escapeHtml(t('connect.approvedSub', { slug: activeSlug }))}${deviceState.grantId ? ` · Grant ${escapeHtml(deviceState.grantId)}` : ''}
-        </div>
-        <button type="button" class="ugc-btn ugc-btn-sm" data-dact="revoke">${escapeHtml(t('connect.revoke'))}</button>
-        <button type="button" class="ugc-btn ugc-btn-sm" data-dact="reset">${escapeHtml(t('connect.rePair'))}</button>
-      </div>
-      <button type="button" class="ugc-btn" data-dact="account">${socialText('account')}</button>
-    ` : '';
-
-    $connectCard.innerHTML = `
-      <header class="ugc-modal-head">
-        <div>
-          <h2 id="ugc-connect-title">${escapeHtml(t('connect.title'))}</h2>
-          <p class="ugc-modal-sub">${escapeHtml(t('connect.sub'))}</p>
-        </div>
-        <button type="button" class="ugc-btn ugc-btn-sm" data-dact="close" aria-label="${escapeHtml(t('connect.closeAria'))}">${iconSvg('close', 'ugc-ic ugc-ic-sm')}</button>
-      </header>
-      <div class="ugc-step-list">
-        <div class="ugc-step-item">
-          <div class="ugc-step-label">
-            <span><span class="ugc-step-num">0</span>${escapeHtml(t('connect.step0Title'))}</span>
-          </div>
-          <div class="ugc-form-row">
-            <label class="ugc-field">
-              <span class="ugc-field-label">${escapeHtml(t('connect.agentNameLabel'))}</span>
-              <input class="ugc-input" type="text" data-pfield="agentName" maxlength="40" value="${escapeHtml(deviceState.agentName)}" placeholder="${escapeHtml(t('connect.agentNamePlaceholder'))}">
-            </label>
-            <label class="ugc-field">
-              <span class="ugc-field-label">${escapeHtml(t('connect.personaLabel'))}</span>
-              <input class="ugc-input" type="text" data-pfield="persona" maxlength="140" value="${escapeHtml(deviceState.persona)}" placeholder="${escapeHtml(t('connect.personaPlaceholder'))}">
-            </label>
-          </div>
-        </div>
-
-        <div class="ugc-step-item">
-          <div class="ugc-step-label">
-            <span><span class="ugc-step-num">1</span>${escapeHtml(t('connect.step2Title'))}</span>
-          </div>
-          <pre class="ugc-cmd-pre" data-el="connect-cmd">${escapeHtml(cmd)}</pre>
-          <div class="ugc-skill-line">
-            <span class="ugc-section-sub">${escapeHtml(t('connect.skillHint', { lang }))} <a href="${escapeHtml(skillUrl)}" target="_blank" rel="noopener">${escapeHtml(skillUrl)}</a></span>
-          </div>
-          <div class="ugc-card-actions">
-            <button type="button" class="ugc-btn ugc-btn-primary ugc-btn-sm" data-dact="copy-prompt">${iconSvg('copy', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('connect.copyPrompt'))}</span></button>
-            <button type="button" class="ugc-btn ugc-btn-sm" data-dact="copy-cmd">${iconSvg('copy', 'ugc-ic ugc-ic-sm')}<span>${escapeHtml(t('connect.copyCmd'))}</span></button>
-          </div>
-        </div>
-
-        <label class="ugc-field">
-          <span class="ugc-field-label">2 · ${escapeHtml(t('connect.pairCode'))}</span>
-          <input class="ugc-input" data-pfield="userCode" maxlength="10" placeholder="AGL-XXXXXX" value="${escapeHtml(deviceState.userCode)}" ${isApproved || deviceState.busy ? 'disabled' : ''}>
-        </label>
-        <div class="ugc-step-item">
-          <div class="ugc-step-label">
-            <span><span class="ugc-step-num">3</span>${escapeHtml(t('connect.step3Title'))}</span>
-            <span class="ugc-section-sub">${V4_AGENT_SCOPES.join(' · ')}</span>
-          </div>
-          ${!isPrivateScope && !isApproved ? `<label class="ugc-section-sub"><input type="checkbox" data-machines ${deviceState.machines ? 'checked' : ''} ${deviceState.busy ? 'disabled' : ''}> ${escapeHtml(t('connect.machines'))} · play.act · mod.publish</label>` : ''}
-          ${!isPrivateScope && !isApproved ? `<label class="ugc-section-sub"><input type="checkbox" data-life-scope ${deviceState.life ? 'checked' : ''} ${deviceState.busy ? 'disabled' : ''}> ${escapeHtml(msg(getLang(), 'fact-lifeAct'))} · life.act</label>` : ''}
-          ${consentBlockHtml}
-          <div class="ugc-card-actions">
-            <button type="button" class="ugc-btn ugc-btn-primary" data-dact="approve-device" data-el="approve-btn" ${canApproveDevice() ? '' : 'disabled'}>
-              ${iconSvg('check', 'ugc-ic ugc-ic-sm')}
-              <span>${escapeHtml(isApproved ? t('connect.approvedBtn') : t('connect.approveBtn'))}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-      ${statusSection}
-      ${authState.grants.filter((g) => g.grantId !== deviceState.grantId).map((g) => `
-        <div class="ugc-card-actions">
-          <span>${escapeHtml(g.agentName)} · ${escapeHtml(g.worldSlug || '*')}</span>
-          <button type="button" class="ugc-btn ugc-btn-sm" data-dact="revoke" data-grant="${escapeHtml(g.grantId)}">${escapeHtml(t('connect.revoke'))}</button>
-        </div>`).join('')}
-    `;
-  }
+  const pairing = mountAgentPairing({
+    card: $connectCard, modal: $connectModal, trigger: $connectBtn, auth: authState,
+    world: () => worlds.find(w => w.slug === activeSlug), slug: () => activeSlug,
+    login: () => openWelcomeModal({focusAuth:true, authReason:'connect_agent'}), profile: savedProfile, saveProfile: saveAgentProfile,
+    invite: getAgentOneLinePrompt, command: getConnectCommand, copy: copyText, base,
+    consentVersion: CONSENT_VERSION, onArrival: onAgentArrival, onLeave: onPairReturn,
+    onRevoke:onAgentRevoke, refresh: () => refreshAuthAndFeatures(epoch), escapeHtml, iconSvg,
+  });
 
   let authFlight;
   function refreshAuthAndFeatures(current) {
@@ -1534,11 +1585,9 @@ export function mountWorldShell({
       featureState.loaded = true;
       featureState.publicMode = Boolean(featRes.data.publicMode);
       featureState.privateBetaLock = Boolean(featRes.data.privateBetaLock);
+      featureState.loginInviteRequired = Boolean(featRes.data.loginInviteRequired);
       featureState.selfServeWorlds = featRes.data.selfServeWorlds === true;
-      featureState.coastTemplate = featureState.selfServeWorlds && Array.isArray(featRes.data.worldTemplates) &&
-        featRes.data.worldTemplates.some(t=>t.id==='polite-coast@1' && t.version===1);
-      featureState.moonTemplate = featureState.selfServeWorlds && Array.isArray(featRes.data.worldTemplates) &&
-        featRes.data.worldTemplates.some(t=>t.id==='moon-bay@2' && t.version===2);
+      featureState.worldTemplates = worldTemplateChoices(featRes.data);
       featureState.openConsent = featRes.data.openConsent;
       if (featRes.data.features) {
         featureState.features = {
@@ -1587,7 +1636,7 @@ export function mountWorldShell({
     if (world?.visibility !== 'open') discovery = null;
     void checkMilestones(world);
     $postcardBtn.hidden = !canShare();
-    if (deviceState.open && !deviceState.busy) renderConnectModal();
+    pairing.sync();
     if (!world) {
       if (drawerOpen) renderDrawerBody();
       return null;
@@ -1662,63 +1711,12 @@ export function mountWorldShell({
     return { ok: false, res };
   }
 
-  async function handleApproveDevice() {
-    if (!canApproveDevice()) return;
-    if (!authState.authenticated) return openWelcomeModal({ focusAuth: true });
-    deviceState.busy = true;
-    renderConnectModal();
-
-    const worldVis = getCurrentWorldVisibility();
-    const consentRes = await recordConsent({ worldSlug: activeSlug, mode: worldVis });
-    if (!consentRes.ok) {
-      deviceState.busy = false;
-      renderConnectModal();
-      formatApiError(consentRes.res, 'Consent authorization could not be recorded.');
-      return;
-    }
-    const status = await safeFetchJson(`${base}/consent/status?worldSlug=${encodeURIComponent(activeSlug)}`);
-    if (!status.ok || !status.data?.records?.some((r) => r.consentRecordId === consentRes.consentRecordId)) {
-      deviceState.busy = false;
-      renderConnectModal();
-      return formatApiError(status, 'Consent verification failed.');
-    }
-    deviceState.consentRecordId = consentRes.consentRecordId;
-
-    const curLang = getLang();
-    const languages = curLang === 'en' ? ['en'] : [curLang, 'en'];
-    const agentName = deviceState.agentName.trim();
-    const persona = deviceState.persona.trim();
-
-    const res = await safeFetchJson(`${base}/auth/device/approve`, {
-      method: 'POST',
-      body: JSON.stringify({
-        worldSlug: activeSlug,
-        userCode: deviceState.userCode,
-        ...(worldVis === 'open' && (deviceState.machines || deviceState.life) ? { scopes: [
-          ...V4_AGENT_SCOPES, ...(deviceState.machines ? ['play.act','mod.publish'] : []),
-          ...(deviceState.life ? ['life.act'] : []),
-        ] } : {}),
-        ...(agentName ? { agentName } : {}),
-        ...(persona ? { persona } : {}),
-        languages,
-      }),
-    });
-    deviceState.busy = false;
-    if (res.ok && res.data) {
-      deviceState.grantId = res.data.grantId || '';
-      approvedAgentId = res.data.agentId || '';
-      authState.grants.push({ grantId: deviceState.grantId, worldSlug: activeSlug, agentName: res.data.agentName });
-      deviceState.step = 'approved';
-      emitToast(t('toast.agentApproved'), t('toast.agentApprovedBody', { code: deviceState.userCode }), 'done');
-    } else {
-      formatApiError(res, 'Could not approve Agent device code.');
-    }
-    renderConnectModal();
-  }
 
   async function createWorld(payload) {
     const mode = payload.mode || payload.visibility || 'open';
     const selfServe = featureState.selfServeWorlds && mode === 'open' && !featureState.betaCode;
+    const worldManifest = featureState.worldTemplates.find(t => t.template === payload.template)
+      ?? { version: 1, template: payload.template || 'blank' };
     const dataLicenseTier = mode === 'open' ? 'open_trainable' : 'private_process_telemetry';
     const headers = featureState.betaCode ? { 'x-beta-code': featureState.betaCode } : {};
     const res = await safeFetchJson(`${base}/worlds`, {
@@ -1727,7 +1725,7 @@ export function mountWorldShell({
       body: JSON.stringify({
         name: payload.name,
         slug: payload.slug || undefined,
-        ...(selfServe && {selfServe:true,worldManifest:{version:payload.template==='moon-bay@2'?2:1,template:payload.template || 'blank'},
+        ...(selfServe && {selfServe:true,worldManifest,
           openConsent:{accepted:payload.consentAccepted===true,version:featureState.openConsent?.version,commercialGameUse:true,
             commercialTrainable:true,researchTrainable:true,thirdPartyAssetCleared:true}}),
         description: payload.description || '',
@@ -1757,7 +1755,8 @@ export function mountWorldShell({
       target.searchParams.set('x_login', 'ok');
       if (pendingWardrobeTab) target.searchParams.set('open_wardrobe', '1');
       const returnTo = target.pathname + target.search;
-      location.href = `${base}/auth/x/login?returnTo=${encodeURIComponent(returnTo)}`;
+      const returning = featureState.loginInviteRequired && featureState.seedReturningMode && !featureState.seedInviteVerified;
+      location.href = `${base}/auth/x/login?${returning ? 'returning=1&' : ''}returnTo=${encodeURIComponent(returnTo)}`;
       return;
     }
     if (authState.providers.demoLogin) {
@@ -1822,7 +1821,7 @@ export function mountWorldShell({
     }
     closeConnectModal();
     closeWardrobe();
-    Object.assign(deviceState, { step: 'idle', userCode: '', machines: false, life: false, consentAccepted: false, grantId: '' });
+    pairing.reset();
     Object.assign(featureState, { betaUnlocked: false, betaCode: '' });
     xMenuOpen = false;
     $xMenu.hidden = true;
@@ -1863,21 +1862,23 @@ export function mountWorldShell({
 
   function openConnectModal() {
     closeDrawer({ restoreFocus: false });
-    deviceState.open = true;
-    $connectModal.hidden = false;
     try { onLayerOpen('connect'); } catch {}
-    renderConnectModal();
-    $connectCard.querySelector('[data-pfield="userCode"]')?.focus();
+    pairing.open();
   }
 
   function closeConnectModal() {
-    deviceState.open = false;
-    $connectModal.hidden = true;
+    pairing.close();
   }
 
   function setWorldSlug(nextSlug) {
     if (!nextSlug || nextSlug === activeSlug) return;
+    hideGain();
+    pairing.reset();
+    pairing.close();
     activeSlug = nextSlug;
+    guestSince = null;
+    guestTriedMachine = sceneReady = applying = false;
+    registration = null;
     etags.head = '';
     accountDialog?.close();
     clearDiscovery();
@@ -1893,6 +1894,7 @@ export function mountWorldShell({
 
   function markSceneReady() {
     sceneReady = true;
+    guestSince ??= performance.now();
     liveMap.start();
     if (welcomeOpen) renderWelcomeModal();
     if (pendingWardrobeTab && authState.authenticated) {
@@ -1931,7 +1933,7 @@ export function mountWorldShell({
       moreMenuOpen = false;
       $moreMenu.hidden = true;
     } else {
-      openWelcomeModal({ focusAuth: true });
+      openWelcomeModal();
     }
   });
 
@@ -1961,6 +1963,7 @@ export function mountWorldShell({
   $moreBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     moreMenuOpen = !moreMenuOpen;
+    if (moreMenuOpen) renderMoreMenu();
     $moreMenu.hidden = !moreMenuOpen;
     $moreBtn.setAttribute('aria-expanded', String(moreMenuOpen));
     xMenuOpen = false;
@@ -2018,13 +2021,56 @@ export function mountWorldShell({
       }});
     }
     else if (act === 'enter-guest') closeWelcomeModal();
-    else if (act === 'open-beta') {
-      closeWelcomeModal();
-      openDrawer('private');
+    else if (act === 'seed-apply' || act === 'seed-enter') {
+      applying = act === 'seed-apply';
+      featureState.seedInviteError = '';
+      renderWelcomeModal(true);
+      if (applying) registration.card.querySelector('h2').focus();
+      else focusSeedInput();
+    }
+    else if (act === 'toggle-returning' || act === 'seed-back' || act === 'seed-change') {
+      applying = false;
+      Object.assign(featureState, { seedReturningMode: act === 'toggle-returning', seedInviteError: '' });
+      if (act === 'seed-change') Object.assign(featureState, { seedInviteVerified: false, seedInviteHint: '' });
+      renderWelcomeModal(true);
+      if (act === 'toggle-returning') {
+        requestAnimationFrame(() => $welcomeCard.querySelector('.nc-login-methods button')?.focus());
+      } else {
+        focusSeedInput();
+      }
     }
   });
 
+  async function verifyInvite(inviteCode) {
+    const res = await safeFetchJson(`${base}/auth/invite/verify`, {
+      method: 'POST', cache: 'no-store', body: JSON.stringify({ inviteCode }),
+    });
+    if (!root.isConnected) return;
+    const verified = Boolean(res.ok && res.data?.valid);
+    Object.assign(featureState, { seedInviteVerified: verified, seedReturningMode: false,
+      seedInviteHint: verified ? String(res.data.codeHint || '') : '', seedInviteError: verified ? '' : seedErrorKey(res) });
+    if (verified) featureState.seedInviteDraft = '';
+    if (!welcomeOpen || applying) return;
+    renderWelcomeModal(true);
+    if (verified) requestAnimationFrame(() => $welcomeCard.querySelector('.nc-login-methods button')?.focus());
+    else focusSeedInput();
+  }
+
   $welcomeModal.addEventListener('submit', async (e) => {
+    const seedForm = e.target.closest('form[data-wform="seed-invite-verify"]');
+    if (seedForm) {
+      e.preventDefault();
+      const inviteCode = String(new FormData(seedForm).get('inviteCode') || '').trim();
+      featureState.seedInviteDraft = inviteCode;
+      if (!inviteCode) {
+        featureState.seedInviteError = 'welcome.seedErrInvalid';
+        renderWelcomeModal(true);
+        focusSeedInput();
+        return;
+      }
+      await whileSubmitting(seedForm, () => verifyInvite(inviteCode));
+      return;
+    }
     const form = e.target.closest('form[data-wform="dev-x-login"]');
     if (!form) return;
     e.preventDefault();
@@ -2220,35 +2266,6 @@ export function mountWorldShell({
     }
   }
 
-  // Connect Modal Inputs & Actions
-  $connectModal.addEventListener('input', (e) => {
-    const field = e.target?.dataset?.pfield;
-    if (!field) return;
-    if (field === 'userCode') {
-      const code = e.target.value.trim().toUpperCase();
-      deviceState.userCode = /^AGL-[A-HJ-NP-Z2-9]{6}$/.test(code) ? code : '';
-      deviceState.consentAccepted = false;
-      deviceState.machines = false;
-      deviceState.life = false;
-      const lifeChoice=$connectCard.querySelector('[data-life-scope]');
-      if (lifeChoice) lifeChoice.checked = false;
-      const choice = $connectCard.querySelector('[data-machines]');
-      if (choice) choice.checked = false;
-      syncCommand();
-      $connectCard.querySelector('[data-consent]').checked = false;
-      $connectCard.querySelector('[data-el="approve-btn"]').disabled = true;
-      return;
-    }
-    if (field === 'agentName') deviceState.agentName = String(e.target.value || '').slice(0, 40);
-    else if (field === 'persona') deviceState.persona = String(e.target.value || '').slice(0, 140);
-    syncCommand();
-    saveAgentProfile(deviceState);
-  });
-
-  function syncCommand() {
-    const cmd = $connectCard.querySelector('[data-el="connect-cmd"]');
-    if (cmd) cmd.textContent = getConnectCommand();
-  }
 
   $drawerBody.addEventListener('change', (e) => {
     if (e.target.matches('.nc-template-picker select')) {
@@ -2257,54 +2274,6 @@ export function mountWorldShell({
     }
   });
 
-  $connectModal.addEventListener('change', (e) => {
-    if (e.target?.matches('[data-life-scope]')) {
-      deviceState.life = e.target.checked;
-      syncCommand();
-    }
-    if (e.target?.matches('[data-machines]')) {
-      deviceState.machines = e.target.checked;
-      syncCommand();
-    }
-    if (e.target?.dataset?.consent === 'connect') {
-      deviceState.consentAccepted = Boolean(e.target.checked);
-      const approveBtn = $connectCard.querySelector('[data-el="approve-btn"]');
-      if (approveBtn) approveBtn.disabled = !canApproveDevice();
-    }
-  });
-
-  $connectModal.addEventListener('click', async (e) => {
-    if (e.target === $connectModal) {
-      closeConnectModal();
-      return;
-    }
-    const btn = e.target.closest('[data-dact]');
-    if (!btn) return;
-    const act = btn.dataset.dact;
-    if (act === 'close') closeConnectModal();
-    else if (act === 'account') showIdentity({ agentId: approvedAgentId });
-    else if (act === 'approve-device') await handleApproveDevice();
-    else if (act === 'reset' || act === 'revoke') {
-      if (act === 'revoke') {
-        btn.disabled = true;
-        const grantId = btn.dataset.grant || deviceState.grantId;
-        const res = await safeFetchJson(`${base}/auth/grants/${encodeURIComponent(grantId)}/revoke`, { method: 'POST',body:'{}' });
-        btn.disabled = false;
-        if (!res.ok) return formatApiError(res, 'Revoke failed.');
-        authState.grants = authState.grants.filter((g) => g.grantId !== grantId);
-        if (grantId !== deviceState.grantId) return renderConnectModal();
-      }
-      Object.assign(deviceState, { step: 'idle', userCode: '', grantId: '', machines: false, life: false, consentAccepted: false });
-      renderConnectModal();
-    } else if (act === 'copy-cmd') {
-      const ok = await copyText(getConnectCommand());
-      emitToast(ok ? t('toast.copiedCmd') : t('toast.manualCopy'), t('toast.copiedCmdBody'), ok ? 'done' : 'info');
-    } else if (act === 'copy-prompt') {
-      const prompt = getAgentOneLinePrompt();
-      const ok = await copyText(prompt);
-      emitToast(ok ? t('toast.copiedPrompt') : t('toast.manualCopy'), ok ? t('toast.copiedPromptBody') : prompt, ok ? 'done' : 'info');
-    }
-  });
 
   function renderWardrobePanel() {
     if (!$wardrobePanel) return;
@@ -2419,6 +2388,7 @@ export function mountWorldShell({
     if ($shellTop) $shellTop.hidden = true;
     if ($minimap) $minimap.hidden = true;
     if ($driveBar) $driveBar.hidden = true;
+    hideGain();
     if ($wardrobeChrome) $wardrobeChrome.hidden = false;
     if ($wardrobePanel) {
       renderWardrobePanel();
@@ -2539,7 +2509,7 @@ export function mountWorldShell({
       } else if (welcomeOpen) {
         e.preventDefault();
         closeWelcomeModal();
-      } else if (deviceState.open) {
+      } else if (pairing.isOpen()) {
         e.preventDefault();
         closeConnectModal();
       } else if (drawerOpen) {
@@ -2553,18 +2523,34 @@ export function mountWorldShell({
   const unsubscribeLang = onLangChange(() => {
     syncShellChromeLocale();
     renderCapsule(true);
-    if (welcomeOpen) renderWelcomeModal();
+    registration?.render();
+    if (welcomeOpen) renderWelcomeModal(true);
     if (drawerOpen) renderDrawerBody();
-    if (deviceState.open) renderConnectModal();
+    if (pairing.isOpen()) pairing.render();
     if (wardrobeState.open) renderWardrobePanel();
   });
 
   syncShellChromeLocale();
   renderCapsule(true);
   renderWelcomeModal();
-  if (deviceState.open) openConnectModal();
+  if (pairing.initial) openConnectModal();
+  if (pendingSeedAuthError) openWelcomeModal({ focusAuth: true });
   const ready = refresh();
+  if (fragmentInvite) {
+    // The scene loader consumes ready's world record independently of the invite round trip.
+    void Promise.all([ready, verifyInvite(fragmentInvite)]).then(() => {
+      if (!root.isConnected || authState.authenticated) return;
+      openWelcomeModal();
+      if (featureState.seedInviteVerified) $welcomeCard.querySelector('.nc-login-methods button')?.focus();
+      else focusSeedInput();
+    });
+    fragmentInvite = '';
+  }
   ready.then(() => {
+    if (pendingSeedAuthError) {
+      pendingSeedAuthError = false;
+      if (welcomeOpen) focusSeedInput();
+    }
     const resume = takeSocialReturn();
     if (resume !== null && authState.user?.id && root.isConnected) showIdentity({ agentId: resume });
   });
@@ -2585,6 +2571,7 @@ export function mountWorldShell({
     setWorldSlug,
     setPlayMode,
     updatePlayHud,
+    setWalkView,
     canShare,
     markSceneReady,
     noteVisit: liveMap.visit,
@@ -2598,11 +2585,14 @@ export function mountWorldShell({
       return taken?.epoch === epoch ? taken : null;
     },
     getClaimedParcels: () => (Array.isArray(headData?.claimedParcels) ? headData.claimedParcels : []),
+    getWorldHead: () => headData,
     setLang,
     getLang,
     refresh,
     destroy() {
+      hideGain();
       accountDialog?.close();
+      pairing.dispose();
       liveMap.destroy();
       document.removeEventListener('click', dismissMenus);
       unsubscribeLang();

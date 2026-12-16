@@ -12,6 +12,7 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { outline } from 'three/addons/tsl/display/OutlineNode.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { compileInContext } from './prewarm.js';
 
 const LOOK_PRESETS = Object.freeze({
   natural:   { saturation: 1.0,  contrast: 1.0,  tint: [1.0,  1.0,  1.0 ], vignette: 0.0  },
@@ -438,8 +439,14 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   // as their first visible frame. Three snapshots the render list and context
   // before its first yield. Restore live render state immediately, never after
   // asynchronous GPU compilation (animation continues in the meantime).
+  // compileAsync always takes the depth-0 render context, while the world pass
+  // renders nested inside the pipeline. Material caches are keyed by context,
+  // so compile against the context the live world pass was observed to use
+  // (prewarm.js). Unknown or ambiguous state keeps the default behaviour.
+  const warmStats = { calls: 0, matched: 0 };
+  const canWarm = () => isWebGPU && typeof renderer.compileAsync === 'function';
   async function warmObject(root) {
-    if (!isWebGPU || !root || !renderer.compileAsync) return;
+    if (!canWarm() || !root) return;
     const target = renderer.getRenderTarget();
     const mrt = renderer.getMRT();
     const visible = root.visible;
@@ -456,7 +463,12 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
           o.frustumCulled = false;
         }
       });
-      return renderer.compileAsync(root, camera, scene);
+      const live = renderer.getRenderTarget();
+      const result = compileInContext(renderer, live, renderer.getMRT(), () => renderer.compileAsync(root, camera, scene));
+      warmStats.calls++;
+      if (result.matched) warmStats.matched++;
+      const matched = result.matched;
+      return result.promise.then(() => ({ matched }));
     } finally {
       root.visible = visible;
       for (const object of culled) object.frustumCulled = true;
@@ -472,7 +484,7 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
   // Culling and visibility are untouched. Live render state is restored before
   // the first await. Resolves to false when skipped.
   const FIRST_VIEW_DEPTH = 2;
-  const canWarmFirstView = () => isWebGPU && typeof renderer.compileAsync === 'function' && renderer._initialized === true
+  const canWarmFirstView = () => canWarm() && renderer._initialized === true
     && typeof renderer.backend?.device?.createRenderPipelineAsync === 'function';
   async function warmFirstView() {
     if (!canWarmFirstView()) return false;
@@ -527,8 +539,11 @@ export function createRenderPipeline(renderer, scene, camera, initialPreset, opt
     setLook, setLens,
     setPostFxEnabled,
     render,
-    warmObject, warmFirstView,
+    warmObject, canWarm, warmFirstView,
+    getWarmStats: () => ({ ...warmStats }),
     getInfo,
+    // 级联阴影节点（没有级联时为 null），给阴影调度器逐级控制重画
+    getCsm: () => csmNode,
     dispose,
   };
 }

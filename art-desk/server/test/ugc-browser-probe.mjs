@@ -105,11 +105,14 @@ try {
     const { userCode, deviceCode } = await (await fetch(auth + 'code', { method: 'POST', body: '{}' })).json();
     await page.goto(origin + '/?renderer=webgl&device_code=' + encodeURIComponent(userCode));
     await page.waitForFunction(() => window.artDesk?.stats().nodeCount > 0);
+    await page.click('[data-dact=terms]');
     await page.click('[data-consent=connect]');
     await page.click('[data-dact=approve-device]');
     await page.waitForSelector('[data-dact=revoke]');
     const token = await fetch(auth + 'token', { method: 'POST', body: JSON.stringify({ deviceCode }) });
     assert.equal(token.status, 200);
+    await page.click('dialog.nc-arrival[open] [data-enter=hidden]');
+    await page.click('[data-el=connect-btn]');
     await page.click('[data-dact=revoke]');
     await page.waitForSelector('[data-dact=revoke]', { hidden: true });
     await page.evaluate(() => {

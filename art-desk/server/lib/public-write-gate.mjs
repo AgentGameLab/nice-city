@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
-import { checkSignalCounts, HAVEN_CAPABILITIES, TERRAIN_GRID_LIMIT, validateSceneGeometry } from '../../tools/wishdesk-contract.mjs';
+import {
+  canonicalJson, checkSignalCounts, HAVEN_CAPABILITIES, isRoadSurface, ROAD_CLEARANCE, TERRAIN_GRID_LIMIT, validateSceneGeometry,
+} from '../../tools/wishdesk-contract.mjs';
+import { roadBand, roadConflicts } from './solver.mjs';
 import { readFileSync } from 'node:fs';
 import {
   compileTrustedCatalog, validateParcelSceneManifest, CHUNK_BUDGET_LIMITS, PARCEL_BUDGET_LIMITS,
@@ -47,9 +50,11 @@ const labels = { nodes: 'NODE', triangles: 'TRIANGLE', drawCalls: 'DRAW_CALL', d
 const parcelLimits = Object.entries({ ...PARCEL_BUDGET_LIMITS, ...HAVEN_CAPABILITIES.parcel });
 const chunkLimits = Object.entries({ ...CHUNK_BUDGET_LIMITS, ...HAVEN_CAPABILITIES.chunk });
 const hasHaven = node => node?.params?.haven !== undefined;
+const isRamp = node => Array.isArray(node?.meta?.behaviors)
+  && node.meta.behaviors.some(b => b?.type === ROAD_CLEARANCE.jumpPad.behavior);
 
 // Store-local, rebuilt lazily after restart. Stage deltas without mutating the live index.
-export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError, validCell, boundedId, machines, life }) {
+export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError, validCell, boundedId, machines, life, housing }) {
   const worlds = new Map();
   const reject = (code, details, status = 422) => { throw new UgcError(status, code, code, details); };
   // Private and team studios do not run the public catalog/parcel gate. Still
@@ -72,9 +77,19 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
     const { errors } = validateSceneGeometry({ nodes }, { enforceParcelBudget: true });
     if (errors.length) reject(errors[0].code, { errors });
   }
-  return function preflight(world, ops, actor, { grant, revert, remix, principal, templateClaims } = {}) {
+  // A road whose parent chain is broken is not rendered either, so it has no band.
+  function bandOf(node, get) {
+    try {
+      return roadBand(node, get);
+    } catch {
+      return null;
+    }
+  }
+  // `template` marks the one-off instantiation of a pinned world template. Its
+  // nodes are existing map content: roads are indexed, nothing is road-checked.
+  return function preflight(world, ops, actor, { grant, revert, remix, principal, templateClaims, template = false } = {}) {
     if (world.mode !== 'open') {
-      if (ops.some(op => [op.node?.meta,(op.patch || op.value)?.meta].some(m=>m?.grips != null || m?.slots != null))) {
+      if (ops.some(op => [op.node?.meta,(op.patch || op.value)?.meta].some(m=>m?.grips != null || m?.slots != null || m?.housing != null))) {
         reject('POLICY_DENIED', {}, 403);
       }
       if (ops.some(op => op.node?.meta?.machine != null || (op.patch || op.value)?.meta?.machine != null)) {
@@ -212,11 +227,17 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
       }
     }
     if (!cache) {
-      cache = { nodes: new Map(), totals: new Map(), children: new Map() };
+      cache = { nodes: new Map(), totals: new Map(), children: new Map(), roads: new Map(), ramps: new Set() };
+      const stored = id => state.nodes.get(`${slug}:${id}`);
       for (const list of worldChunkNodes.get(slug)?.values() || []) for (const node of list) {
         const entry = measure(node, false);
         remember(node.id, entry);
         adjust(cache.totals, entry, 1);
+        if (isRoadSurface(node)) {
+          const band = bandOf(node, stored);
+          if (band) cache.roads.set(node.id, band);
+        }
+        if (isRamp(node)) cache.ramps.add(node.id);
       }
       worlds.set(slug, cache);
     }
@@ -241,6 +262,9 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
       if (next && next.meta?.workId !== workId) reject('WORK_BINDING_IMMUTABLE');
       if (grant && (op.node?.meta?.allowRemix !== undefined || patch.meta?.allowRemix !== undefined)) {
         reject('REMIX_POLICY_FORBIDDEN', {}, 403);
+      }
+      if (grant && (op.node?.meta?.allowHomeDisplay !== undefined || patch.meta?.allowHomeDisplay !== undefined)) {
+        reject('HOME_DISPLAY_POLICY_FORBIDDEN', {}, 403);
       }
       if (prev && next && !revert) {
         for (const k of ['attribution', 'lineage', 'subjectRev', 'parcelId']) {
@@ -271,6 +295,7 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
     if (signalError) reject(signalError.code, signalError);
     const entries = new Map(), totals = new Map();
     const registerLife = life.preflight(world, changes, principal, owner);
+    housing?.preflight(world, changes, owner);
     for (const [id, node] of changes) {
       for (const child of cache.children.get(id) || []) if (!changes.has(child)) changes.set(child, get(child));
       const old = cache.nodes.get(id);
@@ -297,7 +322,44 @@ export function createWriteGate({ state, worldChunkNodes, publicAssets, UgcError
         }
       }
     }
+    // Public roads: final road and ramp sets, then every node this batch adds,
+    // edits or moves through an edited ancestor. Untouched nodes keep their place.
+    const roads = new Map(cache.roads), ramps = new Set(cache.ramps), edited = new Set();
+    for (const [id, node] of changes) {
+      roads.delete(id);
+      ramps.delete(id);
+      if (!node) continue;
+      if (isRoadSurface(node)) {
+        const band = bandOf(node, get);
+        if (band) roads.set(id, band);
+      }
+      if (isRamp(node)) ramps.add(id);
+      const before = state.nodes.get(`${slug}:${id}`);
+      if (!before || canonicalJson(before) !== canonicalJson(node)) edited.add(id);
+    }
+    if (!template && roads.size && edited.size) {
+      const subjects = [];
+      for (const node of changes.values()) {
+        if (!node) continue;
+        let moved = edited.has(node.id);
+        for (let id = node.parent, depth = 0; !moved && id != null && depth <= 16; depth++) {
+          moved = edited.has(id);
+          id = get(id)?.parent;
+        }
+        if (moved) subjects.push(node);
+      }
+      const conflicts = roadConflicts(subjects, [...roads.values()], {
+        get, catalog: compiledCatalog.index, rule: ROAD_CLEARANCE, limit: ROAD_CLEARANCE.maxConflicts,
+        ramps: [...ramps].map(get).filter(Boolean),
+      });
+      if (conflicts.length) {
+        reject(ROAD_CLEARANCE.code, { nodeId: conflicts[0].nodeId, roadId: conflicts[0].roadId,
+          clearanceM: ROAD_CLEARANCE.clearanceM, conflicts }, ROAD_CLEARANCE.status);
+      }
+    }
     return () => {
+      cache.roads = roads;
+      cache.ramps = ramps;
       registerLife();
       for (const [id, hash] of machineUpdates) {
         const key = `${slug}:${id}`;

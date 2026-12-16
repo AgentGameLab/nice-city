@@ -5,7 +5,7 @@ import { builtinShape, GENERATOR_KINDS, kindShape, PATH_PARAMS } from '../../src
 import { applyBatch } from './ops.mjs';
 import { validateGenerator } from './scene.mjs';
 import { desk, root } from './common.mjs';
-import { measureGltf } from './gltf-bounds.mjs';
+import { measureGltf, readGltfTrianglesSync } from './gltf-bounds.mjs';
 
 const EPS = 1e-5;
 const AISLE = 0.6;
@@ -193,6 +193,215 @@ function nodeGeometry(node, shape, matrix) {
       xz(transformPoint(matrix, [x, 0, z ?? y])));
   }
   return body;
+}
+
+// ---------- Road clearance (open-world public roads) ----------
+// The rule and its constants live in the public contract (ROAD_CLEARANCE in
+// tools/wishdesk-contract.mjs). This module owns the geometry, reusing the same
+// kind shapes and footprint projection as lintOps. Deterministic: plain f64 math
+// over the stored nodes and the bundled model files.
+function chainMatrix(node, get) {
+  const local = (n) => {
+    const t = n.transform ?? {};
+    return toMatrix({ p: t.p ?? t.position ?? n.position, r: t.r ?? t.rotation, s: t.s ?? t.scale });
+  };
+  let matrix = local(node);
+  const seen = new Set([node.id]);
+  for (let id = node.parent; id != null;) {
+    const parent = get(id);
+    if (!parent || seen.has(id) || seen.size > 16) throw new Error('节点父链无效');
+    seen.add(id);
+    const outer = local(parent);
+    matrix = matrix.map((column, i) => transformPoint(outer, column, i === 3));
+    id = parent.parent;
+  }
+  return matrix;
+}
+
+// Ground band of one asphalt road: the polyline in world XZ, half width in metres
+// and the surface height. drape:true roads follow terrain, so they carry no height.
+export function roadBand(node, get = () => null) {
+  const matrix = chainMatrix(node, get);
+  const raw = Array.isArray(node.params?.points) && node.params.points.length >= 2
+    ? node.params.points : defaultPathPoints;
+  const points = raw.map((pt) => {
+    const [x, z] = Array.isArray(pt) ? [Number(pt[0]) || 0, Number(pt[pt.length === 3 ? 2 : 1]) || 0] : [0, 0];
+    return transformPoint(matrix, [x, 0, z]);
+  });
+  const width = Number.isFinite(node.params?.width) ? Math.min(16, Math.max(0.2, node.params.width)) : 1.4;
+  const [u, , w] = matrix;
+  const half = (width / 2) * Math.sqrt(Math.abs(u[0] * w[2] - u[2] * w[0]));
+  const path = points.map(xz);
+  const segments = [];
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    const length = distance(a, b);
+    if (length < EPS) continue;
+    const dx = (b[0] - a[0]) / length, dz = (b[1] - a[1]) / length;
+    const nx = -dz * half, nz = dx * half;
+    segments.push({ a, b, length, dx, dz,
+      quad: [[a[0] + nx, a[1] + nz], [b[0] + nx, b[1] + nz], [b[0] - nx, b[1] - nz], [a[0] - nx, a[1] - nz]] });
+  }
+  const joints = path.slice(1, -1);
+  const xs = path.map(([x]) => x), zs = path.map(([, z]) => z);
+  return {
+    id: node.id, half, segments, joints,
+    drape: node.params?.drape !== false,
+    y: Math.max(...points.map(([, y]) => y)),
+    rect: [Math.min(...xs) - half, Math.min(...zs) - half, Math.max(...xs) + half, Math.max(...zs) + half],
+  };
+}
+
+// World footprint of any node from the shared kind shapes and the catalog bounds.
+// A node without a registered shape is judged at its origin point.
+export function roadFootprint(node, get = () => null, catalog = new Map()) {
+  const matrix = chainMatrix(node, get);
+  let shape = null;
+  try {
+    shape = sceneShape(node, catalog, new Map());
+  } catch {
+    shape = null;
+  }
+  if (shape) {
+    const body = geometry(node.id, node.kind, shape, matrix);
+    return { id: node.id, kind: node.kind, poly: body.poly, rect: body.rect, minY: body.minY, maxY: body.maxY, point: null };
+  }
+  const [x, y, z] = matrix[3];
+  return { id: node.id, kind: node.kind, poly: null, rect: [x, z, x, z], minY: y, maxY: y, point: [x, z] };
+}
+
+function pointOnBand(point, band) {
+  for (const { a, length, dx, dz } of band.segments) {
+    const t = (point[0] - a[0]) * dx + (point[1] - a[1]) * dz;
+    const n = Math.abs((point[0] - a[0]) * -dz + (point[1] - a[1]) * dx);
+    if (t > EPS && t < length - EPS && n < band.half - EPS) return true;
+  }
+  return band.joints.some((joint) => distance(joint, point) < band.half - EPS);
+}
+
+// True when the footprint overlaps the road band with positive area, below the
+// clearance. Touching edges, objects wholly at or below the surface and objects
+// whose lowest point is at least clearanceM above the surface do not count.
+export function roadBlocked(body, band, clearanceM) {
+  if (!band.drape) {
+    if (body.maxY <= band.y + EPS) return false;
+    if (body.minY >= band.y + clearanceM - EPS) return false;
+  }
+  const [x0, z0, x1, z1] = body.rect;
+  if (x1 <= band.rect[0] || x0 >= band.rect[2] || z1 <= band.rect[1] || z0 >= band.rect[3]) return false;
+  if (body.point) return pointOnBand(body.point, band);
+  for (const segment of band.segments) if (intersects(body.poly, segment.quad)) return true;
+  return band.joints.some((joint) => pointDistance(body.poly, joint) < band.half - EPS);
+}
+
+// Catalog models cut at a height: only the part below road + clearance is ground
+// footprint. Triangles come from the bundled model file itself, aligned to the
+// catalog bounds exactly as the client aligns them (bottom centre). A model that
+// cannot be read exactly yields null and keeps its full bounding box.
+const modelTriangles = new Map();
+function catalogTriangles(item) {
+  if (typeof item?.src !== 'string' || !/^art-desk\/assets\/[\w./-]+\.gl(?:tf|b)$/i.test(item.src) || item.src.includes('..')) {
+    return null;
+  }
+  if (modelTriangles.has(item.src)) return modelTriangles.get(item.src);
+  let triangles = null;
+  try {
+    const raw = readGltfTrianglesSync(path.join(root, item.src));
+    if (raw && vec(item.min, 3) && vec(item.max, 3)) {
+      const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < raw.length; i++) {
+        const axis = i % 3;
+        if (raw[i] < low[axis]) low[axis] = raw[i];
+        if (raw[i] > high[axis]) high[axis] = raw[i];
+      }
+      const shift = [(item.min[0] + item.max[0] - low[0] - high[0]) / 2, item.min[1] - low[1],
+        (item.min[2] + item.max[2] - low[2] - high[2]) / 2];
+      triangles = raw.map((v, i) => v + shift[i % 3]);
+    }
+  } catch {
+    triangles = null;
+  }
+  modelTriangles.set(item.src, triangles);
+  return triangles;
+}
+
+function belowCut(node, get, item, cutY) {
+  const triangles = catalogTriangles(item);
+  if (!triangles) return null;
+  const matrix = chainMatrix(node, get);
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, y0 = Infinity;
+  const take = (x, y, z) => {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+    if (y < y0) y0 = y;
+  };
+  const corner = [];
+  for (let t = 0; t < triangles.length; t += 9) {
+    for (let k = 0; k < 3; k++) {
+      corner[k] = transformPoint(matrix, [triangles[t + k * 3], triangles[t + k * 3 + 1], triangles[t + k * 3 + 2]]);
+    }
+    if (corner[0][1] >= cutY && corner[1][1] >= cutY && corner[2][1] >= cutY) continue;
+    for (let k = 0; k < 3; k++) {
+      const a = corner[k], b = corner[(k + 1) % 3];
+      if (a[1] < cutY) take(a[0], a[1], a[2]);
+      if ((a[1] < cutY) !== (b[1] < cutY)) {
+        const u = (cutY - a[1]) / (b[1] - a[1]);
+        take(a[0] + (b[0] - a[0]) * u, cutY, a[2] + (b[2] - a[2]) * u);
+      }
+    }
+  }
+  if (x0 > x1) return { empty: true };
+  return { poly: rect([x0, z0, x1, z1]), rect: [x0, z0, x1, z1], minY: y0, maxY: cutY, point: null };
+}
+
+const hasBehavior = (node, type) => Array.isArray(node?.meta?.behaviors) && node.meta.behaviors.some((b) => b?.type === type);
+const within = (inner, outer) => inner[0] >= outer[0] - EPS && inner[1] >= outer[1] - EPS
+  && inner[2] <= outer[2] + EPS && inner[3] <= outer[3] + EPS;
+
+// Every (node, road) pair that blocks, in subject order then road order. `rule`
+// is the public ROAD_CLEARANCE contract; `ramps` are the jump_pad nodes of the
+// final state, used for ramp attachments.
+export function roadConflicts(subjects, bands, { get = () => null, catalog = new Map(), rule, ramps = [],
+  limit = Infinity } = {}) {
+  const conflicts = [];
+  if (!bands.length || !Number.isFinite(rule?.clearanceM)) return conflicts;
+  const { clearanceM, jumpPad, checkpoint } = rule;
+  const skip = new Set([...rule.exemptKinds, ...rule.noFootprintKinds]);
+  const rampBodies = new Map();
+  const rampBody = (ramp) => {
+    if (!rampBodies.has(ramp.id)) rampBodies.set(ramp.id, roadFootprint(ramp, get, catalog));
+    return rampBodies.get(ramp.id);
+  };
+  const rise = (body, band) => body.maxY - (band.drape ? body.minY : band.y);
+  const isRamp = (node, body, band) => hasBehavior(node, 'jump_pad') && rise(body, band) <= jumpPad.maxRiseM + EPS;
+  for (const node of subjects) {
+    if (!node || skip.has(node.kind)) continue;
+    const body = roadFootprint(node, get, catalog);
+    const slices = new Map();
+    for (const band of bands) {
+      if (!roadBlocked(body, band, clearanceM)) continue;
+      if (isRamp(node, body, band)) continue;
+      if (hasBehavior(node, 'checkpoint_collect') && body.rect[2] - body.rect[0] <= checkpoint.maxExtentM + EPS
+        && body.rect[3] - body.rect[1] <= checkpoint.maxExtentM + EPS
+        && body.maxY - body.minY <= checkpoint.maxExtentM + EPS) continue;
+      if (ramps.some((ramp) => ramp.id !== node.id && (() => {
+        const outer = rampBody(ramp);
+        return isRamp(ramp, outer, band) && within(body.rect, outer.rect)
+          && body.maxY <= outer.maxY + jumpPad.attachmentTopM + EPS;
+      })())) continue;
+      if (node.kind === 'asset' && !band.drape) {
+        const cutY = band.y + clearanceM;
+        if (!slices.has(cutY)) slices.set(cutY, belowCut(node, get, catalog.get(node.params?.asset), cutY));
+        const slice = slices.get(cutY);
+        if (slice && (slice.empty || !roadBlocked(slice, band, clearanceM))) continue;
+      }
+      conflicts.push({ nodeId: node.id, roadId: band.id });
+      if (conflicts.length >= limit) return conflicts;
+    }
+  }
+  return conflicts;
 }
 
 function* alongCandidates(targets, { side, offset = 0, spacing = 2 }, used, floorY, surfaces, fixed) {

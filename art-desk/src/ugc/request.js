@@ -1,4 +1,4 @@
-export async function safeFetchJson(url, options = {}, timeoutMs = 4500) {
+export async function safeFetchJson(url, options = {}, timeoutMs = 10000) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
