@@ -70,7 +70,7 @@ test('public mode exposes v4 and the static whitelist while closing legacy route
     'assets/polyfork/model.glb', 'assets/showcase/teardown-vault/model.glb', 'assets/showcase/mama-secret.glb',
     'scenes/tokyo.json', ['scenes/mama', 'house.json'].join('-'), 'src/objects/mama-prop.js',
     'src/objects/%2emetadata.js', 'src%5cdesk.js', 'assets/showcase/%2e%2e%2f..%2fserver/server.mjs',
-    'dist/desk.bundle.js.map', 'dist/.git/config.js', 'vendor/three/types.d.ts', 'bases/mama-level.json',
+    'dist/desk.bundle.js.map', 'dist/desk.0123456789abcdef.js.map', 'dist/.git/config.js', 'vendor/three/types.d.ts', 'bases/mama-level.json',
   ]) {
     assert.equal((await request(prefix + file)).status, 404, file);
   }
@@ -79,22 +79,27 @@ test('public mode exposes v4 and the static whitelist while closing legacy route
   }
 
   const built = await fs.stat(new URL('../../dist/index.html', import.meta.url)).then((info) => info.isFile(), () => false);
-  for (const route of ['/', '/art-desk/', '/art-desk/index.html']) {
+  for (const route of ['/', '/worlds/polite-coast', '/worlds/moon-bay', '/art-desk/', '/art-desk/index.html']) {
     const res = await request(route);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.headers.get('cache-control'), 'no-cache');
     const html = await res.text();
+    if (route === '/' && built) {
+      assert.doesNotMatch(html, /type="importmap"/);
+      assert.match(html, /\/worlds\/moon-bay/);
+      continue;
+    }
     assert.match(html, /type="importmap"/);
     assert.match(html, built ? /\.\/dist\/desk\.[0-9a-f]{16}\.js"/ : /\.\/src\/desk\.js/);
-    assert.match(html, built ? /\.\/dist\/app\.[0-9a-f]{16}\.css"/ : /\.\/desk\.css/);
+    assert.match(html, built ? /\.\/dist\/desk\.[0-9a-f]{16}\.css"/ : /\.\/desk\.css/);
   }
   assert.equal((await request(prefix + 'src/desk.js')).status, built ? 404 : 200);
   if (built) {
     const html = await fs.readFile(new URL('../../dist/index.html', import.meta.url), 'utf8');
     const [, scriptName] = html.match(/\.\/dist\/(desk\.[0-9a-f]{16}\.js)"/);
-    const [, cssName] = html.match(/\.\/dist\/(app\.[0-9a-f]{16}\.css)"/);
+    const [, cssName] = html.match(/\.\/dist\/(desk\.[0-9a-f]{16}\.css)"/);
     assert.equal((await request(prefix + `dist/${scriptName}.map`)).status, 404);
     const bundle = await request(prefix + `dist/${scriptName}`);
     assert.equal(bundle.status, 200);
@@ -113,7 +118,7 @@ test('public mode exposes v4 and the static whitelist while closing legacy route
     for (const name of [webgpuName, tslName]) {
       const res = await request(prefix + `dist/${name}`);
       assert.equal(res.status, 200);
-      assert.equal(res.headers.get('cache-control'), 'no-cache');
+      assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable');
       assert.match(res.headers.get('content-type'), /^text\/javascript/);
       three[name] = await res.text();
     }

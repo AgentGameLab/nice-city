@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { createUgcStore } from '../lib/ugc-store.mjs';
+import { createUgcStore, DEFAULT_CONSENT_VERSION } from '../lib/ugc-store.mjs';
 import { createUgcRouter } from '../lib/ugc-router.mjs';
 import {
   runDeviceLogin,
@@ -116,6 +116,7 @@ test('X OAuth binds state to the browser, uses S256, upserts by provider ID and 
   const srv = await startTestServer({
     publicMode: true,
     allowDemoLogin: false,
+    loginInviteRequired: false,
     nowFn: () => now,
     xOAuth: { clientId: 'client', clientSecret: '', redirectUri: callbackUrl, apiBase: `${apiBase}/`, apiRelayKey: 'fixture-relay' },
     fetchImpl: async (url, options) => {
@@ -223,7 +224,7 @@ test('Private Beta gates all world types and both invite issuance paths while in
   const { baseUrl } = srv;
   const api = (method, route, options) => jsonReq(baseUrl, method, `/api/v4${route}`, options);
   assert.deepEqual((await api('GET', '/public/features')).data, {
-    ok: true, publicMode: true, privateBetaLock: true,
+    ok: true, publicMode: true, privateBetaLock: true, loginInviteRequired: false,
     features: { privateStudio: 'private_beta', teamRooms: 'private_beta', createOpenWorld: 'private_beta' },
   });
   const owner = (await api('POST', '/auth/demo-login', { body: { userId: 'beta-owner' } })).data.token;
@@ -365,6 +366,144 @@ test('1. 三层空间权限隔离、data_license_tier 强约束与团队原子�
   } finally {
     await srv.close();
   }
+});
+
+test('Device preview shows only the requested access and a receipt requires real exchange', async (t) => {
+  let now = Date.now();
+  const srv = await startTestServer({ nowFn: () => now });
+  t.after(() => srv.close());
+  const { baseUrl } = srv;
+  const owner = await loginHuman(baseUrl, { userId: 'u_coast', displayName: 'Coast' });
+  const other = await loginHuman(baseUrl, { userId: 'u_bay', displayName: 'Bay' });
+  const post = (op, body, token) => jsonReq(baseUrl, 'POST', '/api/v4/auth/device/' + op, { token, body });
+  const worldSlug = 'polite-coast';
+  const scopes = ['world:read', 'scene:commit'];
+  const agentName = 'Sunbeam';
+  const { data: request } = await post('code', { worldSlug, scopes, agentName, persona: 'not a preview field' });
+  const { userCode, deviceCode } = request;
+  assert.equal(request.verificationUri, `/?device_code=${userCode}&world=${worldSlug}`);
+  const input = { worldSlug, userCode };
+  assert.equal((await post('preview', input)).status, 401);
+  assert.equal((await post('preview', { worldSlug, deviceCode }, owner.token)).status, 404);
+  assert.equal((await post('preview', { userCode }, owner.token)).status, 422);
+  const preview = await post('preview', { worldSlug, userCode: userCode.toLowerCase() }, owner.token);
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get('cache-control'), /private, no-store/);
+  assert.deepEqual(preview.data, { ok: true, agentName, worldSlug, scopes, expiresAt: now + request.expiresIn * 1000 });
+  const pairingConsent = { accepted: true, version: DEFAULT_CONSENT_VERSION, tier: 'open_trainable' };
+  const approve = { ...input, scopes, pairingConsent };
+  const records = async () => (await jsonReq(baseUrl, 'GET', '/api/v4/consent/status', { token: owner.token })).data.records;
+  assert.equal((await post('preview', { userCode, worldSlug: 'moon-bay' }, owner.token)).data.error.code,
+    'DEVICE_WORLD_MISMATCH');
+  assert.equal((await post('approve', { userCode, worldSlug: null }, owner.token)).data.error.code, 'DEVICE_WORLD_MISMATCH');
+  const otherAgent = await issueAgentViaDeviceFlow(baseUrl, other.token);
+  for (const [changes, code] of [
+    [{ worldSlug: 'moon-bay' }, 'DEVICE_WORLD_MISMATCH'],
+    [{ userCode: 'unknown' }, 'DEVICE_CODE_NOT_FOUND'],
+    [{ worldSlug: undefined }, 'INVALID_PAIRING_CONSENT'],
+    [{ pairingConsent: null }, 'INVALID_PAIRING_CONSENT'],
+    [{ pairingConsent: { ...pairingConsent, accepted: 1 } }, 'INVALID_PAIRING_CONSENT'],
+    [{ pairingConsent: { ...pairingConsent, version: 'old' } }, 'INVALID_PAIRING_CONSENT'],
+    [{ pairingConsent: { ...pairingConsent, tier: 'private_strict' } }, 'INVALID_PAIRING_CONSENT'],
+    [{ scopes: undefined }, 'INVALID_DEVICE_SCOPES'],
+    [{ scopes: [] }, 'INVALID_DEVICE_SCOPES'],
+    [{ scopes: [...scopes, 'life.act'] }, 'INVALID_DEVICE_SCOPES'],
+    [{ agentId: otherAgent.agentId }, 'AGENT_OWNER_MISMATCH'],
+  ]) {
+    assert.equal((await post('approve', { ...approve, ...changes }, owner.token)).data.error?.code, code);
+  }
+  assert.equal((await records()).length, 0);
+  assert.equal((await post('token', { deviceCode })).status, 428);
+  const grant = await post('approve', { ...approve, scopes: ['world:read'] }, owner.token);
+  assert.equal(grant.status, 200);
+  const { grantId, agentId, consentRecordId } = grant.data;
+  assert.ok(consentRecordId);
+  assert.deepEqual(grant.data.scopes, ['world:read']);
+  for (const op of ['preview', 'approve']) {
+    assert.equal((await post(op, approve, owner.token)).data.error.code, 'DEVICE_CODE_ALREADY_USED');
+  }
+  const signed = await records();
+  assert.equal(signed.length, 1);
+  assert.equal(signed[0].consentRecordId, consentRecordId);
+  assert.equal(signed[0].worldSlug, worldSlug);
+  assert.ok(signed[0].commercialGameUse && signed[0].researchTrainable && signed[0].commercialTrainable);
+  assert.ok(signed[0].thirdPartyAssetCleared && signed[0].publicViewable);
+  const status = token => post('status', { grantId }, token);
+  const expected = { ok: true, agentId, agentName, worldSlug, connected: false };
+  assert.equal((await status()).status, 401);
+  assert.equal((await status(other.token)).status, 404);
+  assert.deepEqual((await status(owner.token)).data, expected);
+  const exchange = await post('token', { deviceCode });
+  assert.deepEqual(exchange.data.scopes, ['world:read']);
+  assert.equal((await status(exchange.data.accessToken)).status, 403);
+  assert.equal((await post('preview', input, exchange.data.accessToken)).status, 403);
+  const receipt = await status(owner.token);
+  assert.match(receipt.headers.get('cache-control'), /private, no-store/);
+  assert.deepEqual(receipt.data, { ...expected, connected: true });
+  await jsonReq(baseUrl, 'POST', '/api/v4/auth/grants/' + grantId + '/revoke', { token: owner.token });
+  assert.equal((await status(owner.token)).data.error.code, 'GRANT_REVOKED');
+  assert.equal((await status(other.token)).status, 404);
+  const stale = await post('code', { worldSlug });
+  now += stale.data.expiresIn * 1000;
+  for (const op of ['preview', 'approve']) {
+    const result = await post(op, { ...approve, userCode: stale.data.userCode }, owner.token);
+    assert.equal(result.status, 410);
+    assert.equal(result.data.error.code, 'DEVICE_CODE_EXPIRED');
+  }
+  assert.equal((await records()).length, 1);
+});
+
+test('Device pairing honors private-world access and the current data tier', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.close());
+  const { baseUrl } = srv;
+  const owner = await loginHuman(baseUrl, { userId: 'u_studio', displayName: 'Studio' });
+  const visitor = await loginHuman(baseUrl, { userId: 'u_visit', displayName: 'Visit' });
+  const post = (op, body, token) => jsonReq(baseUrl, 'POST', '/api/v4/auth/device/' + op, { token, body });
+  for (const [worldSlug, tier] of [['strict-room', 'private_strict'], ['studio-room', 'private_process_telemetry']]) {
+    const created = await jsonReq(baseUrl, 'POST', '/api/v4/worlds', {
+      token: owner.token, body: { mode: 'private', slug: worldSlug, dataLicenseTier: tier },
+    });
+    assert.equal(created.status, 201);
+    const scopes = ['world:read', 'life.act'];
+    const { data: { userCode } } = await post('code', { worldSlug, scopes });
+    const input = { worldSlug, userCode, scopes, pairingConsent: { accepted: true, version: DEFAULT_CONSENT_VERSION, tier } };
+    for (const op of ['preview', 'approve']) {
+      assert.equal((await post(op, input, visitor.token)).data.error.code, 'WORLD_ACCESS_DENIED');
+    }
+    assert.deepEqual((await post('preview', input, owner.token)).data.scopes, scopes);
+    const { data: grant } = await post('approve', input, owner.token);
+    const { data: { latest } } = await jsonReq(baseUrl, 'GET', '/api/v4/consent/status?worldSlug=' + worldSlug, { token: owner.token });
+    assert.equal(latest.consentRecordId, grant.consentRecordId);
+    assert.equal(latest.publicViewable, false);
+    assert.equal(latest.commercialGameUse, false);
+    assert.equal(latest.privateStrict, tier === 'private_strict');
+    assert.equal(latest.commercialTrainable, !latest.privateStrict);
+    assert.equal(latest.researchTrainable, !latest.privateStrict);
+  }
+});
+
+test('Device preview is limited per human, legacy approvals inherit the requested world without signing', async (t) => {
+  let now = Date.now();
+  const srv = await startTestServer({ nowFn: () => now });
+  t.after(() => srv.close());
+  const { baseUrl } = srv;
+  const owner = await loginHuman(baseUrl, { userId: 'u_invite', displayName: 'Invite' });
+  const other = await loginHuman(baseUrl, { userId: 'u_second', displayName: 'Second' });
+  const post = (op, body, token) => jsonReq(baseUrl, 'POST', '/api/v4/auth/device/' + op, { token, body });
+  const worldSlug = 'polite-coast';
+  assert.equal((await post('code', { worldSlug: 'bad/slug' })).status, 422);
+  const { data: { userCode } } = await post('code', { worldSlug, scopes: ['world:read', 'life.act'] });
+  const preview = token => post('preview', { userCode, worldSlug }, token);
+  for (let i = 0; i < 12; i++) assert.equal((await preview(owner.token)).status, 200);
+  assert.equal((await preview(owner.token)).status, 429);
+  assert.equal((await preview(other.token)).status, 200);
+  now += 60_000;
+  assert.equal((await preview(owner.token)).status, 200);
+  const { data: grant } = await post('approve', { userCode }, owner.token);
+  assert.deepEqual(grant.scopes, ['world:read']);
+  assert.equal((await post('status', { grantId: grant.grantId }, owner.token)).data.worldSlug, worldSlug);
+  assert.equal((await jsonReq(baseUrl, 'GET', '/api/v4/consent/status', { token: owner.token })).data.records.length, 0);
 });
 
 test('2. 20 秒 Device Flow 完整闭环、X 绑定、Token 轮换与按 grantId 秒级撤销', async () => {
@@ -992,7 +1131,8 @@ test('8. wishdesk-connect.mjs 20 秒 CLI 端到端闭环（device-login -> claim
       credPath,
       pollIntervalMs: 30,
       timeoutMs: 5000,
-      onPrompt: ({ userCode }) => {
+      onPrompt: ({ userCode, verificationUri }) => {
+        assert.equal(verificationUri, `/?device_code=${userCode}&world=polite-coast`);
         setTimeout(() => {
           jsonReq(srv.baseUrl, 'POST', '/api/v4/auth/device/approve', {
             token: owner.token,
@@ -1071,6 +1211,7 @@ test('9. 快照持久化恢复、Refresh Token 重放自动撤权与过期工单
   const snapshotPath = path.join(tmpDir, 'ugc-snapshot.json');
   let clock = Date.now();
   const srv1 = await startTestServer({ nowFn: () => clock, snapshotPath });
+  let exchangedId;
   try {
     const owner = await loginHuman(srv1.baseUrl, { userId: 'u_snap', displayName: 'SnapOwner' });
     const agent = await issueAgentViaDeviceFlow(srv1.baseUrl, owner.token, { agentName: 'SnapBot' });
@@ -1093,6 +1234,7 @@ test('9. 快照持久化恢复、Refresh Token 重放自动撤权与过期工单
 
     // 2) 工单租约过期后红圈图立刻返回 403
     const agent2 = await issueAgentViaDeviceFlow(srv1.baseUrl, owner.token, { agentName: 'LeaseBot' });
+    exchangedId = agent2.grantId;
     const wish = await jsonReq(srv1.baseUrl, 'POST', '/api/v4/gai/v4/worlds/polite-coast/wishes', {
       token: owner.token,
       body: { parcelId: 'p_7_0', body: '建一个风车' },
@@ -1126,6 +1268,10 @@ test('9. 快照持久化恢复、Refresh Token 重放自动撤权与过期工单
   const srv2 = await startTestServer({ nowFn: () => clock, snapshotPath });
   try {
     const owner2 = await loginHuman(srv2.baseUrl, { userId: 'u_snap', displayName: 'SnapOwner' });
+    const receipt = await jsonReq(srv2.baseUrl, 'POST', '/api/v4/auth/device/status', {
+      token: owner2.token, body: { grantId: exchangedId },
+    });
+    assert.equal(receipt.data.connected, true);
     const loaded = await jsonReq(srv2.baseUrl, 'GET', '/api/v4/worlds/persisted-studio', {
       token: owner2.token,
     });

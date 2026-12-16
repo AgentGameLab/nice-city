@@ -2,6 +2,7 @@
 // supplies their long, time-dependent cast shadows. One draw on every tier.
 import * as T from 'three/webgpu';
 import { attribute, dot, float, max, uv } from 'three/tsl';
+import { roadVehicles } from '../objects/vehicle.js';
 
 const LIMIT = 48, RANGE = 16;
 function supports({ size, pack }) {
@@ -48,6 +49,8 @@ export function createContactShadows(scene, runtime, groundY) {
   const anchors = new WeakMap(), surfaces = [], hits = [];
   const point = new T.Vector3(), scale = new T.Vector3(), matrix = new T.Matrix4();
   const normal = new T.Vector3(), lastFoot = new T.Vector3();
+  const roadRay = new T.Raycaster(undefined, new T.Vector3(0, -1, 0), 0, 4.65);
+  const roads = [];
   let heights = new WeakMap();
   const unsubscribe = runtime.onNodeMutated(() => { heights = new WeakMap(); });
 
@@ -76,7 +79,7 @@ export function createContactShadows(scene, runtime, groundY) {
     mesh.setMatrixAt(mesh.count++, matrix);
   }
 
-  function update(camera, avatar) {
+  function update(camera, avatar, nearby) {
     mesh.count = 0;
     let probes = 6, scanned = false;
     function probe(exclude) {
@@ -84,7 +87,7 @@ export function createContactShadows(scene, runtime, groundY) {
         scanned = true;
         surfaces.length = 0;
         for (const rec of runtime.nodes.values()) {
-          if (!rec.content?.visible || !rec.group.visible || rec.motion) continue;
+          if (!rec.json || !rec.content?.visible || !rec.group.visible || rec.motion) continue;
           const { kind } = rec.json;
           if (kind === 'box' || kind === 'ground' || kind === 'path') surfaces.push(rec.content);
         }
@@ -99,8 +102,31 @@ export function createContactShadows(scene, runtime, groundY) {
       }
       add(.55, .46, avatar.rotation.y, heights.get(avatar), point.distanceTo(camera.position), .52);
     }
+    // A wider, fainter penumbra on the actual asphalt gives the driver
+    // a height cue under overcast skies. Bound the moving probes per frame.
+    roads.length = 0;
     for (const rec of runtime.nodes.values()) {
-      if (!rec.content?.visible || !rec.group.visible || rec.json.kind !== 'box' || rec.motion || rec.json.parent) continue;
+      if (rec.json?.kind === 'path' && rec.json.params?.style === 'asphalt' && rec.content?.visible && rec.group.visible) roads.push(rec.content);
+    }
+    let vehicles = 0;
+    if (roads.length) for (const rec of roadVehicles(runtime, nearby)) {
+      if (!rec.json || !rec.content.visible || !rec.group.visible || rec.json.parent) continue;
+      point.copy(rec.group.position);
+      const distance = point.distanceTo(camera.position);
+      if (distance >= RANGE) continue;
+      if (++vehicles > 4) break;
+      roadRay.ray.origin.copy(point).y += .16;
+      hits.length = 0;
+      roadRay.intersectObjects(roads, true, hits);
+      const hit = hits[0];
+      if (!hit?.face || normal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).y < .995) continue;
+      const gap = Math.max(0, point.y - hit.point.y);
+      const density = .76 / (1 + .41 * gap) * (1 - T.MathUtils.smoothstep(gap, 3.2, 4.4));
+      add(2.24 * rec.group.scale.x + gap * .29, Math.min(4, 3.7 * rec.group.scale.z + gap * .1),
+        rec.group.rotation.y, hit.point.y, distance, density);
+    }
+    for (const rec of runtime.nodes.values()) {
+      if (!rec.content?.visible || !rec.group.visible || rec.json?.kind !== 'box' || rec.motion || rec.json.parent) continue;
       const distance = rec.group.position.distanceTo(camera.position);
       if (distance >= RANGE || Math.abs(rec.group.rotation.x) + Math.abs(rec.group.rotation.z) > .01) continue;
       if (rec.json.params?.pack && !rec.content.userData.detail) continue;

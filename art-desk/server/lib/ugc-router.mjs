@@ -1,7 +1,8 @@
 import { canonicalHash, compactCommentBlock, createUgcStore, randomToken, resolvePreferredLang, sha256Hex, truncateUtf8, UgcError } from './ugc-store.mjs';
 import { machineCapabilities } from './gai-machine.mjs';
+import { NEARBY_LIMITS, nearbyCapabilities } from './gai-nearby.mjs';
 import { templateCapabilities } from './world-template.mjs';
-import { HAVEN_CAPABILITIES, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
+import { HAVEN_CAPABILITIES, PACK_CAPABILITIES, ROAD_CLEARANCE } from '../../tools/wishdesk-contract.mjs';
 
 const MAX_BODY_BYTES = 262_144; // 256 KiB 硬上限（契约 2）
 const SSE_HEARTBEAT_MS = 15_000;
@@ -306,17 +307,52 @@ function extractFastPathname(req, urlObj) {
   return q >= 0 ? raw.slice(0, q) : raw;
 }
 
+const TELEMETRY_WORLD_ALIASES = new Map([['nice-city', 'polite-coast']]);
+const PORTAL_PUBLIC_SLUGS = new Set(['', 'portal', 'cloud-and-mortals', 'shanhaijing', 'perfume-mask']);
+const PORTAL_FUNNEL_EVENTS = new Set([
+  'portal_view', 'subpage_view', 'world_select', 'world_enter_click',
+  'apply_view', 'world_ready', 'share_x_click', 'deep_link_open',
+  'core_interaction_complete',
+]);
+const PORTAL_ALLOWED_FIELDS = [
+  'event_type', 'eventType', 'kind', 'type', 'session_id', 'landing_path', 'page_path',
+  'referrer_host', 'ai_engine', 'utm_source', 'utm_medium', 'campaign_id', 'creative_id',
+  'platform', 'device_class', 'event_id', 'ts',
+];
+
 function dispatchTelemetryToVault(vaultSink, store, payload, principal) {
   if (!vaultSink || typeof vaultSink !== 'object') return;
-  const worldSlug = payload?.worldSlug || payload?.world_slug;
-  const context = store.getWorldTelemetryContext?.(worldSlug, principal);
+  const rawSlug = String(payload?.worldSlug || payload?.world_slug || '').trim();
+  const eventName = String(payload?.event_type || payload?.eventType || payload?.kind || payload?.type || '').toLowerCase();
+  if (eventName === 'bot_crawl') return;
+
+  // Prefer real world lookup before alias/portal fallback; never shadow an existing private world.
+  let worldSlug = rawSlug;
+  const worldExists = Boolean(rawSlug && store.hasWorld?.(rawSlug));
+  let context = worldSlug ? store.getWorldTelemetryContext?.(worldSlug, principal) : null;
+  if (!context && !worldExists && TELEMETRY_WORLD_ALIASES.has(rawSlug)) {
+    const aliased = TELEMETRY_WORLD_ALIASES.get(rawSlug);
+    context = store.getWorldTelemetryContext?.(aliased, principal);
+    if (context) worldSlug = aliased;
+  }
+
+  let isPortalFallback = false;
+  if (!context && !worldExists && PORTAL_FUNNEL_EVENTS.has(eventName) && PORTAL_PUBLIC_SLUGS.has(rawSlug)) {
+    context = { world_id: 'portal', world_mode: 'open', data_license_tier: 'open_trainable', consent: null };
+    isPortalFallback = true;
+  }
   if (!context || (context.data_license_tier === 'private_process_telemetry' && !context.consent)) return;
 
+  const basePayload = isPortalFallback
+    ? Object.fromEntries(PORTAL_ALLOWED_FIELDS.filter((k) => payload?.[k] !== undefined).map((k) => [k, String(payload[k]).slice(0, 128)]))
+    : payload;
+
   const enriched = {
-    ...payload,
+    ...basePayload,
     ...context,
-    worldSlug,
-    consent: context.data_license_tier === 'open_trainable' ? payload?.consent : context.consent,
+    worldSlug: worldSlug || 'portal',
+    ...(rawSlug && rawSlug !== worldSlug ? { publicWorldSlug: rawSlug } : {}),
+    consent: isPortalFallback ? null : (context.data_license_tier === 'open_trainable' ? payload?.consent : context.consent),
     receivedAt: new Date().toISOString(),
   };
 
@@ -354,6 +390,9 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
   const store = providedStore || createUgcStore({ ...storeOptions, vaultSink });
   const capabilities = machineCapabilities(PACK_CAPABILITIES);
   capabilities.haven = HAVEN_CAPABILITIES;
+  capabilities.homes = store.homeCapabilities();
+  capabilities.roads = ROAD_CLEARANCE;
+  capabilities.nearby = nearbyCapabilities();
   capabilities.clock = {read:'worlds/{slug}/clock',schedule:'worlds/{slug}/clock',ownerOnly:true,forecastCycles:3,version:1};
   Object.assign(capabilities, templateCapabilities(store.publicFeatures().selfServeWorlds));
   const sseClients = new Set();
@@ -571,6 +610,57 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
     }
   }
 
+  function seedSource(req, data = {}) {
+    return store.seedLoginSource({
+      ticket: extractCookieValue(req.headers.cookie, 'ugc_invite_ticket'),
+      inviteCode: typeof data.inviteCode === 'string' ? data.inviteCode : req.headers['x-invite-code'],
+      ip: req.socket.remoteAddress, realIp: req.headers['x-real-ip'],
+    });
+  }
+
+  // Seed invite admin: loopback socket with no proxy header, otherwise identical to an unknown route.
+  const ADMIN_PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'cf-connecting-ip', 'x-real-ip', 'forwarded'];
+  function isLoopbackAdmin(req) {
+    const ip = req.socket?.remoteAddress;
+    return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip) && ADMIN_PROXY_HEADERS.every((name) => !Object.hasOwn(req.headers, name));
+  }
+
+  async function seedInviteAdmin(req, res, pathname, method) {
+    const secret = store.checkAdminSecret(extractBearerToken(req));
+    if (secret === 'unconfigured') throw new UgcError(503, 'ADMIN_NOT_CONFIGURED', 'Admin secret is not configured.');
+    if (secret !== true) throw new UgcError(403, 'ADMIN_FORBIDDEN', 'Invalid admin credential.');
+    const headers = { 'cache-control': 'no-store' };
+    if (pathname === '/api/v4/admin/seed-applications' && method === 'GET') {
+      return sendJson(res, 200, { ok: true, ...store.seedApplications.list() }, headers);
+    }
+    if (pathname === '/api/v4/admin/seed-applications/report' && method === 'GET') {
+      return sendJson(res, 200, { ok: true, ...store.seedApplications.report() }, headers);
+    }
+    if (pathname === '/api/v4/admin/seed-applications/assign' && method === 'POST') {
+      const { data } = await parseBody(req, 65536);
+      return sendJson(res, 200, { ok: true, ...await store.seedApplications.assign(data) }, headers);
+    }
+    if (pathname === '/api/v4/admin/seed-invites' && method === 'GET') {
+      return sendJson(res, 200, { ok: true, invites: store.listSeedInvites() }, headers);
+    }
+    if (pathname === '/api/v4/admin/seed-invites' && method === 'POST') {
+      const { data } = await parseBody(req, 4096);
+      const invites = store.createSeedInvites({
+        count: data.count ?? 1, maxUses: data.maxUses ?? 1, label: data.label ?? '',
+        expiresInHours: data.expiresInHours ?? null, customCode: data.customCode ?? null,
+      });
+      await store.currentWriteBarrier();
+      return sendJson(res, 200, { ok: true, invites }, headers);
+    }
+    const revoke = /^\/api\/v4\/admin\/seed-invites\/([A-Za-z0-9_-]{1,64})\/revoke$/.exec(pathname);
+    if (revoke && method === 'POST') {
+      const invite = store.revokeSeedInvite(revoke[1]);
+      await store.currentWriteBarrier();
+      return sendJson(res, 200, { ok: true, invite }, headers);
+    }
+    throw new UgcError(404, 'NOT_FOUND', `未找到路由 ${method} ${pathname}`);
+  }
+
   async function identityRequest(req,res,sub,url) {
     requireSameSite(req);
     if (req.method === 'GET' && sub === 'social') {
@@ -589,15 +679,24 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
       const human = purpose === 'login' ? null : requireHuman(req);
       const browser = sub === 'email/request' ? randomToken(32) : extractCookieValue(req.headers.cookie,'ugc_email_state');
       const args = {purpose,agentId,browser,userId:human?.userId,session:human ? sha256Hex(extractBearerToken(req)) : null};
+      const seeded = purpose === 'login' && store.loginInviteRequired;
       if (sub === 'email/request') {
+        const source = seeded ? seedSource(req,data) : null;
+        if (seeded) store.assertEmailLoginAllowed(data.email,source);
         const challenge = await store.identities.requestEmail({...args,email:data.email,lang:data.lang,ip:req.socket.remoteAddress,
           realIp:req.headers['x-real-ip']});
+        store.bindEmailInvite(browser,source,challenge.expiresIn);
         return sendJson(res,200,{ok:true,...challenge},{
           'set-cookie':authCookie(req,'ugc_email_state',browser,challenge.expiresIn),
         });
       }
-      const logged = store.completeEmail({...args,challengeId:data.challengeId,code:data.code});
+      const inviteSource = seeded ? store.takeEmailInvite(browser) ?? seedSource(req,data) : null;
+      const logged = store.completeEmail({...args,challengeId:data.challengeId,code:data.code,inviteSource});
       const cookies = [authCookie(req,'ugc_email_state','',0)];
+      if (logged && seeded) {
+        store.consumeSeedTicket(extractCookieValue(req.headers.cookie,'ugc_invite_ticket'));
+        cookies.push(authCookie(req,'ugc_invite_ticket','',0));
+      }
       if (logged) cookies.push(authCookie(req,'ugc_session',logged.token));
       await store.flushPersistence({checkpoint:false});
       return sendJson(res,200,{ok:true},{'set-cookie':cookies});
@@ -698,6 +797,35 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           sendJson(res,200,result,{'cache-control':'private, no-store'});
           return true;
         }
+        const nearby = /^\/gai\/v5\/worlds\/([^/]+)\/nearby$/.exec(path);
+        if (nearby && method==='POST') {
+          // Ephemeral display-only presence: no write barrier, nothing is persisted.
+          const human=requireHuman(req);
+          const {data,rawByteLength}=await parseBody(req,NEARBY_LIMITS.bodyBytes);
+          const result=store.updateNearby(decodeSegment(nearby[1]),human,sha256Hex(extractBearerToken(req)),data,rawByteLength);
+          sendJson(res,200,result,{'cache-control':'private, no-store'});
+          return true;
+        }
+        // Homes (§3.2.3): own room and creator aggregates need a human session; the lobby showcase is public.
+        const homes = /^\/gai\/v5\/worlds\/([^/]+)\/(home|home\/stats|showcase)$/.exec(path);
+        if (homes && method === 'GET') {
+          const slug = decodeSegment(homes[1]);
+          const query = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;
+          let result;
+          if (homes[2] === 'showcase') {
+            if (query.size !== 1 || !query.has('nodeId')) throw new UgcError(400, 'INVALID_HOME_QUERY', 'Select one nodeId');
+            result = store.readShowcase(slug, resolvePrincipal(req), query.get('nodeId'));
+          } else if (homes[2] === 'home/stats') {
+            if (query.size > 1 || (query.size && !query.has('workId'))) throw new UgcError(400, 'INVALID_HOME_QUERY', 'Invalid stats query');
+            result = store.readHomeStats(slug, requirePrincipal(req), query.get('workId'));
+          } else {
+            if (query.size) throw new UgcError(400, 'INVALID_HOME_QUERY', 'The home read takes no query');
+            result = store.readHome(slug, requirePrincipal(req));
+          }
+          await store.currentWriteBarrier();
+          sendJson(res, 200, result, { 'cache-control': 'private, no-store' });
+          return true;
+        }
         const match = /^\/gai\/v5\/worlds\/([^/]+)\/(machines|signals|life|act)$/.exec(path);
         if (!match) throw new UgcError(404, 'NOT_FOUND', 'Unknown v5 route');
         const slug = decodeSegment(match[1]);
@@ -725,8 +853,14 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         }
         if (match[2] === 'act' && method === 'POST') {
           const { data, rawByteLength } = await parseBody(req, capabilities.machine.limits.actionBytes);
-          const act = capabilities.life.actions.includes(data?.kind) ? store.actLife : store.interactMachine;
-          const result = act(slug, requirePrincipal(req), data, req.headers['idempotency-key'], rawByteLength);
+          const principal = requirePrincipal(req);
+          // Home actions have their own dispatcher and never fall through to life or machines.
+          const result = capabilities.homes.actions.includes(data?.kind)
+            ? store.actHome(slug, principal, data, req.headers['idempotency-key'], rawByteLength)
+            : capabilities.life.actions.includes(data?.kind)
+            ? store.actLife(slug, principal, data, req.headers['idempotency-key'], rawByteLength)
+            : store.interactMachine(slug, principal, data, req.headers['idempotency-key'], rawByteLength,
+              req.headers['x-nc-nearby'] ?? null, principal.kind === 'human' ? sha256Hex(extractBearerToken(req)) : null);
           await store.currentWriteBarrier();
           sendJson(res, 200, result, { 'cache-control': 'private, no-store' });
           return true;
@@ -800,6 +934,10 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
       }
 
       // ==================== 3. 三层空间、地块、团队、留言、点赞、Remix 与荣耀榜 ====================
+      if (/^\/api\/v4\/admin\/seed-(?:invites|applications)(?:\/|$)/.test(pathname) && isLoopbackAdmin(req)) {
+        await seedInviteAdmin(req, res, pathname, method);
+        return true;
+      }
       if (pathname === '/api/v4/public/features' && method === 'GET') {
         sendJson(res, 200, { ok: true, ...store.publicFeatures() });
         return true;
@@ -807,6 +945,13 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
       if (pathname.startsWith('/api/v4/public/templates/') && method === 'GET') {
         const match = /^\/api\/v4\/public\/templates\/([a-z0-9-]+@\d+)\.json$/.exec(pathname);
         sendJson(res, 200, store.getPublicWorldTemplate(match?.[1]), { 'cache-control': 'public, max-age=60' });
+        return true;
+      }
+      if (pathname === '/api/v4/public/seed-applications' && method === 'POST') {
+        requireSameSite(req);
+        store.limitSeedApplication(req.socket.remoteAddress, req.headers['x-real-ip']);
+        const { data } = await parseBody(req, 4096);
+        sendJson(res, 202, await store.seedApplications.submit(data), { 'cache-control': 'no-store' });
         return true;
       }
       if (pathname === '/api/v4/public/waitlist' && method === 'POST') {
@@ -1128,9 +1273,16 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           const params = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;
           const headers = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
           if (authSub === 'x/login') {
-            const login = store.startXLogin(params.get('returnTo'));
-            headers.location = login.location;
-            headers['set-cookie'] = authCookie(req, 'ugc_x_state', login.browserNonce, login.maxAge);
+            const login = store.startXLogin(params.get('returnTo'), null, store.loginInviteRequired ? {
+              source: store.seedLoginSource({ ticket: extractCookieValue(req.headers.cookie, 'ugc_invite_ticket') }),
+              returning: params.get('returning') === '1',
+            } : null);
+            if (login.denied) {
+              headers.location = login.denied;
+            } else {
+              headers.location = login.location;
+              headers['set-cookie'] = authCookie(req, 'ugc_x_state', login.browserNonce, login.maxAge);
+            }
           } else {
             const logged = await store.completeXLogin({
               stateToken: params.get('state'), code: params.get('code'),
@@ -1139,13 +1291,28 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             });
             await store.currentWriteBarrier();
             headers.location = logged.returnTo;
+            const ticket = extractCookieValue(req.headers.cookie, 'ugc_invite_ticket');
+            if (logged.token) store.consumeSeedTicket(ticket);
             headers['set-cookie'] = [
               ...(logged.token ? [authCookie(req, 'ugc_session', logged.token)] : []),
               authCookie(req, 'ugc_x_state', '', 0),
+              ...((logged.token || logged.denied) && ticket ? [authCookie(req, 'ugc_invite_ticket', '', 0)] : []),
             ];
           }
           res.writeHead(302, headers);
           res.end();
+          return true;
+        }
+        if (authSub === 'invite/verify' && method === 'POST') {
+          requireSameSite(req);
+          const { data } = await parseBody(req, 4096);
+          const verified = store.verifySeedInvite({
+            inviteCode: data.inviteCode, ip: req.socket.remoteAddress, realIp: req.headers['x-real-ip'],
+          });
+          sendJson(res, 200, { ok: true, valid: true, codeHint: verified.codeHint }, {
+            'cache-control': 'no-store',
+            'set-cookie': authCookie(req, 'ugc_invite_ticket', verified.ticket, verified.maxAge),
+          });
           return true;
         }
         if (authSub === 'logout' && method === 'POST') {
@@ -1180,10 +1347,13 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         if (authSub === 'demo-login' && method === 'POST') {
           if (!store.providers.demoLogin) throw new UgcError(403, 'DEMO_LOGIN_DISABLED', '当前站点未开放演示登录');
           const { data } = await parseBody(req);
-          const logged = store.demoLogin(data);
+          const inviteSource = store.loginInviteRequired ? seedSource(req, data) : null;
+          const logged = store.demoLogin(data, inviteSource);
+          if (inviteSource) store.consumeSeedTicket(extractCookieValue(req.headers.cookie, 'ugc_invite_ticket'));
           await store.currentWriteBarrier();
           sendJson(res, 200, { ok: true, ...logged }, {
-            'set-cookie': authCookie(req, 'ugc_session', logged.token),
+            'set-cookie': [authCookie(req, 'ugc_session', logged.token),
+              ...(inviteSource ? [authCookie(req, 'ugc_invite_ticket', '', 0)] : [])],
           });
           return true;
         }
@@ -1206,6 +1376,15 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           sendJson(res, 200, { ok: true, ...result });
           return true;
         }
+        if ((authSub === 'device/preview' || authSub === 'device/status') && method === 'POST') {
+          const { data } = await parseBody(req);
+          const ownerUserId = requireHuman(req).userId;
+          const result = authSub === 'device/preview'
+            ? store.previewDeviceCode({ userCode: data.userCode, worldSlug: data.worldSlug, ownerUserId })
+            : store.deviceGrantStatus({ grantId: data.grantId, ownerUserId });
+          sendJson(res, 200, result, { 'cache-control': 'private, no-store' });
+          return true;
+        }
         if (authSub === 'device/approve' && method === 'POST') {
           const { data } = await parseBody(req);
           const human = requireHuman(req);
@@ -1213,6 +1392,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
             userCode: data.userCode ?? data.user_code,
             deviceCode: data.deviceCode ?? data.device_code,
             worldSlug: data.worldSlug,
+            pairingConsent: data.pairingConsent,
             ownerUserId: human.userId,
             scopes: data.scopes,
             agentId: data.agentId,

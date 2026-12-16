@@ -583,7 +583,7 @@ life-returnedNotice = Automatically returned to its owner at the end of the loan
 life-thank = Leave a thank-you
 life-dismiss = Got it
 life-returnSoon = Returning soon
-life-arrival = Drop in and wander freely, or bring your own Agent to create and live together.
+life-arrival = Everything here was made by a person and their AI. Come in and meet them.
 life-templateLabel = Starting point
 life-coastTemplate = Sunset Coast (editable copy)
 life-templateHint = Creates an independent copy with editable scenery, credited works, and source credit. The original world stays untouched, and no player accounts or interaction records are copied.
@@ -630,6 +630,114 @@ mb-tide-low = Low tide
 mb-tide-rising = Rising
 mb-tide-high = High tide
 mb-tide-falling = Falling
+
+## Private rooms and the lobby showcase
+
+home-entry = { $name } · rooms available
+home-sample-open = See the show room
+home-look = See the room
+home-rent = Move in
+home-return-rent = Move back in for free
+home-return-note = You lived here before. Moving back in is free, and your last layout comes back as it was.
+home-go = Go home
+home-go-aria = Go to your room in { $name }
+home-guide = Directions
+home-guide-aria = Directions to { $name }
+home-elsewhere = You already have a room in this city, in another building.
+home-loading = Reading your room…
+home-sample-banner = Show room · move in after signing in to keep anything
+home-sample-gain = Sign in and move in: the room is yours, what you place is kept, and next time you can go straight home.
+home-login = Sign in to move in
+home-preview-banner = You have not moved in. What you place here is a preview on this device and is kept once you move in.
+home-save-trials = Move in and keep these
+home-exit = Leave
+home-lease = Lease until { $date } · coming home renews it
+home-leave = Give up the room
+home-leave-title = Give up the room?
+home-leave-body = Your public pieces leave the lobby showcase. The layout is kept, and you can move back in for free and get it back.
+home-leave-confirm = Give it up
+home-cancel = Cancel
+home-left = Room given up. The layout is kept; you can move back in anytime.
+home-rented = You moved in. Lease until { $date }; coming home renews it.
+home-restored = Welcome back. Your last layout is restored.
+home-slot-sill = Window sill
+home-slot-desk = Desk
+home-slot-wall = Wall shelf
+home-slot-cabinet = Low cabinet
+home-slot-empty = { $slot } · empty
+home-place = Place something
+home-manage = Manage
+home-room = Room
+home-room-title = My room
+home-pick-title = Place on { $slot }
+home-pick-note = Works from your journal whose makers allow them at home, and your own works.
+home-pick-own = Mine
+home-pick-empty = Nothing to place yet. Walk up to a work in town and it goes into your journal; works whose makers allow home display can be placed.
+home-pick-closed = { $count ->
+    [one] One more work you met is not open for homes.
+   *[other] { $count } more works you met are not open for homes.
+}
+home-trial = Previewing { $work }. Confirm to keep it.
+home-trial-sample = Previewing { $work }. Nothing here is kept.
+home-trial-loading = Making a model of { $work }…
+home-confirm-place = Place it
+home-try-other = Try another
+home-credit = { $owner } × { $agent }
+home-item = { $work } · { $owner } × { $agent }
+home-move = Move
+home-move-title = Move { $work } where?
+home-move-to = Move to { $slot }
+home-move-swap = Swap with { $work }
+home-stow = Put away
+home-visit = See the original
+home-update = New version · use it
+home-updated = Now showing the new version
+home-disabled = The platform disabled this work's content, so the spot stays empty. Put it away and place something else.
+home-missing = This model's snapshot cannot be read. You can put it away.
+home-source-gone = The original is no longer in town; this is the version you placed.
+home-trial-too-big = This work is too big for the room (over { $limit } faces).
+home-showcase = Show in the lobby
+home-showcase-title = Choose up to { $max }
+home-showcase-note = Anyone in town can then see these works and who made them in the lobby showcase.
+home-showcase-sign = Sign with my name
+home-showcase-next = Next
+home-showcase-confirm-body = { $signed ->
+    [yes] { $count } works will go on show in the lobby, with your name.
+   *[no] { $count } works will go on show in the lobby, without your name.
+}
+home-showcase-confirm = Show them
+home-showcase-live = { $signed ->
+    [yes] { $count } on show in the lobby, signed.
+   *[no] { $count } on show in the lobby, unsigned.
+}
+home-showcase-withdraw = Take them down
+home-showcase-withdrawn = Taken down from the showcase.
+home-showcase-none = Place a few works first, then you can show them.
+home-close = Close
+home-saved = Saved
+home-lobby = Apartment showcase
+home-lobby-open = See the showcase
+home-lobby-empty = No resident has put anything on show yet. Residents can pick a few pieces from their own room to show here.
+home-lobby-count = { $count ->
+    [one] One resident's pieces on show
+   *[other] { $count } residents' pieces on show
+}
+home-lobby-group = A resident's pieces
+home-lobby-group-credit = Pieces from { $name }
+home-guide-home = Back to { $name }
+home-error-stale = The room just changed elsewhere and has been refreshed. Your preview is still here.
+home-error-too-large = This work is over the size budget for homes.
+home-error-denied = The maker has not opened this work for homes.
+home-error-rate = Too fast. Try again in { $seconds } s.
+home-error-lease = Your lease has ended. Move back in to keep changes.
+home-error-disabled = The platform disabled this work's content.
+home-error-missing = The original is no longer in town.
+home-error-building = This building is not taking residents right now.
+home-error-limit = You already have a room in this city.
+home-error-rented = You already live here.
+home-error-login = Please sign in first.
+home-error-network = Offline, nothing was saved. Try again when you are connected.
+home-error-generic = That did not work ({ $code }).
 mb-music-ebb = Sandbar Market
 mb-music-flood = Rising Tide Sails
 mb-music-night = Harbor Lamps
@@ -639,3 +747,18 @@ mb-music-volume = Background music volume
 mb-music-auto = Auto-select music by scene
 mb-music-failed = Failed to load, retry
 mb-music-loading = Loading music
+
+## Visitor trial (shown on this device only, never saved or credited)
+
+machine-trial-active = Trying it out · shown on your device only, not saved
+machine-trial-saved = Sign in and what you do here stays in this city
+machine-trial-chorus = This counts toward a shared goal. Sign in to join
+machine-trial-login = Sign in to use this action
+tour-try-next = { $left ->
+    [0] You haven't tried “{ $work }” yet · { $by } · { $m } m
+    [one] { $left } work left to meet · nearest to try: “{ $work }” · { $by } · { $m } m
+   *[other] { $left } works left to meet · nearest to try: “{ $work }” · { $by } · { $m } m
+}
+tour-tried-count = Tried { $n }
+tour-tag-met = Met
+tour-tag-tried = Tried

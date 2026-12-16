@@ -47,6 +47,8 @@ test('chorus counts an owner once across grants, keeps the chosen note, and repl
   const visitor=login('traveller'), a=delegate(visitor), b=delegate(visitor);
   assert.notEqual(a.agentId,b.agentId);
   assert.equal(menu().chorus.count,0);
+  // A credited contribution is never previewed for a local visitor trial.
+  assert.deepEqual(menu().next,{strike:{state:'ring',visual:'ring'}});
   assert.throws(()=>act(delegate(visitor,['world:read'])),{code:'SCOPE_DENIED'});
   const stale=request();
   act(visitor,request('strike'));

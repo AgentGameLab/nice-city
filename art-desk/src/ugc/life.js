@@ -3,7 +3,7 @@ import { approachingReturns, createLifeClient, currentSeat, leasePlan, lifeNode,
 import { mountLifeScene, seatTransform } from './life-scene.js';
 import { label, renderLifeMenu } from './life-menu.js';
 
-export function mountLife({runtime, scene, slug, play, orbit, revision, focus, auth, login, toast, cycleSec, thank}) {
+export function mountLife({runtime, scene, slug, play, orbit, revision, focus, auth, login, toast, cycleSec, thank, seatVisible}) {
   const bar = document.createElement('div'), panel = document.createElement('aside');
   bar.className = 'life-bar';
   panel.className = 'life-panel';
@@ -16,14 +16,25 @@ export function mountLife({runtime, scene, slug, play, orbit, revision, focus, a
   let menu, equipped, desired, leaving, returning, lastInput = 0, stopped = false;
   let lastView = '', lastCheck = 0, lastScene, nearby = [], chunks = [], queued = false;
   let priorOwner = owner(), priorRevision = revision();
+  let seatsShown = '[]', seatsUntil = 0, visibleSince = document.hidden ? Infinity : 0;
   const client = createLifeClient({slug,owner,revision,changed,failure,onReturn});
   let activeLoan = false, recentlyReturned = false, noticeUntil = 0;
-  const visuals = mountLifeScene({runtime,scene,play,serverNow:client.serverNow});
+  const visuals = mountLifeScene({runtime,scene,play,serverNow:client.serverNow,seatVisible});
   const getSeat = () => currentSeat(client.state.rows,client.serverNow());
   const sameSeat = (seat,ref) => !!seat && seat.row.nodeId === ref?.nodeId && seat.grip.id === ref.gripId &&
     seat.row.expected.generation === ref.generation;
   const seatRef = (row,id) => ({nodeId:row.nodeId,gripId:id,generation:row.expected.generation});
 
+  // Only full seats someone else holds, from a fresh read of this account,
+  // world revision and visible page; anything else clears the hints.
+  function showSeats() {
+    const {items,until} = stopped || document.hidden ? {items:[],until:0} : client.seats(nodes,visibleSince);
+    seatsUntil = until;
+    const key = JSON.stringify(items);
+    if (key === seatsShown) return;
+    seatsShown = key;
+    visuals.setTakenSeats?.(items);
+  }
   function setVicinity() {
     const scan = vicinity(nodes,play.getState(),focus(),orbit.target);
     if (chunks.join() !== scan.chunks.join()) lastCheck = 0;
@@ -107,6 +118,7 @@ export function mountLife({runtime, scene, slug, play, orbit, revision, focus, a
       if (rec) play.setRestSeat({...seatTransform(rec,seat.grip),leave});
     } else play.setRestSeat(null);
     visuals.sync(state.rows,equipped,state.busy && !returning);
+    showSeats();
     draw();
   }
   async function refresh() {
@@ -173,6 +185,7 @@ export function mountLife({runtime, scene, slug, play, orbit, revision, focus, a
   }
   function poll() {
     if (stopped || document.hidden) return;
+    if (seatsUntil && Date.now() >= seatsUntil) showSeats();
     if (priorOwner !== owner()) return reset();
     if (priorRevision !== revision()) {
       priorRevision = revision();
@@ -212,11 +225,15 @@ export function mountLife({runtime, scene, slug, play, orbit, revision, focus, a
       }
     }
   }
-  function visibility() {
-    if (document.hidden) leave(true);
-    else refresh();
+  function hide() {
+    visibleSince = Infinity;
+    showSeats();
   }
-  const exit = () => leave(true);
+  function visibility() {
+    if (document.hidden) {hide();leave(true);}
+    else {visibleSince = Date.now();refresh();}
+  }
+  const exit = () => {hide();leave(true);};
   const lang = onLangChange(()=>draw(true));
   const timer = setInterval(poll,400);
   window.addEventListener('keydown',keys,true);
@@ -225,8 +242,18 @@ export function mountLife({runtime, scene, slug, play, orbit, revision, focus, a
   window.addEventListener('pagehide',exit);
   document.addEventListener('visibilitychange',visibility);
   visuals.sync(new Map(),null,false);
+  visuals.setTakenSeats?.([]);
   refresh();
-  return {reset,close,tick:visuals.tick,dispose() {
+  function visibleSeat() {
+    const held = getSeat();
+    if (!desired || leaving || !sameSeat(held,desired) || !lifeNode(nodes,held.row)) return null;
+    return {nodeId:held.row.nodeId,gripId:held.grip.id};
+  }
+  function validSeat(ref) {
+    const row = client.state.rows.get(ref.nodeId);
+    return row?.expected?.generation === ref.generation && !!lifeNode(nodes,row);
+  }
+  return {reset,close,tick:visuals.tick,visibleSeat,validSeat,dispose() {
     exit();
     stopped = true;
     clearInterval(timer);

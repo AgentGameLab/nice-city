@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from '../server.mjs';
+import { createUgcStore } from '../lib/ugc-store.mjs';
 import { scaffoldWork, preflightWork } from '../../tools/wishdesk-connect.mjs';
 import { validatePublicSceneManifest } from '../lib/public-asset-gate.mjs';
 
@@ -59,33 +60,45 @@ test('preflight reports invalid fields and nodes, refuses untrusted assets and c
   assert.equal((await preflightWork({ ops: [{ op: 'patch', id: 'other', patch: {} }] })).issues[0].code, 'NEED_ONLINE_BASE');
 });
 
-test('detached CLI, empty world, two Device Flow users, exact proposal, idempotency, readback and rollback', async (t) => {
+async function detachedCreator(t, { durable = false } = {}) {
   const root = fileURLToPath(new URL('../../../.tmp/', import.meta.url));
   await fs.mkdir(root, { recursive: true });
   const dir = await fs.mkdtemp(path.join(root, 'nc-creator-'));
-  const server = await createServer({ publicMode: true, allowDemoLogin: true, privateBetaLock: true,
-    betaAccessCodes: ['creator-test'], ugcSnapshotPath: '', vaultSink: {} });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  const publicReads = [], catalogReads = [];
+  let server, origin, store;
+  async function open() {
+    const options = { publicMode: true, allowDemoLogin: true, privateBetaLock: true,
+      betaAccessCodes: ['creator-test'], vaultSink: {} };
+    store = createUgcStore({ ...options, snapshotPath: durable ? path.join(dir, 'world.json') : '' });
+    server = await createServer({ ...options, ugcStore: store });
+    server.on('request', req => {
+      if (req.url.includes('/assets?asset=')) catalogReads.push(new URL(req.url, origin).searchParams.get('asset'));
+      if (req.url.startsWith('/api/v4/public/world/')) {
+        publicReads.push({ url: req.url, authenticated: Boolean(req.headers.authorization || req.headers.cookie) });
+      }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    origin = `http://127.0.0.1:${server.address().port}`;
+  }
+  async function close() {
+    await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+    // A closed socket does not drain the store's idle checkpoint. Keep WAL
+    // recovery under test without leaving a writer racing restart or cleanup.
+    if (durable) await store.flushPersistence({ checkpoint:false });
+  }
+  await open();
   t.after(async () => {
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
+    if (server.listening) await close();
     for (const file of await fs.readdir(dir)) await fs.unlink(path.join(dir, file));
     await fs.rmdir(dir);
   });
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const publicReads = [];
-  server.on('request', req => {
-    if (req.url.startsWith('/api/v4/public/world/')) {
-      publicReads.push({ url: req.url, authenticated: Boolean(req.headers.authorization || req.headers.cookie) });
-    }
-  });
-  async function post(route, body, token, status = 200) {
+  async function post(route, body, token, status = 200, headers = {}) {
     const response = await fetch(`${origin}/api/v4${route}`, { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-beta-code': 'creator-test',
-        ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) });
+        ...(token && { authorization: `Bearer ${token}` }), ...headers }, body: JSON.stringify(body) });
     const data = await response.json();
-    assert.equal(response.status, status, `${route} ${data.error?.code || response.status}`);
+    assert.ok([status].flat().includes(response.status), `${route} ${response.status} ${data.error?.code || ''}`);
     return data;
   }
   const a = await post('/auth/demo-login', { userId: 'u_one', displayName: 'One' });
@@ -106,17 +119,16 @@ test('detached CLI, empty world, two Device Flow users, exact proposal, idempote
   assert.equal(contract.status, 200);
   await fs.writeFile(path.join(dir, 'wishdesk-contract.mjs'), await contract.text(), 'utf8');
   const { runDeviceLogin } = await import(pathToFileURL(entry));
-  async function pair(human, agentName, worldSlug = slug) {
+  async function pair(human, agentName, worldSlug = slug, scopes) {
     let approval;
     const paired = await runDeviceLogin({ baseUrl: origin, worldSlug, credPath: null, agentName,
-      skillSection: 'bootstrap', pollIntervalMs: 50, timeoutMs: 6000, onPrompt({ userCode }) {
-        approval = post('/auth/device/approve', { worldSlug, userCode }, human.token);
+      machines: Boolean(scopes), skillSection: 'bootstrap', pollIntervalMs: 50, timeoutMs: 6000, onPrompt({ userCode }) {
+        approval = post('/auth/device/approve', { worldSlug, userCode, scopes }, human.token);
       } });
     assert.equal((await approval).status, 'approved');
     assert.ok(paired.remoteSkill);
     return paired;
   }
-  const [alice, bob] = await Promise.all([pair(a, 'Aster'), pair(b, 'Birch')]);
   async function run(actor, args, exit = 0) {
     const sub = spawn(process.execPath, [entry, ...args, '--url', origin, '--world', actor.worldSlug, '--compact'], {
       cwd: dir, windowsHide: true, timeout: 15000,
@@ -133,6 +145,13 @@ test('detached CLI, empty world, two Device Flow users, exact proposal, idempote
     assert.ok(!(out + err).includes(actor.accessToken));
     return err.startsWith('ERROR') ? err : JSON.parse(out || err);
   }
+  return { a, b, pair, run, post, dir, publicReads, catalogReads, get origin() { return origin; },
+    async restart() { await close(); await open(); } };
+}
+
+test('detached CLI, empty world, two Device Flow users, exact proposal, idempotency, readback and rollback', async (t) => {
+  const { a, b, pair, run, post, dir, publicReads, origin } = await detachedCreator(t);
+  const [alice, bob] = await Promise.all([pair(a, 'Aster'), pair(b, 'Birch')]);
   const here = ['--parcel', plot];
   const havenGuide = await fetch(`${origin}/haven-guide.md`);
   assert.equal(havenGuide.status, 200);
@@ -248,4 +267,136 @@ test('detached CLI, empty world, two Device Flow users, exact proposal, idempote
   assert.equal((await run(artist, ['verify', ...here, ...pad])).works[0].url, undefined);
   assert.match(await run(artist, ['verify', '--guest', ...here, ...pad], 4), /unavailable/);
   assert.equal((await run(artist, ['ticket', ...ticket], 1)).code, 'TICKET_NOT_FOUND');
+});
+
+test('shared sign on the public coast accounts for the existing palm without trusting draft asset metadata', async t => {
+  const { a, pair, run, dir, catalogReads } = await detachedCreator(t);
+  const actor = await pair(a, 'Dune', 'polite-coast', ['world:read', 'scene:commit', 'mod.publish']);
+  const parcel = 'p_0_-1', here = ['--parcel', parcel];
+  await run(actor, ['parcel', ...here]);
+  const palm = (await run(actor, ['inspect', ...here, '--node', 'n_pc0021'])).node;
+  assert.equal(palm.kind, 'asset');
+  const { ops } = JSON.parse(await fs.readFile(new URL('./fixtures/shared-sign.json', import.meta.url), 'utf8'));
+  const sign = ops[0].node;
+  // Beside the main road: at x 6.8 the 2.4 m board reached 0.15 m onto the asphalt.
+  sign.transform.p = [7.2, 15, -7];
+  sign.meta.parcelId = parcel;
+  const file = ['--ops-file', 'coast.json'];
+  const save = () => fs.writeFile(path.join(dir, 'coast.json'), JSON.stringify({ ops }), 'utf8');
+  const preflight = ['preflight', '--online', ...here, ...file];
+  await save();
+  const draft = await run(actor, [...preflight, '--out', 'base.json']);
+  const signOnly = (await preflightWork({ ops })).stats.parcels[parcel];
+  assert.equal(draft.stats.parcels[parcel].nodes, 2);
+  assert.ok(draft.stats.parcels[parcel].triangles > signOnly.triangles);
+  assert.ok(draft.stats.parcels[parcel].drawCalls > signOnly.drawCalls);
+  const copy = { ...palm, id: 'other_palm', meta: { workId: 'grove', parcelId: parcel } };
+  ops.push({ op: 'add', node: copy });
+  await save();
+  const extra = await run(actor, preflight);
+  assert.equal(extra.stats.parcels[parcel].triangles, draft.stats.parcels[parcel].triangles * 2 - signOnly.triangles);
+  copy.params = { asset: 'unknown/tree', license: 'CC0', budget: { triangles: 1, drawCalls: 1 } };
+  await save();
+  const denied = await run(actor, preflight, 2);
+  assert.equal(denied.issues[0].code, 'UNKNOWN_ASSET_REFERENCE');
+  assert.equal(denied.issues[0].nodeId, copy.id);
+  assert.deepEqual(catalogReads, Array(3).fill(palm.params.asset));
+  const submit = ['commit', ...file, '--base-vector-file', 'base.json'];
+  assert.equal((await run(actor, [...submit, '--request-id', 'fake'], 1)).code, 'UNKNOWN_ASSET_REFERENCE');
+  ops.pop();
+  await save();
+  await run(actor, [...submit, '--request-id', 'valid']);
+  assert.ok((await run(actor, ['verify', '--guest', ...file, ...here])).ok);
+});
+
+test('shared sign via published CLI: lost reply, two operators, namesake world, revocation and restart', async t => {
+  const site = await detachedCreator(t, { durable: true });
+  const { a, b, pair, run, post, dir } = site;
+  const { machine } = await (await fetch(site.origin + '/gai/v5/capabilities')).json();
+  const authorScopes = ['world:read', ...machine.scopes.publish];
+  const author = await pair(a, 'Gull', slug, authorScopes);
+  const operator = await pair(b, 'Wave', slug, machine.scopes.interact);
+  const twin = 'other-coast';
+  await post('/worlds', { slug: twin, name: 'Other', mode: 'open' }, a.token, 201);
+  const other = await pair(a, 'Tern', twin, authorScopes);
+  await fs.copyFile(new URL('./fixtures/shared-sign.json', import.meta.url), path.join(dir, 'sign.json'));
+  const plotFlags = ['--parcel', plot], ops = ['--ops-file', 'sign.json'];
+  const guest = ['verify', '--guest', ...plotFlags, ...ops];
+  for (const agent of [author, other]) {
+    await run(agent, ['parcel', ...plotFlags]);
+    const base = agent.worldSlug + '.json';
+    const draft = await run(agent, ['preflight', '--online', ...plotFlags, ...ops, '--out', base]);
+    assert.equal(draft.owned, true);
+    const { publishedRev } = await run(agent, ['commit', ...ops, '--base-vector-file', base, '--request-id', 'sign']);
+    const ready = await run(agent, [...guest, '--rev', String(publishedRev)]);
+    assert.equal(ready.works[0].agentId, agent.agentId);
+    assert.equal(ready.works[0].ownerId, a.user.id);
+  }
+  const read = async (world = slug, chunk = 'c_0_0') => {
+    const response = await fetch(site.origin + '/gai/v5/worlds/' + world + '/machines?chunkId=' + chunk);
+    assert.equal(response.status, 200);
+    return (await response.json()).items.find(item => item.nodeId === 'shore_arrow');
+  };
+  const menu = await run(operator, ['machines', '--node', 'shore_arrow', '--out', 'first.json']);
+  const initial = await read(), untouched = await read(twin);
+  assert.deepEqual(menu, { worldSlug: slug, ...initial });
+  assert.equal(initial.state, 'parked');
+  assert.deepEqual(initial.actions, ['turn']);
+  assert.notEqual(initial.generation, untouched.generation);
+  const route = world => '/gai/v5/worlds/' + world + '/act';
+  const action = (item, requestId) => ({ kind: 'world.interact', requestId, expected: item.expected,
+    args: { nodeId: item.nodeId, event: item.actions[0] } });
+  const send = (world, payload, token, status) => post(route(world), payload, token, status,
+    { 'Idempotency-Key': payload.requestId });
+  const turn = action(initial, 'turn-once');
+  assert.equal((await send(twin, action(untouched, 'other'), operator.accessToken, 403)).error.code, 'WORLD_ACCESS_DENIED');
+  assert.equal((await send(twin, turn, a.token, 409)).error.code, 'MACHINE_GENERATION_STALE');
+
+  // Drop the first response before reading its body. Retry the exact input from the CLI's saved menu.
+  const lost = await fetch(site.origin + '/api/v4' + route(slug), { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + operator.accessToken,
+      'Idempotency-Key': turn.requestId }, body: JSON.stringify(turn) });
+  assert.equal(lost.status, 200);
+  await lost.body.cancel();
+  const moved = await read();
+  assert.equal(moved.stateRev, initial.stateRev + 1);
+  assert.equal(moved.visual, 'seaward');
+  // A successful machine action is useless if the published sign isn't listening to this output.
+  const publicRoot = site.origin + '/api/v4/public/world/' + slug + '/';
+  const head = await (await fetch(publicRoot + 'head.json')).json();
+  const index = await (await fetch(new URL(head.renderIndexUrl, publicRoot))).json();
+  const block = await (await fetch(publicRoot + 'block-' + index.chunks[0].hash + '.json')).json();
+  const meta = block.items.find(row => row[0] === moved.nodeId)[9];
+  assert.equal(meta.signalStatus, 'connected');
+  assert.equal(meta.behaviors[0].listen, moved.workId + '/' + moved.visual);
+  assert.equal(meta.behaviors[0].turn, 90);
+  const retry = ['act', '--menu', 'first.json', '--event', 'turn', '--request-id', turn.requestId];
+  assert.deepEqual((await run(operator, retry)).item, moved);
+  assert.equal(await read(slug, 'c_3_0'), undefined);
+  assert.deepEqual(await read(), moved);
+  assert.deepEqual(await read(twin), untouched);
+
+  // Two independent sessions race on one version.
+  const race = await Promise.all([a, b].map((actor, i) =>
+    send(slug, action(moved, 'compete-' + i), actor.token, [200, 409])));
+  assert.equal(race.filter(r => r.ok).length, 1);
+  assert.equal(race.find(r => !r.ok).error.code, 'MACHINE_STATE_STALE');
+  const reset = await read();
+  assert.equal(reset.stateRev, moved.stateRev + 1);
+  assert.equal(reset.state, 'parked');
+  await post('/auth/grants/' + operator.grantId + '/revoke', {}, b.token);
+  await send(slug, turn, operator.accessToken, 401);
+  await send(slug, action(reset, 'after-revoke'), operator.accessToken, 401);
+  const { item } = await send(slug, action(reset, 'new-turn'), b.token);
+  await site.restart();
+  const live = await read();
+  assert.notEqual(live.expected.runtimeEpoch, item.expected.runtimeEpoch);
+  assert.deepEqual(live, { ...item, expected: { ...item.expected, runtimeEpoch: live.expected.runtimeEpoch } });
+  const otherLive = await read(twin);
+  assert.equal(otherLive.stateRev, untouched.stateRev);
+  assert.equal(otherLive.visual, untouched.visual);
+  const user = await post('/auth/demo-login', { userId: b.user.id });
+  assert.equal((await send(slug, action(item, 'late'), user.token, 409)).error.code, 'RUNTIME_EPOCH_STALE');
+  assert.equal((await send(slug, action(live, 'resume'), user.token)).item.state, 'parked');
+  assert.equal((await run(author, guest)).publishedRev, head.publishedRev);
 });

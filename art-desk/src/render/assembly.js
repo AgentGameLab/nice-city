@@ -1,6 +1,6 @@
 import { burnishedMetal, pressedEnamel, scanned } from '../haven/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
+import { assemblyDrawSlot, inspectAssembly, PACK_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 
 // A small neck does not need as many vertices as a flared skirt.
 // Distribute segments by projected chord error in object space and
@@ -82,18 +82,7 @@ function rollMetal(T,points,sides,returned) {
 function surface(T, part, level, finish, refinement) {
   const chosen=refinement?.get(part);
   const slices = chosen?.sides??Math.max(6, Math.round(part.segments * PACK_CAPABILITIES.levels[level]));
-  if (part.form === 'block') {
-    const box=new T.BoxGeometry(...part.size);
-    if(finish==='wood'||finish==='plank') {
-      const {position,normal,uv}=box.attributes;
-      for(let i=0;i<position.count;i++){
-        const face=Math.abs(normal.getX(i))>.5?0:Math.abs(normal.getY(i))>.5?1:2;
-        const a=(face+1)%3,b=(face+2)%3,swap=part.size[b]>part.size[a];
-        uv.setXY(i,position.getComponent(i,swap?b:a),position.getComponent(i,swap?a:b));
-      }
-    }
-    return box;
-  }
+  if (part.form === 'block') return new T.BoxGeometry(...part.size);
   if (part.form === 'lathe') {
     const points=part.points.map(v=>new T.Vector2(...v));
     if(chosen?.returnRadius){
@@ -377,6 +366,25 @@ function refineGlaze(pack){
   return chosen;
 }
 
+// Scanned finishes specify their repeat in metres. BoxGeometry gives every
+// face the unit square, stretching a single grain across an entire dock.
+// Keep the grain along each long plank, including on a turned or scaled copy.
+function mapBlockMetres(geometry, size, copy, finish) {
+  const [w, h, d] = size;
+  const [x, y, z] = copy.p;
+  const scale = copy.scale ?? 1;
+  const { uv, normal } = geometry.attributes;
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i), v = uv.getY(i);
+    const across = normal.getX(i) ? d : w;
+    const up = normal.getY(i) ? d : h;
+    // Rotate instead of mirroring so the normal map keeps its handedness.
+    const turn = finish !== 'stone' && up > across;
+    uv.setXY(i, (turn ? v * up : u * across) * scale + x + z * .41,
+      (turn ? (1 - u) * across : v * up) * scale + y + z * .83);
+  }
+}
+
 // Flared, capped metal only. Put the widest turn at the shoulder of
 // the die at every LOD, including when the capped end faces down.
 function pressedSlot(pack,slot){
@@ -404,29 +412,33 @@ function centrePress(geometry,part){
   }
 }
 
-// Static instances share one draw per material even across different surface types.
+// Grouping is identical to preflight. Only opted-in, compatible opaque paints
+// share a group. Keep each part's linear colour through every geometry swap.
 export function bakeLevel(T, pack, level) {
   const groups = new Map();
   const refinement=level===0?(refineWicks(pack)??refineGlaze(pack)):null;
   for (const part of pack.parts) {
-    let list = groups.get(part.slot);
-    if (!list) groups.set(part.slot, list = []);
-    const template = surface(T, part, level, pack.materials[part.slot].finish,refinement);
+    const key = assemblyDrawSlot(pack, part.slot);
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = { slot: part.slot, list: [], spans: [], metreUV: true });
+    const finish = pack.materials[part.slot].finish;
+    const scan = part.form === 'block' && finish && finish !== 'wick';
+    if (!scan) group.metreUV = false;
+    const template = surface(T, part, level, finish, refinement);
     if(pressedSlot(pack,part.slot))centrePress(template,part);
+    const count = template.getAttribute('position').count * part.copies.length;
+    group.spans.push({ slot: part.slot, count });
     for (const copy of part.copies) {
       const scale = copy.scale ?? 1;
-      const instance=template.clone();
-      if(part.form==='block' && ['wood','plank'].includes(pack.materials[part.slot].finish)){
-        const uv=instance.attributes.uv, [a,b,c]=copy.p;
-        for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*scale+a-.21*c,uv.getY(i)*scale+b+1.71*c);
-      }
-      list.push(instance.scale(scale,scale,scale).rotateY((copy.yaw ?? 0) * Math.PI / 180).translate(...copy.p));
+      const mesh = template.clone();
+      if (scan) mapBlockMetres(mesh, part.size, copy, finish);
+      group.list.push(mesh.scale(scale,scale,scale).rotateY((copy.yaw ?? 0) * Math.PI / 180).translate(...copy.p));
     }
     template.dispose();
   }
   if(refinement)for(const [part,detail] of refinement){
     if(detail.burner==null)continue;
-    const glass=groups.get(part.slot)[0];
+    const glass=groups.get(part.slot).list[0];
     glass.computeBoundingBox();
     const center=glass.boundingBox.getCenter(new T.Vector3());
     const span=glass.boundingBox.getSize(new T.Vector3());
@@ -445,11 +457,23 @@ export function bakeLevel(T, pack, level) {
       for(let i=0;i<uv.count;i++)uv.setY(i,.33+.32*uv.getY(i));
     }
     burner.translate(center.x+offsetX,center.y,center.z+offsetZ);
-    groups.get(detail.burner).push(burner);
+    const carrier=groups.get(assemblyDrawSlot(pack,detail.burner));
+    carrier.list.push(burner);
+    carrier.spans.push({slot:detail.burner,count:burner.attributes.position.count});
   }
-  return [...groups].map(([slot, list]) => {
+  return [...groups.values()].map(({slot, list, spans, metreUV}) => {
     const geometry = mergeGeometries(list, false);
+    if (metreUV) geometry.userData.metreUV = true;
     for (const g of list) g.dispose();
+    if (spans.some(span => span.slot !== slot)) {
+      const rgb = new Float32Array(geometry.getAttribute('position').count * 3);
+      let offset = 0;
+      for (const span of spans) {
+        const tint = new T.Color(pack.materials[span.slot].color);
+        for (let j = 0; j < span.count; j++, offset += 3) tint.toArray(rgb, offset);
+      }
+      geometry.setAttribute('color', new T.BufferAttribute(rgb, 3));
+    }
     geometry.computeBoundingSphere();
     return { slot, geometry };
   });
@@ -608,18 +632,48 @@ function lightMantle(T,material,geometry) {
   material.envMapIntensity=1.53;
 }
 
+// A table and its parasol share a walking proxy. Only build the more
+// precise camera volumes when a lens first encounters this assembly.
+// Use the authored profile so a change of mesh detail never moves the view.
+function lensBounds(T, pack, matrixWorld) {
+  const bounds = new T.Box3(), scale = new T.Vector3(), transform = new T.Matrix4();
+  const boxes = [];
+  for (const part of pack.parts) {
+    if (part.form === 'block') {
+      bounds.max.fromArray(part.size).multiplyScalar(.5);
+      bounds.min.copy(bounds.max).negate();
+    } else if (part.form === 'lathe') {
+      const radius = Math.max(...part.points.map(p => p[0]));
+      const heights = part.points.map(p => p[1]);
+      bounds.min.set(-radius, Math.min(...heights), -radius);
+      bounds.max.set(radius, Math.max(...heights), radius);
+    } else {
+      bounds.setFromArray(part.points.flat()).expandByScalar(part.radius);
+    }
+    for (const copy of part.copies) {
+      transform.makeRotationY((copy.yaw ?? 0) * Math.PI / 180);
+      transform.scale(scale.setScalar(copy.scale ?? 1)).setPosition(...copy.p);
+      boxes.push(bounds.clone().applyMatrix4(transform.premultiply(matrixWorld)));
+    }
+  }
+  return boxes;
+}
+
 export function buildAssembly(params, T) {
   const result = inspectAssembly(params);
   if (!result.ok) throw new Error(result.code);
   const group = new T.Group();
   const { pack, size } = params;
   let current = 2;
+  group.userData.lensBounds = () => lensBounds(T, pack, group.matrixWorld);
   for (const { slot, geometry } of bakeLevel(T, pack, current)) {
     const m = pack.materials[slot];
+    const vertexColors = geometry.hasAttribute('color');
     const Finish=(m.finish==='wick' && T.MeshPhysicalNodeMaterial)||T.MeshPhysicalMaterial;
     const material = new Finish({
       ...finishMap(T,m.finish),
-      color: m.color, roughness: m.roughness ?? 0.65, metalness: m.metalness ?? 0,
+      vertexColors, color: vertexColors ? 0xffffff : m.color,
+      roughness: m.roughness ?? 0.65, metalness: m.metalness ?? 0,
       emissive: m.color, emissiveIntensity: m.emit ?? 0, clearcoat: m.clearcoat ?? 0,
     });
     // Clear lacquer follows the fine tooling under it. Use only the

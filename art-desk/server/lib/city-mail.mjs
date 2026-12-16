@@ -8,7 +8,7 @@ const WINDOW_MS = 3_600_000;
 const PURPOSES = new Set(['login','link','agent']);
 
 // Only accept a single mailbox. Never let an API parameter add extra recipients.
-function mailbox(raw) {
+export function mailbox(raw) {
   if (typeof raw !== 'string' || raw.length > 320 || /[\x00-\x1f\x7f]/.test(raw)) return null;
   const email = raw.trim();
   if (email.length > 254 || !/^[\x21-\x7e]+$/.test(email)) return null;

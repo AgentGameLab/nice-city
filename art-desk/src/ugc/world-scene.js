@@ -1,7 +1,17 @@
 import { BUILTIN_PUBLIC_KINDS, CHUNK_SIZE_M, inspectHavenNode } from '../../tools/wishdesk-contract.mjs';
 
+function timeoutSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  if (typeof AbortController === 'undefined') return undefined;
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
+
 async function json(url, request, credentials = 'same-origin') {
-  const response = await request(url, { credentials, cache: 'no-cache', signal: AbortSignal.timeout(10000) });
+  const response = await request(url, { credentials, cache: 'no-cache', signal: timeoutSignal(20000) });
   if (!response.ok) throw new Error(`Scene unavailable (HTTP ${response.status})`);
   return response.json();
 }
@@ -159,9 +169,25 @@ function usePublicRender(world, authenticated) {
 }
 
 async function publicFile(url, request, hash) {
-  const response = await request(url, {
-    credentials: 'omit', cache: 'default', redirect: 'error', signal: AbortSignal.timeout(10000),
-  });
+  let response;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      response = await request(url, {
+        credentials: 'omit', cache: 'default', redirect: 'error', signal: timeoutSignal(20000),
+      });
+      if (attempt === 0 && (response.status === 502 || response.status === 503 || response.status === 504)) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        continue;
+      }
+      break;
+    } catch (error) {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        continue;
+      }
+      throw error;
+    }
+  }
   if (!response.ok) {
     const error = new Error(`World snapshot unavailable (HTTP ${response.status})`);
     if (response.status === 410) error.newRev = (await response.json())?.error?.details?.publishedRev;
@@ -396,7 +422,10 @@ async function loadBase(world, request, early = null) {
   }
   if (!flagship) scene.nodes = scene.nodes.filter((node) => node.kind === 'ground');
   else for (const node of scene.nodes) {
-    if (node.meta?.workId) node.meta = { ...node.meta, subjectRev: 1, allowRemix: true };
+    // Mirror the seed's public render: a root work's machine is interactive. The menu read
+    // still decides whether it is live, so this hint never grants an action by itself.
+    if (node.meta?.workId) node.meta = { ...node.meta, subjectRev: 1, allowRemix: true,
+      ...(node.meta.machine && node.parent == null && { interactive: true }) };
   }
   return scene;
 }
@@ -476,7 +505,7 @@ export async function loadWorldDelta(world, authenticated, { sinceRev = 0, prevS
 
   const deltaUrl = `/api/v4/gai/v4/worlds/${slug}/chunks/delta?sinceRev=${encodeURIComponent(String(sinceRev))}`;
   try {
-    const res = await request(deltaUrl, { credentials: 'same-origin', cache: 'no-cache', signal: AbortSignal.timeout(10000) });
+    const res = await request(deltaUrl, { credentials: 'same-origin', cache: 'no-cache', signal: timeoutSignal(20000) });
     if (res.ok) {
       const data = await res.json();
       if (data?.mode === 'noop') {
@@ -503,7 +532,7 @@ export async function loadWorldDelta(world, authenticated, { sinceRev = 0, prevS
       // mode === 'resync'：尝试通过 manifest 确认是否存在变更 chunk，否则全量回退
       if (data?.mode === 'resync') {
         const manifestUrl = `/api/v4/gai/v4/worlds/${slug}/chunks/manifest?sinceRev=${encodeURIComponent(String(sinceRev))}`;
-        const mRes = await request(manifestUrl, { credentials: 'same-origin', cache: 'no-cache', signal: AbortSignal.timeout(10000) });
+        const mRes = await request(manifestUrl, { credentials: 'same-origin', cache: 'no-cache', signal: timeoutSignal(20000) });
         if (mRes.ok) {
           const manifest = await mRes.json();
           if (Array.isArray(manifest?.chunks) && manifest.chunks.length === 0) {

@@ -550,7 +550,7 @@ life-returnedNotice = 期限を迎え、約束どおり自動で持ち主のも�
 life-thank = お礼を残す
 life-dismiss = 確認しました
 life-returnSoon = まもなく返却
-life-arrival = まずは気ままに散策を。自分の Agent を連れて、一緒につくり、暮らすこともできます。
+life-arrival = ここにあるものは全部、人とその AI が作りました。歩いて、会いに行きましょう。
 life-templateLabel = 最初の世界
 life-coastTemplate = 夕暮れの海岸（編集できるコピー）
 life-templateHint = 出典を残して、編集できる風景と署名付き作品の独立コピーをつくります。元の世界は変わらず、プレイヤーのアカウントや交流記録はコピーされません。
@@ -597,6 +597,108 @@ mb-tide-low = 引き潮
 mb-tide-rising = 上げ潮
 mb-tide-high = 満ち潮
 mb-tide-falling = 下げ潮
+
+## 個室とロビーのショーケース
+
+home-entry = 「{ $name }」 · 入居できます
+home-sample-open = モデルルームを見る
+home-look = 部屋を見る
+home-rent = 入居する
+home-return-rent = 無料でもう一度入居する
+home-return-note = 以前ここに住んでいました。再入居は無料で、前回の配置がそのまま戻ります。
+home-go = 家に帰る
+home-go-aria = 「{ $name }」の自分の部屋に帰る
+home-guide = 道案内
+home-guide-aria = 「{ $name }」への道案内
+home-elsewhere = この町ではすでに別の建物に部屋があります。
+home-loading = 部屋を読み込んでいます…
+home-sample-banner = モデルルーム · ログインして入居すると保存されます
+home-sample-gain = ログインして入居すると、部屋はあなたのものになり、置いた物が保存され、次からはすぐ家に帰れます。
+home-login = ログインして入居する
+home-preview-banner = まだ入居していません。ここでの配置はこの端末での試し置きで、入居すると保存されます。
+home-save-trials = 入居してこの配置を保存する
+home-exit = 外に出る
+home-lease = 契約は { $date } まで · 帰宅すると自動で延長
+home-leave = 退去する
+home-leave-title = 退去しますか？
+home-leave-body = 退去するとロビーのショーケースから公開中の作品が外れます。部屋の配置は残り、無料で再入居して元に戻せます。
+home-leave-confirm = 退去する
+home-cancel = キャンセル
+home-left = 退去しました。配置は残っているので、いつでも再入居できます。
+home-rented = 入居しました。契約は { $date } まで、帰宅すると自動で延長されます。
+home-restored = おかえりなさい。前回の配置を戻しました。
+home-slot-sill = 窓辺
+home-slot-desk = 机
+home-slot-wall = 壁の棚
+home-slot-cabinet = ローキャビネット
+home-slot-empty = { $slot } · 空き
+home-place = 何か置く
+home-manage = 管理
+home-room = 部屋
+home-room-title = 自分の部屋
+home-pick-title = { $slot }に置く
+home-pick-note = 見聞帳で出会い、作者が部屋への展示を許可した作品と、自分の作品です。
+home-pick-own = 自分の作品
+home-pick-empty = まだ置ける作品がありません。町で作品に近づくと見聞帳に記録されます。作者が部屋への展示を許可した作品だけ選べます。
+home-pick-closed = ほかに出会った作品が { $count } 件ありますが、作者が部屋への展示を許可していません。
+home-trial = 「{ $work }」を試し置き中。確定すると保存されます。
+home-trial-sample = 「{ $work }」を試し置き中。ここでは保存されません。
+home-trial-loading = 「{ $work }」の模型を作っています…
+home-confirm-place = 置く
+home-try-other = ほかを選ぶ
+home-credit = { $owner } × { $agent }
+home-item = 「{ $work }」 · { $owner } × { $agent }
+home-move = 場所を変える
+home-move-title = 「{ $work }」をどこへ移しますか？
+home-move-to = { $slot }へ移す
+home-move-swap = 「{ $work }」と入れ替える
+home-stow = しまう
+home-visit = 元の作品を見に行く
+home-update = 新しい版があります · 差し替える
+home-updated = 新しい版に差し替えました
+home-disabled = この作品の内容はプラットフォームにより停止されたため、ここは空いています。しまって別の作品を置けます。
+home-missing = この模型のスナップショットを読み込めません。しまうことができます。
+home-source-gone = 元の作品はもう町にありません。置いたときの版が残っています。
+home-trial-too-big = この作品は大きすぎて部屋に置けません（{ $limit } 面を超えています）。
+home-showcase = ロビーのショーケースに公開
+home-showcase-title = 最大 { $max } 件まで選ぶ
+home-showcase-note = 公開すると、町に来た人は誰でもロビーのショーケースでこれらの作品と作者を見られます。
+home-showcase-sign = 自分の名前を添える
+home-showcase-next = 次へ
+home-showcase-confirm-body = { $signed ->
+    [yes] { $count } 件の作品をロビーに公開し、あなたの名前を表示します。
+   *[no] { $count } 件の作品をロビーに公開します。あなたの名前は表示しません。
+}
+home-showcase-confirm = 公開する
+home-showcase-live = { $signed ->
+    [yes] ロビーに { $count } 件公開中（名前あり）。
+   *[no] ロビーに { $count } 件公開中（名前なし）。
+}
+home-showcase-withdraw = 公開をやめる
+home-showcase-withdrawn = ショーケースから外しました。
+home-showcase-none = まず作品をいくつか置くと公開できます。
+home-close = 閉じる
+home-saved = 保存しました
+home-lobby = アパートのショーケース
+home-lobby-open = ショーケースを見る
+home-lobby-empty = まだ公開している住人はいません。住人は自分の部屋から何件か選んでここに公開できます。
+home-lobby-count = 住人の公開展示 · { $count } 組
+home-lobby-group = ある住人の展示
+home-lobby-group-credit = { $name } の展示
+home-guide-home = 「{ $name }」へ戻る
+home-error-stale = 部屋が別の場所で変更されたため、最新の状態にしました。試し置きはそのままです。
+home-error-too-large = この作品は部屋に置ける大きさの上限を超えています。
+home-error-denied = 作者はこの作品の部屋への展示を許可していません。
+home-error-rate = 操作が速すぎます。{ $seconds } 秒後にもう一度お試しください。
+home-error-lease = 契約が終了しています。再入居すると保存できます。
+home-error-disabled = この作品の内容はプラットフォームにより停止されています。
+home-error-missing = 元の作品はもう町にありません。
+home-error-building = この建物は現在入居できません。
+home-error-limit = この町ではすでに部屋を持っています。
+home-error-rented = すでにここに住んでいます。
+home-error-login = 先にログインしてください。
+home-error-network = オフラインのため保存されていません。接続してからもう一度お試しください。
+home-error-generic = 完了できませんでした（{ $code }）。
 mb-music-ebb = 引き潮の市
 mb-music-flood = 満ち潮の帆
 mb-music-night = 波止場の灯
@@ -606,3 +708,17 @@ mb-music-volume = BGMの音量
 mb-music-auto = 場面に合わせて自動選曲
 mb-music-failed = 読み込み失敗、再試行
 mb-music-loading = 音楽を読み込み中
+
+## 来訪者のお試し（この端末だけに表示、保存も貢献計上もしない）
+
+machine-trial-active = お試し中 · あなたの端末だけに表示され、保存されません
+machine-trial-saved = ログインすると、あなたの操作がこの街に残ります
+machine-trial-chorus = これは協力の数に入ります。ログインすると参加できます
+machine-trial-login = この操作はログイン後に使えます
+tour-try-next = { $left ->
+    [0] 「{ $work }」はまだ試していません · { $by } · { $m } m
+   *[other] 未見の作品 { $left } 件 · 近くで試せる「{ $work }」 · { $by } · { $m } m
+}
+tour-tried-count = 試した作品 { $n } 件
+tour-tag-met = 出会った
+tour-tag-tried = 試した

@@ -232,7 +232,7 @@ export function createTerrainMaterial(u, detailTier = 'high') {
   return mat;
 }
 
-export function createWaterUniforms(p, seaY) {
+export function createWaterUniforms(p, seaY, bedGrid = null) {
   const base = new THREE.Color(p.water);
   const deep = base.clone().multiplyScalar(0.32);
   const shallow = base.clone().offsetHSL(-0.025, 0.12, 0.14);
@@ -240,6 +240,7 @@ export function createWaterUniforms(p, seaY) {
     uWaterColor: uniform(base),
     uShallowColor: uniform(shallow),
     uDeepColor: uniform(deep),
+    bedGrid,
     uSkyReflect: uniform(new THREE.Color('#9ec4e6')),
     uSunDir: uniform(new THREE.Vector3(0.42, 0.82, 0.38).normalize()),
     uSunColor: uniform(new THREE.Color('#fff1d4')),
@@ -265,6 +266,29 @@ export function syncWaterLighting(u, atmo) {
   u.uSunEnergy.value = Math.min(1.3, atmo.sunIntensity * 0.52) * (1 - atmo.overcast * 0.85);
 }
 
+// The 96-interval water plane skips narrow inlets and exaggerates foam at a
+// steep bank. Sample the *ground* grid in local metres, including its endpoints.
+// A second channel records the nearest bank height for sheltered reflections.
+function bedSample(mat, { heights, n, size }) {
+  const side = n + 1;
+  const pixels = new Uint16Array(heights.length * 2);
+  for (let z = 0; z < side; z++) {
+    for (let x = 0; x < side; x++) {
+      const i = z * side + x;
+      const high = Math.max(heights[i], heights[x ? i - 1 : i], heights[x < n ? i + 1 : i],
+        heights[z ? i - side : i], heights[z < n ? i + side : i]);
+      pixels[2*i] = THREE.DataUtils.toHalfFloat(heights[i]);
+      pixels[2*i+1] = THREE.DataUtils.toHalfFloat(high);
+    }
+  }
+  const bed = new THREE.DataTexture(pixels, side, side, THREE.RGFormat, THREE.HalfFloatType);
+  bed.name = 'Terrain bed and bank';
+  bed.minFilter = bed.magFilter = THREE.LinearFilter;
+  bed.needsUpdate = true;
+  mat.addEventListener('dispose', () => bed.dispose());
+  return texture(bed, positionLocal.xz.mul(n / (size * side)).add(0.5));
+}
+
 export function createWaterMaterial(u, detailTier = 'high') {
   const detail = detailTier === 'low' || detailTier === 'medium' ? detailTier : 'high';
   const { noiseTex } = getProceduralTextureSet(512);
@@ -287,18 +311,34 @@ export function createWaterMaterial(u, detailTier = 'high') {
   const n2 = texture(noiseTex, uv2);
   const swell = sin(positionWorld.z.mul(2.45).add(positionWorld.x.mul(0.82)).sub(t.mul(1.6))
     .add(n2.x.mul(6.7)).add(n1.w.mul(4.2)));
+  // Break the long swell into shorter crossing wavelets near the camera.
+  // Oblique coordinates keep the surface independent of the street grid.
+  const crossUV = vec2(
+    positionWorld.x.mul(.127).sub(positionWorld.z.mul(.091)),
+    positionWorld.z.mul(.29).add(positionWorld.x.mul(.21)),
+  ).add(vec2(t.mul(.031), t.mul(-.073))).add(n2.xw.mul(.032));
+  const wavelets = detail === 'high' ? texture(noiseTex, crossUV) : null;
+  const chop = wavelets ? wavelets.yw.sub(.5).mul(
+    float(1).sub(smoothstep(12, 65, cameraPosition.sub(positionWorld).length())).mul(wind),
+  ) : vec2(0);
   const wNorm = detail === 'low' ? normalize(vec3(
     n1.x.sub(0.5).mul(wind).mul(0.28), float(1), n1.y.sub(0.5).mul(wind).mul(0.34),
   )) : normalize(vec3(
-    n2.y.sub(0.5).mul(0.38).add(n1.w.sub(0.5).mul(0.28)).mul(wind),
+    n2.y.sub(0.5).mul(0.38).add(n1.w.sub(0.5).mul(0.28)).mul(wind).add(chop.x.mul(.4)),
     float(1),
-    n1.y.sub(0.5).mul(0.32).add(swell.mul(0.058)).mul(wind),
+    n1.y.sub(0.5).mul(0.32).add(swell.mul(0.058)).mul(wind).add(chop.y.mul(.29)),
   ));
   mat.normalNode = wNorm.transformDirection(cameraViewMatrix);
-  const depth = max(u.uSeaY.sub(attribute('aBedY', 'float')), float(0));
+  const bed = detail === 'high' && u.bedGrid ? bedSample(mat, u.bedGrid) : null;
+  const depth = max(u.uSeaY.sub(bed ? bed.r : attribute('aBedY', 'float')), float(0));
+  const shelter = bed ? smoothstep(-1.6, 0.42, bed.g.sub(u.uSeaY)) : float(0);
   const viewDir = normalize(cameraPosition.sub(positionWorld));
   const ndv = clamp(dot(wNorm, viewDir), 0.0, 1.0);
-  const fresnel = pow(float(1).sub(ndv), float(4.0)).mul(0.51).add(0.022);
+  // Resolve subpixel ripples as a broader specular lobe at grazing angles.
+  // A mirror-like horizon otherwise flares across the shoreline at low sun.
+  const grazing = float(1).sub(smoothstep(.04, .32, abs(viewDir.y)));
+  mat.roughnessNode = float(mat.roughness).add(grazing.mul(.21));
+  const fresnel = pow(float(1).sub(ndv), float(wavelets ? 5.0 : 4.0)).mul(wavelets ? .61 : .51).add(0.022);
   const reflDir = reflect(u.uSunDir.negate(), wNorm);
   const specPow = detail === 'high' ? 220 : (detail === 'low' ? 68 : 144);
   const glint = pow(max(dot(viewDir, reflDir), 0), float(specPow)).mul(u.uSunEnergy);
@@ -306,7 +346,8 @@ export function createWaterMaterial(u, detailTier = 'high') {
   // albedo would light and tint them a second time, especially at dusk.
   const scatter = u.uWaterColor.mul(vec3(0.18, 0.48, 0.33)).mul(u.uSunEnergy)
     .mul(float(0.75).add(n1.y.mul(0.50)));
-  mat.emissiveNode = u.uSkyReflect.mul(fresnel).add(u.uSunColor.mul(glint)).add(scatter);
+  mat.emissiveNode = u.uSkyReflect.mul(fresnel).add(u.uSunColor.mul(glint)).add(scatter)
+    .mul(float(1).sub(shelter.mul(0.66)));
 
   mat.colorNode = Fn(() => {
     // Beer-Lambert depth absorption: shallow turquoise -> mid water -> rich deep navy-teal
@@ -321,15 +362,15 @@ export function createWaterMaterial(u, detailTier = 'high') {
     }
 
     // Medium & High tiers: animated dual-layer wave normals + Fresnel + shore foam + sparkling sun glint
-    const ripple = n1.x.mul(0.55).add(n2.y.mul(0.45));
+    const ripple = n1.x.mul(0.55).add(n2.y.mul(0.45)).add(chop.x.mul(.29));
 
     // Shoreline animated white foam where water meets land (depth < ~1.1m)
     const foamWave = sin(depth.mul(6.5).sub(t.mul(2.4)).add(ripple.mul(4.0))).mul(0.5).add(0.5);
-    const shoreBand = float(1.0).sub(smoothstep(0.04, 1.15, depth));
+    const shoreBand = float(1.0).sub(smoothstep(0.04, bed ? 0.52 : 1.15, depth));
     const shoreFoam = shoreBand.mul(smoothstep(0.32, 0.78, foamWave.mul(0.65).add(ripple.mul(0.45)))).mul(detail === 'high' ? 0.78 : 0.55);
     const crestFoam = detail === 'high' ? smoothstep(0.76, 0.90, ripple).mul(0.16) : float(0.0);
 
-    const tinted = waterCol.mul(float(0.92).add(ripple.mul(0.16)));
+    const tinted = waterCol.mul(float(0.92).add(ripple.mul(0.16))).mul(float(1).sub(shelter.mul(0.44)));
     return tinted.add(vec3(0.94, 0.97, 1.0).mul(shoreFoam.add(crestFoam)));
   })();
 

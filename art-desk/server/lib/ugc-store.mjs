@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import { atomicWrite } from './common.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,27 +10,48 @@ import {
   validateCommitSpatialScope,
   MAX_CHUNKS_PER_COMMIT,
 } from './spatial.mjs';
-import { ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, BUILTIN_KIND_BUDGETS, FORBIDDEN_ASSET_PATTERNS, validateOpsBatchPayload } from './public-asset-gate.mjs';
+import { ALLOWED_BEHAVIOR_TYPES, BUILTIN_PUBLIC_KINDS, BUILTIN_KIND_BUDGETS, FORBIDDEN_ASSET_PATTERNS, resolveAssetBudget, validateOpsBatchPayload } from './public-asset-gate.mjs';
 import { DATA_LICENSE_TIERS } from './vault-sink.mjs';
 import { compilePublicScene, publicDisplayNode } from './public-scene.mjs';
-import { createWriteGate, patchNode } from './public-write-gate.mjs';
-import { HAVEN_CAPABILITIES, isMoonTemplate } from '../../tools/wishdesk-contract.mjs';
+import { bundledCatalog, createWriteGate, patchNode } from './public-write-gate.mjs';
+import { HAVEN_CAPABILITIES, isMoonTemplate, ROAD_CLEARANCE } from '../../tools/wishdesk-contract.mjs';
 import { createMachineRuntime } from './gai-machine.mjs';
 import { createSignals } from './gai-signals.mjs';
 import { createLifeRuntime } from './gai-life.mjs';
+import { createHousingRuntime } from './gai-housing.mjs';
+import { createNearbyRuntime } from './gai-nearby.mjs';
 import { createReputation, reputationTables } from './work-reputation.mjs';
 import { createCityIdentities } from './city-identities.mjs';
+import { createSeedApplications } from './seed-applications.mjs';
 import { createFollows } from './city-follows.mjs';
 import { msg } from '../../src/ugc/fluent.js';
 import { t as consentLabel } from '../../src/ugc/i18n.js';
 import { forecast, openManifest, clockSchedule } from './city-clock.mjs';
-import { COAST, MOON_BAY, WORLD_TEMPLATES, releaseById, isMoonFrontier } from '../../tools/world-template.mjs';
-import { buildCoastPackage, buildMoonPackage, planTemplate } from './world-template.mjs';
+import { COAST, COAST_V10, COAST_V9, COAST_V8, COAST_V7, COAST_V6, COAST_V5, COAST_V4, COAST_V3, COAST_V2, COAST_V1, MOON_BAY, WORLD_TEMPLATES, releaseById, isMoonFrontier } from '../../tools/world-template.mjs';
+import { buildCoastPackage, buildMoonPackage, planTemplate, privateTemplateBatches } from './world-template.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_POLITE_COAST_PATH = path.resolve(__dirname, '../../scenes/polite-coast.json');
+const COAST_PATHS = new Map([
+  [COAST, DEFAULT_POLITE_COAST_PATH],
+  [COAST_V10, path.resolve(__dirname, '../templates/polite-coast@10.json')],
+  [COAST_V9, path.resolve(__dirname, '../templates/polite-coast@9.json')],
+  [COAST_V8, path.resolve(__dirname, '../templates/polite-coast@8.json')],
+  [COAST_V7, path.resolve(__dirname, '../templates/polite-coast@7.json')],
+  [COAST_V6, path.resolve(__dirname, '../templates/polite-coast@6.json')],
+  [COAST_V5, path.resolve(__dirname, '../templates/polite-coast@5.json')],
+  [COAST_V4, path.resolve(__dirname, '../templates/polite-coast@4.json')],
+  [COAST_V3, path.resolve(__dirname, '../templates/polite-coast@3.json')],
+  [COAST_V2, path.resolve(__dirname, '../templates/polite-coast@2.json')],
+  [COAST_V1, path.resolve(__dirname, '../templates/polite-coast@1.json')],
+]);
 const PIBLO_NAME_I18N = { en: 'Piblo', 'zh-CN': 'Piblo', ja: 'Piblo' };
+// The studio's own agents all sign as Piblo. Their ids and declared models stay as recorded.
+const STUDIO_AGENT_IDS = new Set(['xiaomeng', 'ashuang', 'ameng_codex']);
+// The studio's works are credited to the studio. Scene files and stored records name the same account either way.
+const STUDIO_OWNER_IDS = new Set(['u_ameng', 'ameng']);
+const STUDIO_OWNER_NAME = 'AgentGameLab';
 
 const moonReleases=new Map();
 function loadMoonRelease(release=MOON_BAY) {
@@ -173,6 +195,18 @@ function publicAssets() {
     && src.startsWith(`art-desk/assets/${pack}/`) && /\.gl(?:tf|b)$/i.test(src)
     && !FORBIDDEN_ASSET_PATTERNS.some((pattern) => pattern.test(src)));
   return bundledAssets;
+}
+
+// Unverified coast package for one pinned release, built from a static scene through an isolated
+// store's standard public render. Callers must still verify it against the release pin.
+export function buildCoastReleasePackage(source, release = COAST) {
+  const isolated = createUgcStore({
+    sceneLoader: () => source, publicMode: true, selfServeWorlds: false, privateBetaLock: true,
+    betaAccessCodes: [], allowDemoLogin: false, secret: randomToken(32), cityMailEnv: {},
+    xOAuth: { clientId: '', clientSecret: '', apiBase: 'https://api.x.com', redirectUri: '' },
+  });
+  const read = file => JSON.parse(isolated.getPublicRenderEncoded(release.sourceWorldSlug, file).buffer);
+  return buildCoastPackage(source, read, publicAssets(), release);
 }
 
 function sanitizePublicText(raw, maxLen) {
@@ -393,10 +427,11 @@ function loadPoliteCoastSeed(customLoader) {
           parcelId: 'p_0_1',
           attribution: {
             agentId: 'ashuang',
-            agentName: '阿双',
+            agentName: 'Piblo',
+            agentNameI18n: PIBLO_NAME_I18N,
             modelDeclared: 'Gemini',
             ownerId: 'u_ameng',
-            ownerName: 'A梦',
+            ownerName: STUDIO_OWNER_NAME,
             xHandle: 'AgentGameLab',
             xVerified: true,
             likes: 128,
@@ -421,7 +456,7 @@ function loadPoliteCoastSeed(customLoader) {
             agentNameI18n: PIBLO_NAME_I18N,
             modelDeclared: 'Claude',
             ownerId: 'u_ameng',
-            ownerName: 'A梦',
+            ownerName: STUDIO_OWNER_NAME,
             xHandle: 'AgentGameLab',
             xVerified: true,
             likes: 412,
@@ -458,6 +493,19 @@ export function createUgcStore(options = {}) {
   const betaCodes = new Set((Array.isArray(options.betaAccessCodes) ? options.betaAccessCodes
     : String(options.betaAccessCodes ?? process.env.UGC_BETA_ACCESS_CODES ?? '').split(','))
     .map((code) => code.trim()).filter(Boolean).map(sha256Hex));
+  // Seed beta: browsing stays open, while human sign-in needs a redeemed invite once per account.
+  const loginInviteRequired = options.loginInviteRequired ?? (
+    process.env.UGC_LOGIN_INVITE_REQUIRED === '1' ? true
+    : process.env.UGC_LOGIN_INVITE_REQUIRED === '0' ? false
+    : Boolean(publicMode && !allowDemoLogin)
+  );
+  const adminSecret = String(options.adminSecret ?? process.env.UGC_ADMIN_SECRET ?? process.env.UGC_TOKEN_SIGNING_SECRET ?? '');
+  const trustedProxyIp = options.trustedMailProxyIp ?? process.env.UGC_TRUSTED_MAIL_PROXY_IP;
+  // In-memory only: verify tickets, email bindings and attempt windows never reach the snapshot.
+  const inviteTickets = new Map(); // ticket -> { tokenHash | null, kind, codeHint, expiresAt }
+  const emailInviteBindings = new Map(); // browser nonce -> { source, expiresAt }
+  const inviteAttempts = new Map(); // client ip -> attempt timestamps
+  const previewAttempts = new Map(); // human id -> attempt timestamps
   const xOAuth = options.xOAuth ?? {};
   const xClientId = xOAuth.clientId ?? process.env.X_CLIENT_ID;
   const xClientSecret = xOAuth.clientSecret ?? process.env.X_CLIENT_SECRET;
@@ -488,6 +536,12 @@ export function createUgcStore(options = {}) {
     lifeInvitations: new Map(),
     lifeReturns: new Map(),
     lifeRates: new Map(),
+    // Homes (GAI v5 §3.2.3): private_strict. Never part of a public projection, export or telemetry.
+    homes: new Map(), // [slug, userId] -> { lease, layout, showcase, ... }
+    homePins: new Map(), // model content hash -> { snapshot, refs }
+    homeReceipts: new Map(),
+    homeStats: new Map(), // slug -> aggregate counters only
+    homeWorkStats: new Map(), // [slug, workId] -> aggregate counters only
     nodeOwners: new Map(), // Creator of open-world nodes without a work binding.
     users: new Map(), // userId -> { id, displayName, verifiedArchitect, xHandle, xVerified, xUrl, createdAt }
     humanSessions: new Map(), // tokenHash -> { userId, expiresAt, createdAt }
@@ -497,7 +551,7 @@ export function createUgcStore(options = {}) {
     waitlist: new Map(),
     agents: new Map(), // agentId -> { id, ownerId, displayName, modelDeclared, badgeId, createdAt }
     agentGrants: new Map(), // grantId -> { grantId, agentId, ownerId, authVer, scopes, createdAt, revokedAt }
-    deviceCodes: new Map(), // deviceCode -> { deviceCode, userCode, agentName, modelDeclared, scopes, clientName, status, ownerUserId, grantId, agentId, createdAt, expiresAt, consumedAt }
+    deviceCodes: new Map(), // deviceCode -> { deviceCode, userCode, worldSlug, agentName, modelDeclared, scopes, clientName, status, ownerUserId, grantId, agentId, createdAt, expiresAt, consumedAt }
     userCodeIndex: new Map(), // userCode -> deviceCode
     accessTokens: new Map(), // tokenHash -> { grantId, agentId, ownerId, authVer, scopes, expiresAt, createdAt }
     refreshTokens: new Map(), // tokenHash -> { grantId, agentId, ownerId, authVer, scopes, expiresAt, rotatedAt, createdAt }
@@ -506,6 +560,10 @@ export function createUgcStore(options = {}) {
     teamMembers: new Map(), // `${teamId}:${userId}` -> { teamId, userId, role, joinedAt, revokedAt }
     teamInvites: new Map(), // inviteId -> { id, teamId, worldSlug, tokenHash, maxUses, uses, expiresAt, revokedAt, createdBy, createdAt }
     teamInviteTokenIndex: new Map(), // tokenHash -> inviteId
+    seedInvites: new Map(), // inviteId -> { id, tokenHash, codeHint, label, maxUses, uses, redeemedCount, lastRedeemedAt, expiresAt, revokedAt, createdAt }; never the plaintext code
+    seedInviteTokenIndex: new Map(), // tokenHash -> inviteId
+    seedApplications: new Map(), // private, keyed by application id
+    seedAssignments: new Map(), // private, keyed by invite id including expired assignments
 
     worlds: new Map(), // slug -> { id, slug, name, mode, dataLicenseTier, ownerId, teamId, policyVersion, publishedRev, publishedAt, totalPlots, spawn, createdAt }
     worldPolicyVersions: new Map(), // `${slug}:${ver}` -> { worldSlug, version, policy, createdBy, createdAt }
@@ -543,13 +601,23 @@ export function createUgcStore(options = {}) {
   // 以下派生索引与预序列化 Buffer 均不持久化，逻辑版本随 state 恢复。
   const litPlotCounts = new Map(); // slug -> integer
   const worldChunkNodes = new Map();
+  let freshPlay = null; // set by onPlay for the action currently in interactMachine
   const machines = createMachineRuntime({
     state, worldChunkNodes, assertWorldAccess, extractNodeChunkId, canonicalHash, boundedId, nowMs,
     schedulePersist, UgcError, sanitizePublicI18nMap, revokedMachineHashes: options.revokedMachineHashes,
     onPlay(event) {
+      freshPlay = event;
       // Only the template owner's designated work can open this coast. Record
       // the easement and final contribution in a single atomic snapshot.
       const {slug, nodeId, workId, chorus}=event;
+      // Retain one bit beyond receipt expiry, only on an actual change to another owner's public work.
+      const actor = event.step.principal;
+      const owner = state.works.get(slug + ':' + workId)?.ownerId;
+      const assignment = state.seedAssignments.get(state.users.get(actor)?.seedInviteId);
+      if (assignment && !assignment.crossOwnerInteraction && owner && actor !== owner &&
+          event.step.from !== event.step.to && state.worlds.get(slug)?.mode === 'open') {
+        state.seedAssignments.set(assignment.inviteId, { ...assignment, crossOwnerInteraction: true });
+      }
       if (nodeId==='moon_organ' && workId==='bay_p_0_1' && chorus?.event==='kindle' &&
           chorus.goal===7 && chorus.count===7) {
         const world=state.worlds.get(slug);
@@ -566,7 +634,59 @@ export function createUgcStore(options = {}) {
     onWrite:(slug,uid)=>reputation.activeDay(slug,uid),
     schedulePersist,UgcError,revokedLifeHashes: options.revokedLifeHashes,
     displayNode:(slug,node)=>publicDisplayNode(node,renderProjection(slug))});
-  const preflight = createWriteGate({ state, worldChunkNodes, publicAssets, UgcError, validCell, boundedId, machines, life });
+  // World switch for `meta.housing` declarations: closed in every world unless the host lists it.
+  const openHousingWorlds = [...new Set((Array.isArray(options.openHousingWorlds) ? options.openHousingWorlds
+    : String(options.openHousingWorlds ?? process.env.UGC_OPEN_HOUSING_WORLDS ?? '').split(','))
+    .map((slug) => String(slug).trim()).filter(Boolean))];
+  const housing = createHousingRuntime({state,worldChunkNodes,assertWorldAccess,canonicalHash,boundedId,nowMs,
+    schedulePersist,UgcError,revokedHashes: options.revokedLifeHashes,
+    displayNode:(slug,node)=>publicDisplayNode(node,renderProjection(slug)),
+    publicName:(uid)=>{ const user=state.users.get(uid); return user ? sanitizePublicText(user.displayName, 64) : null; },
+    assetBudget:(id)=>{ const asset=bundledCatalog(publicAssets()).index.get(id); return asset ? resolveAssetBudget(asset) : null; },
+    assetBox:(id)=>{ const asset=bundledCatalog(publicAssets()).index.get(id); return asset?.min && asset?.max ? {min:asset.min,max:asset.max} : null; },
+    openWorlds:()=>openHousingWorlds,
+    ...(options.homePlans && {plans:options.homePlans})});
+  // In memory only: never part of state, the snapshot or the WAL.
+  // A car a nearby driver may name: exactly what the public render shows as a
+  // visible, drivable vehicle (parents included) in the current revision.
+  // The verdict is reused for one second while the same node object stands.
+  const rides = new Map();
+  function vehicleAnchor(slug,nodeId,now) {
+    const world=state.worlds.get(slug);
+    if (world?.mode!=='open') return false;
+    const key=`${slug}:${nodeId}`, node=state.nodes.get(key), seen=rides.get(key);
+    if (seen && seen.node===node && seen.rev===world.publishedRev && seen.until>now) return seen.ok;
+    let ok=false;
+    const shown=node && publicDisplayNode(node,renderProjection(slug));
+    if (shown?.kind==='vehicle' && shown.params.drivable!==false && shown.overrides.visible!==false) {
+      ok=true;
+      const chain=new Set([nodeId]);
+      for (let id=shown.parent; id && ok; ) {
+        const up=state.nodes.get(`${slug}:${id}`), view=up && publicDisplayNode(up,renderProjection(slug));
+        if (!view || view.overrides.visible===false || chain.has(id) || chain.size>=16) ok=false;
+        else { chain.add(id); id=view.parent; }
+      }
+    }
+    if (rides.size>=1024) rides.delete(rides.keys().next().value);
+    rides.set(key,{node,rev:world.publishedRev,until:now+1000,ok});
+    return ok;
+  }
+  const nearby = createNearbyRuntime({state,seatAnchor:life.seatAnchor,vehicleAnchor,boundedId,nowMs,UgcError});
+  // Same machine action and result; afterwards only a freshly accepted step
+  // (onPlay ran, so never a replay) may be attributed to the sender's own window.
+  function interactMachine(slug,principal,data,header,bytes,nearbyKey=null,tokenHash=null) {
+    freshPlay = null;
+    try {
+      const result = machines.act(slug,principal,data,header,bytes);
+      if (freshPlay) {
+        const play = {nodeId:result.item.nodeId,stateRev:result.item.stateRev};
+        try { nearby.notePlay(slug,play,principal,data.args.event,nearbyKey,tokenHash); }
+        catch { /* presence never changes the outcome of a world action */ }
+      }
+      return result;
+    } finally { freshPlay = null; }
+  }
+  const preflight = createWriteGate({ state, worldChunkNodes, publicAssets, UgcError, validCell, boundedId, machines, life, housing });
   const worldChunks = new Map();
   const deltaWindows = new Map();
   const rankingRows = new Map();
@@ -1020,6 +1140,12 @@ export function createUgcStore(options = {}) {
         }
       }
       if (fs.existsSync(walPath)) replayWal();
+      if (hasSnapshot && !Array.isArray(parsed.seedInvites)) {
+        // Snapshot predates the seed invite gate: every stored account keeps signing in without a code.
+        for (const user of state.users.values()) user.seedActivatedAt ||= user.createdAt || nowIso();
+        checkpointRequested = true;
+      }
+      state.seedInviteTokenIndex = new Map([...state.seedInvites.values()].map((invite) => [invite.tokenHash, invite.id]));
       const renamePiblo = (record, field) => {
         if (record && (record[field] !== 'Piblo' || Object.entries(PIBLO_NAME_I18N).some(([lang, name]) => record.agentNameI18n?.[lang] !== name))) {
           record[field] = 'Piblo';
@@ -1038,18 +1164,27 @@ export function createUgcStore(options = {}) {
         replaceName(record, field);
         for (const lang of Object.keys(PIBLO_NAME_I18N)) replaceName(record[`${field}I18n`], lang);
       };
-      renamePiblo(state.agents.get('xiaomeng'), 'displayName');
+      for (const id of STUDIO_AGENT_IDS) renamePiblo(state.agents.get(id), 'displayName');
+      const renameStudio = (record, field, ownerId = record?.ownerId) => {
+        if (!record || !STUDIO_OWNER_IDS.has(ownerId) || record[field] === STUDIO_OWNER_NAME) return;
+        record[field] = STUDIO_OWNER_NAME;
+        checkpointRequested = true;
+      };
+      for (const id of STUDIO_OWNER_IDS) renameStudio(state.users.get(id), 'displayName', id);
+      for (const work of state.works.values()) renameStudio(work, 'ownerName');
+      for (const node of state.nodes.values()) renameStudio(node.meta?.attribution, 'ownerName');
       for (const presence of state.activeAgentPresence.values()) {
-        if (presence.agentId !== 'xiaomeng') continue;
+        if (!STUDIO_AGENT_IDS.has(presence.agentId)) continue;
         renamePiblo(presence, 'agentName');
-        renamePibloBubble(presence, 'bubble');
+        if (presence.agentId === 'xiaomeng') renamePibloBubble(presence, 'bubble');
       }
       for (const work of state.works.values()) {
-        if (work.agentId === 'xiaomeng') renamePiblo(work, 'agentName');
+        if (STUDIO_AGENT_IDS.has(work.agentId)) renamePiblo(work, 'agentName');
       }
       for (const node of state.nodes.values()) {
-        if (node.meta?.attribution?.agentId !== 'xiaomeng') continue;
+        if (!STUDIO_AGENT_IDS.has(node.meta?.attribution?.agentId)) continue;
         renamePiblo(node.meta.attribution, 'agentName');
+        if (node.meta.attribution.agentId !== 'xiaomeng') continue;
         for (const behavior of Array.isArray(node.meta.behaviors) ? node.meta.behaviors : []) {
           if (behavior?.type === 'proximity_bubble') renamePibloBubble(behavior, 'text');
         }
@@ -1102,7 +1237,7 @@ export function createUgcStore(options = {}) {
     // 预置默认系统创始人账号与演示 Agent
     const founder = {
       id: 'u_ameng',
-      displayName: 'A梦',
+      displayName: STUDIO_OWNER_NAME,
       verifiedArchitect: true,
       xHandle: 'AgentGameLab',
       xVerified: true,
@@ -1125,7 +1260,8 @@ export function createUgcStore(options = {}) {
       {
         id: 'ashuang',
         ownerId: founder.id,
-        displayName: '阿双',
+        displayName: 'Piblo',
+        agentNameI18n: PIBLO_NAME_I18N,
         modelDeclared: 'Gemini',
         badgeId: 'visual-director',
         persona: 'Neon sunset ramen builder & convertible cruiser visual director',
@@ -1134,7 +1270,8 @@ export function createUgcStore(options = {}) {
       {
         id: 'ameng_codex',
         ownerId: founder.id,
-        displayName: '阿梦',
+        displayName: 'Piblo',
+        agentNameI18n: PIBLO_NAME_I18N,
         modelDeclared: 'GPT-6.2',
         badgeId: 'systems-builder',
         persona: 'Precision structural engineer & lighthouse tower craftsperson',
@@ -1171,6 +1308,8 @@ export function createUgcStore(options = {}) {
     });
 
     const claimedSeedCells = new Set();
+    const seats = [], homes = [];
+    const seedOwner = attr => attr.ownerId === 'ameng' ? founder.id : (attr.ownerId || founder.id);
 
     for (const node of scene.nodes || []) {
       const nodeCopy = clone(node);
@@ -1183,6 +1322,8 @@ export function createUgcStore(options = {}) {
       state.chunks.set(`${world.slug}:${chunkId}`, chunk);
 
       const meta = nodeCopy.meta || {};
+      if (life.seedSeat(nodeCopy)) seats.push(nodeCopy);
+      if (meta.housing != null) homes.push(nodeCopy);
       if (meta.workId) {
         const attr = meta.attribution || {};
         const parcelId = meta.parcelId || extractNodeCellId(nodeCopy);
@@ -1192,7 +1333,7 @@ export function createUgcStore(options = {}) {
           state.parcels.set(`${world.slug}:${parcelId}`, {
             id: parcelId,
             worldSlug: world.slug,
-            ownerId: attr.ownerId === 'ameng' ? founder.id : (attr.ownerId || founder.id),
+            ownerId: seedOwner(attr),
             cells: [parcelId],
             name: nodeCopy.name || parcelId,
             claimedAt: seedTime,
@@ -1203,13 +1344,14 @@ export function createUgcStore(options = {}) {
             gx: parsedCell.gx,
             gz: parsedCell.gz,
             parcelId,
-            ownerId: attr.ownerId === 'ameng' ? founder.id : (attr.ownerId || founder.id),
+            ownerId: seedOwner(attr),
           });
         }
 
         const existingWork = state.works.get(`${world.slug}:${meta.workId}`);
         if (existingWork) {
           existingWork.nodeIds.push(nodeCopy.id);
+          if (meta.allowHomeDisplay === true) existingWork.allowHomeDisplay = true;
           state.works.set(`${world.slug}:${meta.workId}`, existingWork);
         } else {
           const modelDeclared = attr.modelDeclared || 'Claude';
@@ -1218,7 +1360,7 @@ export function createUgcStore(options = {}) {
             worldSlug: world.slug,
             title: nodeCopy.name || meta.workId,
             parcelId,
-            ownerId: attr.ownerId === 'ameng' ? founder.id : (attr.ownerId || founder.id),
+            ownerId: seedOwner(attr),
             ownerName: attr.ownerName || founder.displayName,
             agentId: attr.agentId || 'xiaomeng',
             agentName: attr.agentName || 'Piblo',
@@ -1230,6 +1372,7 @@ export function createUgcStore(options = {}) {
             baseRemixes: Number.isFinite(attr.remixes) ? attr.remixes : 0,
             lineage: null,
             allowRemix: true,
+            ...(meta.allowHomeDisplay === true && { allowHomeDisplay: true }),
             blueprintRev: 1,
             nodeIds: [nodeCopy.id],
             createdAt: seedTime,
@@ -1262,6 +1405,31 @@ export function createUgcStore(options = {}) {
 
     // The map is prebuilt. Only actual participant actions belong in activity feeds.
     state.recentBuilds.set(world.slug, []);
+    if (!seats.length && !homes.length) return;
+
+    // Run after all work, parcel and chunk indexes exist. This validates the
+    // actual first-release nodes without impersonating a signed-in visitor.
+    return () => {
+      // Seeded `meta.housing` passes the same shape, switch and walkable-point checks as a commit.
+      if (homes.length) housing.seed(world, homes);
+      if (!seats.length) return;
+      const ops = seats.map(node => {
+        const attr = node.meta.attribution;
+        const work = state.works.get(world.slug + ':' + node.meta.workId);
+        if (!attr?.ownerId || seedOwner(attr) !== world.ownerId || !attr.agentName || !attr.modelDeclared || !attr.agentId ||
+            state.agents.get(attr.agentId)?.ownerId !== world.ownerId || work?.agentId !== attr.agentId ||
+            work?.ownerId !== world.ownerId || state.nodes.get(world.slug + ':' + node.id) !== node) {
+          throw new UgcError(403, 'WORK_EDIT_REQUIRES_APPROVAL', 'Seat requires a credited map work');
+        }
+        return { op: 'replace', node };
+      });
+      const result = validateOpsBatchPayload({ops}, Buffer.byteLength(JSON.stringify({ops})));
+      if (!result.ok) throw new UgcError(result.status, result.code, result.code, {errors:result.errors});
+      const scope = validateCommitSpatialScope(seats.map(extractNodeChunkId), MAX_CHUNKS_PER_COMMIT);
+      if (!scope.ok) throw new UgcError(422, 'CHUNK_SCOPE_EXCEEDED', 'Seat batch exceeds chunk scope', scope);
+      const accept = preflight(world, ops, world.ownerId);
+      accept();
+    };
   }
 
   loadSnapshotIfExists();
@@ -1281,10 +1449,17 @@ export function createUgcStore(options = {}) {
   if (snapshotPath) {
     for (const [name, entries] of Object.entries(state)) state[name] = new TrackedMap(name, entries);
   }
-  seedDefaultWorld();
+  const registerCoastSeats = seedDefaultWorld();
   rebuildHotIndexes();
+  registerCoastSeats?.();
 
   // ==================== 身份认证与 Device Flow ====================
+
+  // Derived index only. A receipt survives restarts without duplicating device secrets on grants.
+  const exchangedGrants = new Set();
+  for (const rec of state.deviceCodes.values()) {
+    if (rec.grantId && rec.consumedAt) exchangedGrants.add(rec.grantId);
+  }
 
   const identities = createCityIdentities({
     state, options, schedulePersist, nowMs, hasLiveWorkNodes,
@@ -1307,11 +1482,13 @@ export function createUgcStore(options = {}) {
   const signals = createSignals({ state, machines, emitEvent, nowIso, assertWorldAccess, UgcError });
   seedMoonBay();
   if (signals.rebuild() && hasSnapshot) schedulePersist();
+  // Legacy seed activation must reach disk before new accounts share the snapshot.
+  if (checkpointRequested && hasSnapshot) schedulePersist();
   // 新库的初始世界随首次业务写入一起保存，空 flush 不创建文件。
   if (!hasSnapshot && !walBytes) dirty.clear();
 
-  function completeEmail(args) {
-    const user = identities.verifyEmail(args);
+  function completeEmail({ inviteSource = null, ...args }) {
+    const user = identities.verifyEmail({ ...args, admit: (existing) => admitSeedLogin(existing, inviteSource) });
     return user ? issueHumanSession(user,'email') : null;
   }
 
@@ -1330,15 +1507,18 @@ export function createUgcStore(options = {}) {
     };
   }
 
-  function demoLogin({ userId, displayName, xHandle, xVerified = false, verifiedArchitect = false } = {}) {
+  function demoLogin({ userId, displayName, xHandle, xVerified = false, verifiedArchitect = false } = {}, inviteSource = null) {
     if (!allowDemoLogin) throw new UgcError(403, 'DEMO_LOGIN_DISABLED', '当前站点未开放演示登录');
     const id = (typeof userId === 'string' && /^[a-zA-Z0-9_-]{2,48}$/.test(userId.trim()))
       ? userId.trim()
       : `u_${randomToken(8)}`;
     let user = state.users.get(id);
     const normalizedX = xHandle ? normalizeXHandle(xHandle) : null;
+    const stamp = admitSeedLogin(user, inviteSource);
+    if (stamp && user) Object.assign(user, stamp);
     if (!user) {
       user = {
+        ...stamp,
         id,
         displayName: sanitizeUntrustedText(displayName || id, 48).trim() || id,
         verifiedArchitect: Boolean(verifiedArchitect),
@@ -1381,6 +1561,7 @@ export function createUgcStore(options = {}) {
     if (!token) return;
     const hash = sha256Hex(token);
     identities.logout(state.humanSessions.get(hash)?.userId);
+    nearby.dropSession(hash);
     if (state.humanSessions.delete(hash)) schedulePersist();
   }
 
@@ -1388,7 +1569,7 @@ export function createUgcStore(options = {}) {
     if (!xClientId) throw new UgcError(503, 'X_OAUTH_NOT_CONFIGURED', 'X 登录暂未配置');
   }
 
-  function startXLogin(returnTo = null, connection = null) {
+  function startXLogin(returnTo = null, connection = null, seed = null) {
     requireXOAuth();
     const { purpose = 'login', userId, agentId = null, session, publish = false } = connection ?? {};
     if (connection) {
@@ -1414,6 +1595,11 @@ export function createUgcStore(options = {}) {
         throw new UgcError(400, 'INVALID_RETURN_TO', 'returnTo 必须是站内绝对路径');
       }
     }
+    // Seed gate on sign-in only: a verified ticket or the returning-account path. Linking stays as is.
+    const invite = purpose === 'login' && loginInviteRequired ? seed?.source ?? null : null;
+    if (purpose === 'login' && loginInviteRequired && !invite && !seed?.returning) {
+      return { denied: appendAuthError(destination, 'seed_invite_required') };
+    }
     const now = nowMs();
     for (const [key, entry] of xLoginStates) {
       if (entry.expiresAt <= now) xLoginStates.delete(key);
@@ -1422,7 +1608,8 @@ export function createUgcStore(options = {}) {
     const browserNonce = randomToken(32);
     const verifier = randomToken(32);
     xLoginStates.set(stateToken, { verifier, browserNonce, destination, expiresAt: now + oauthTtlMs,
-      purpose, userId, agentId, session, publish, generation:identities.generation(userId,agentId) });
+      purpose, userId, agentId, session, publish, generation:identities.generation(userId,agentId),
+      ...(invite ? { invite: { kind: invite.kind, tokenHash: invite.tokenHash } } : {}) });
     const authorize = new URL('https://x.com/i/oauth2/authorize');
     authorize.search = new URLSearchParams({
       response_type: 'code', client_id: xClientId, redirect_uri: xRedirectUri,
@@ -1491,13 +1678,23 @@ export function createUgcStore(options = {}) {
     }
     const id = identities.xOwner(profile.id);
     let user = state.users.get(id);
+    // Check and spend after every await so a capped code cannot be redeemed twice across OAuth round trips.
+    let stamp;
+    try {
+      stamp = admitSeedLogin(user, pending.invite ?? null);
+    } catch (error) {
+      if (!(error instanceof UgcError)) throw error;
+      const reason = error.code === 'SEED_INVITE_REQUIRED' ? 'seed_invite_required' : 'seed_invite_exhausted';
+      return { returnTo: appendAuthError(pending.destination, reason), denied: true };
+    }
+    if (stamp && user) state.users.set(user.id, Object.assign(user, stamp));
     if (user?.provider === 'email') {
       // A second login method must not publish an email user's social profile or reattribute their work.
       identities.bindX({purpose:'link',userId:id,xId:profile.id,handle:xHandle});
       return {...issueHumanSession(user,'x'),returnTo:pending.destination};
     }
     if (!user) {
-      user = { id, provider: 'x', verifiedArchitect: false, createdAt: nowIso() };
+      user = { id, provider: 'x', verifiedArchitect: false, createdAt: nowIso(), ...stamp };
       state.users.set(id, user);
     }
     user.displayName = sanitizeUntrustedText(profile.name || xHandle, 48).trim() || xHandle;
@@ -1509,7 +1706,7 @@ export function createUgcStore(options = {}) {
 
   function publicFeatures() {
     const status = privateBetaLock ? 'private_beta' : 'open';
-    return { publicMode, privateBetaLock, ...(selfServeWorlds && {selfServeWorlds:true,worldTemplates:WORLD_TEMPLATES,
+    return { publicMode, privateBetaLock, loginInviteRequired: Boolean(loginInviteRequired), ...(selfServeWorlds && {selfServeWorlds:true,worldTemplates:WORLD_TEMPLATES,
       openConsent:{version:DEFAULT_CONSENT_VERSION,labels:Object.fromEntries(['en','zh-CN','ja']
         .map(lang=>[lang,consentLabel('consent.openLabel',null,lang)]))}}), features: {
       privateStudio: status, teamRooms: status, createOpenWorld: selfServeWorlds ? 'open' : status,
@@ -1520,11 +1717,253 @@ export function createUgcStore(options = {}) {
     return typeof code === 'string' && betaCodes.has(sha256Hex(code.trim()));
   }
 
+  // ==================== 种子内测登录邀请码 ====================
+  const SEED_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const SEED_TICKET_TTL_MS = 15 * 60 * 1000;
+  const CODE_ATTEMPT_WINDOW_MS = 60_000;
+  const CODE_ATTEMPT_MAX = 12;
+  const SEED_MEMORY_CAP = 20_000;
+
+  function normalizeSeedCode(raw) {
+    if (typeof raw !== 'string' || raw.length > 256) return '';
+    // NFKC folds full-width letters and dashes; the class below catches the remaining dash variants.
+    const code = raw.normalize('NFKC').toUpperCase()
+      .replace(/[‐‑‒–—―−﹘﹣－_]/g, '-')
+      .replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+    return /^[A-Z0-9-]{4,64}$/.test(code) ? code : '';
+  }
+
+  function seedCodeHint(code) {
+    const body = code.replace(/-/g, '');
+    if (body.length >= 12) return `${code.slice(0, 4)}****${code.slice(-4)}`;
+    const keep = body.length >= 6 ? 2 : 1;
+    return `${body.slice(0, keep)}****${body.slice(-keep)}`;
+  }
+
+  function generateSeedCode() {
+    const pick = () => Array.from({ length: 4 }, () => SEED_ALPHABET[crypto.randomInt(SEED_ALPHABET.length)]).join('');
+    return `SEED-${pick()}-${pick()}`;
+  }
+
+  function seedInviteState(invite) {
+    if (!invite || invite.revokedAt) return 'invalid';
+    if (invite.expiresAt !== null && invite.expiresAt <= nowMs()) return 'expired';
+    if (invite.uses >= invite.maxUses) return 'exhausted';
+    return 'ok';
+  }
+
+  function seedInviteError(reason) {
+    if (reason === 'exhausted') return new UgcError(403, 'INVALID_SEED_INVITE', '邀请码名额已满', { reason });
+    if (reason === 'expired') return new UgcError(403, 'INVALID_SEED_INVITE', '邀请码已过期', { reason });
+    return new UgcError(403, 'INVALID_SEED_INVITE', '邀请码无效', { reason: 'invalid' });
+  }
+
+  // Same rule as email login: trust X-Real-IP only from the single configured proxy socket.
+  function seedClientIp(ip, realIp) {
+    return trustedProxyIp && ip === trustedProxyIp && typeof realIp === 'string' && net.isIP(realIp)
+      ? realIp : String(ip || 'unknown');
+  }
+
+  function limitCodeAttempt(attempts, key, max = CODE_ATTEMPT_MAX) {
+    const now = nowMs();
+    if (attempts.size >= SEED_MEMORY_CAP) {
+      for (const [k, times] of attempts) if (times.at(-1) <= now - CODE_ATTEMPT_WINDOW_MS) attempts.delete(k);
+    }
+    const times = (attempts.get(key) ?? []).filter((t) => t > now - CODE_ATTEMPT_WINDOW_MS);
+    if (times.length >= max || (!attempts.has(key) && attempts.size >= SEED_MEMORY_CAP)) {
+      throw new UgcError(429, 'RATE_LIMITED', '尝试过于频繁，请稍后再试',
+        { retryAfterMs: Math.max(1000, (times[0] ?? now) + CODE_ATTEMPT_WINDOW_MS - now) });
+    }
+    times.push(now);
+    attempts.set(key, times);
+  }
+
+  // Resolves a typed code to a redeemable source without spending it.
+  function lookupSeedCode(raw) {
+    const code = normalizeSeedCode(raw);
+    const invite = code ? state.seedInvites.get(state.seedInviteTokenIndex.get(sha256Hex(code))) : null;
+    if (invite) {
+      const reason = seedInviteState(invite);
+      if (reason !== 'ok') throw seedInviteError(reason);
+      return { tokenHash: invite.tokenHash, kind: 'seed', codeHint: invite.codeHint };
+    }
+    if (hasBetaCode(raw) || (code && hasBetaCode(code))) {
+      return { tokenHash: null, kind: 'env_beta', codeHint: seedCodeHint(code || 'BETA') };
+    }
+    throw seedInviteError('invalid');
+  }
+
+  // Verify does not spend a use: a visitor who abandons OAuth keeps the code valid for someone else.
+  function verifySeedInvite({ inviteCode, ip, realIp } = {}) {
+    limitCodeAttempt(inviteAttempts, seedClientIp(ip, realIp));
+    const source = lookupSeedCode(inviteCode);
+    const now = nowMs();
+    for (const [key, entry] of inviteTickets) if (entry.expiresAt <= now) inviteTickets.delete(key);
+    // Oldest tickets go first when the table is full; the visitor can verify again.
+    while (inviteTickets.size >= SEED_MEMORY_CAP) inviteTickets.delete(inviteTickets.keys().next().value);
+    const ticket = randomToken(32);
+    inviteTickets.set(ticket, { ...source, expiresAt: now + SEED_TICKET_TTL_MS });
+    return { ticket, codeHint: source.codeHint, maxAge: SEED_TICKET_TTL_MS / 1000 };
+  }
+
+  // Ticket cookie first, then a typed code (rate limited). Null when neither yields a live source.
+  function seedLoginSource({ ticket, inviteCode, ip, realIp } = {}) {
+    if (typeof ticket === 'string' && ticket) {
+      const entry = inviteTickets.get(ticket);
+      if (entry && entry.expiresAt > nowMs()) {
+        const invite = entry.kind === 'seed' ? state.seedInvites.get(state.seedInviteTokenIndex.get(entry.tokenHash)) : null;
+        if (entry.kind === 'env_beta' || seedInviteState(invite) === 'ok') return entry;
+      }
+    }
+    if (typeof inviteCode === 'string' && inviteCode.trim()) {
+      limitCodeAttempt(inviteAttempts, seedClientIp(ip, realIp));
+      return lookupSeedCode(inviteCode);
+    }
+    return null;
+  }
+
+  // Synchronous check-and-spend. Callers create the account in the same tick, so a capped code cannot oversell.
+  function admitSeedLogin(user, source) {
+    if (!loginInviteRequired || user?.seedActivatedAt) return null;
+    if (!source) throw new UgcError(403, 'SEED_INVITE_REQUIRED', '当前处于种子内测，新用户请先验证邀请码');
+    if (source.kind === 'env_beta') return { seedActivatedAt: nowIso(), seedInviteId: 'env_beta' };
+    const invite = state.seedInvites.get(state.seedInviteTokenIndex.get(source.tokenHash));
+    const reason = seedInviteState(invite);
+    if (reason !== 'ok') throw seedInviteError(reason);
+    invite.uses += 1;
+    invite.redeemedCount = (invite.redeemedCount || 0) + 1;
+    invite.lastRedeemedAt = nowIso();
+    state.seedInvites.set(invite.id, invite);
+    if (invite.uses >= invite.maxUses) {
+      for (const [key, entry] of inviteTickets) if (entry.tokenHash === invite.tokenHash) inviteTickets.delete(key);
+    }
+    schedulePersist();
+    return { seedActivatedAt: invite.lastRedeemedAt, seedInviteId: invite.id };
+  }
+
+  function consumeSeedTicket(ticket) {
+    if (typeof ticket === 'string') inviteTickets.delete(ticket);
+  }
+
+  // Email login: an unknown mailbox without an invite is refused before any provider send.
+  function assertEmailLoginAllowed(email, source) {
+    if (!loginInviteRequired || source) return;
+    if (identities.emailOwner(email)?.seedActivatedAt) return;
+    throw new UgcError(403, 'SEED_INVITE_REQUIRED', '当前处于种子内测，新用户请先验证邀请码');
+  }
+
+  function bindEmailInvite(browser, source, ttlSec) {
+    if (!loginInviteRequired || !source || !browser) return;
+    const now = nowMs();
+    for (const [key, entry] of emailInviteBindings) if (entry.expiresAt <= now) emailInviteBindings.delete(key);
+    while (emailInviteBindings.size >= SEED_MEMORY_CAP) emailInviteBindings.delete(emailInviteBindings.keys().next().value);
+    emailInviteBindings.set(browser, { source, expiresAt: now + ttlSec * 1000 });
+  }
+
+  function takeEmailInvite(browser) {
+    const entry = typeof browser === 'string' ? emailInviteBindings.get(browser) : null;
+    return entry && entry.expiresAt > nowMs() ? entry.source : null;
+  }
+
+  function seedInviteView(invite) {
+    const status = seedInviteState(invite);
+    return {
+      id: invite.id, codeHint: invite.codeHint, label: invite.label, maxUses: invite.maxUses, uses: invite.uses,
+      redeemedCount: invite.redeemedCount || 0, lastRedeemedAt: invite.lastRedeemedAt || null,
+      expiresAt: invite.expiresAt === null ? null : new Date(invite.expiresAt).toISOString(),
+      revokedAt: invite.revokedAt || null, createdAt: invite.createdAt,
+      status: status === 'ok' ? 'active' : invite.revokedAt ? 'revoked' : status,
+    };
+  }
+
+  function createSeedInvites({ count = 1, maxUses = 1, label = '', expiresInHours = null, customCode = null } = {}) {
+    const invalid = (message) => new UgcError(422, 'INVALID_SEED_INVITE_REQUEST', message);
+    if (!Number.isInteger(count) || count < 1 || count > 100) throw invalid('count 需为 1..100 的整数');
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100_000) throw invalid('maxUses 需为 1..100000 的整数');
+    if (expiresInHours !== null && !(typeof expiresInHours === 'number' && expiresInHours > 0 && expiresInHours <= 24 * 366)) {
+      throw invalid('expiresInHours 需为正数，最长一年');
+    }
+    if (label !== null && typeof label !== 'string') throw invalid('label 需为字符串');
+    let custom = null;
+    if (customCode !== null && customCode !== undefined && customCode !== '') {
+      custom = normalizeSeedCode(String(customCode));
+      if (count !== 1 || !custom || custom.replace(/-/g, '').length < 6) {
+        throw invalid('自定义码仅限单个创建，需 6..64 位字母数字与连字符');
+      }
+      if (state.seedInviteTokenIndex.has(sha256Hex(custom)) || hasBetaCode(custom)) {
+        throw new UgcError(409, 'SEED_INVITE_EXISTS', '该邀请码已存在');
+      }
+    }
+    const createdAt = nowIso();
+    const expiresAt = expiresInHours === null ? null : nowMs() + Math.round(expiresInHours * 3_600_000);
+    const invites = [];
+    for (let i = 0; i < count; i++) {
+      let code = custom;
+      while (!code || state.seedInviteTokenIndex.has(sha256Hex(code))) code = generateSeedCode();
+      const invite = {
+        id: `sinv_${randomToken(8)}`, tokenHash: sha256Hex(code), codeHint: seedCodeHint(code),
+        label: sanitizeUntrustedText(label || '', 64), maxUses, uses: 0, redeemedCount: 0, lastRedeemedAt: null,
+        expiresAt, revokedAt: null, createdAt,
+      };
+      state.seedInvites.set(invite.id, invite);
+      state.seedInviteTokenIndex.set(invite.tokenHash, invite.id);
+      const view = seedInviteView(invite);
+      // The plaintext code exists only in this response.
+      invites.push({ id: view.id, code, codeHint: view.codeHint, label: view.label, maxUses, uses: 0, expiresAt: view.expiresAt, createdAt });
+    }
+    checkpointRequested = true;
+    schedulePersist();
+    return invites;
+  }
+
+  function listSeedInvites() {
+    return [...state.seedInvites.values()].map(seedInviteView);
+  }
+
+  function revokeSeedInvite(inviteId) {
+    const invite = typeof inviteId === 'string' ? state.seedInvites.get(inviteId) : null;
+    if (!invite) throw new UgcError(404, 'SEED_INVITE_NOT_FOUND', '邀请码不存在');
+    if (!invite.revokedAt) {
+      invite.revokedAt = nowIso();
+      state.seedInvites.set(invite.id, invite);
+      for (const [key, entry] of inviteTickets) if (entry.tokenHash === invite.tokenHash) inviteTickets.delete(key);
+      checkpointRequested = true;
+      schedulePersist();
+    }
+    return seedInviteView(invite);
+  }
+
+  // 'unconfigured' | false | true. Both sides are hashed first so the comparison length leaks nothing.
+  function checkAdminSecret(presented) {
+    if (adminSecret.length < 16) return 'unconfigured';
+    if (typeof presented !== 'string' || !presented) return false;
+    return crypto.timingSafeEqual(crypto.createHash('sha256').update(presented).digest(),
+      crypto.createHash('sha256').update(adminSecret).digest());
+  }
+
+  function appendAuthError(destination, code) {
+    const url = new URL(destination, 'https://ugc.invalid');
+    url.searchParams.set('auth_error', code);
+    return url.pathname + url.search + url.hash;
+  }
+
   function assertBetaAccess(code) {
     if (privateBetaLock && !hasBetaCode(code)) {
       throw new UgcError(403, 'FEATURE_PRIVATE_BETA', '功能处于封闭内测，需要有效内测码');
     }
   }
+
+  const applicationAttempts = new Map();
+  const seedApplications = createSeedApplications({
+    state, identities, options, signingSecret, randomToken, sha256Hex, nowIso, UgcError,
+    createSeedInvites, revokeSeedInvite, seedInviteView, alphabet: SEED_ALPHABET,
+    async checkpoint() {
+      // Never split a single-use invite and its assignment across WAL records.
+      atomicMapInstall = true;
+      try { await schedulePersist(); }
+      catch { throw new UgcError(503, 'SEED_APPLICATION_UNAVAILABLE', 'Seed registration unavailable.'); }
+    },
+  });
 
   async function joinWaitlist({ feature, xHandle, email } = {}) {
     const handle = normalizeXHandle(xHandle);
@@ -1587,6 +2026,7 @@ export function createUgcStore(options = {}) {
 
   function createDeviceCode({
     agentName = 'My-Agent',
+    worldSlug = null,
     agentNameI18n = null,
     modelDeclared = 'Custom-Agent',
     persona = null,
@@ -1594,6 +2034,9 @@ export function createUgcStore(options = {}) {
     scopes = null,
     clientName = 'wishdesk-connect',
   } = {}) {
+    if (worldSlug !== null && !isValidSlug(worldSlug)) {
+      throw new UgcError(422, 'INVALID_WORLD_SLUG', '无效的世界标识');
+    }
     const deviceCode = `dev_${randomToken(24)}`;
     let userCode = makeUserCode();
     while (state.userCodeIndex.has(userCode)) userCode = makeUserCode();
@@ -1607,6 +2050,7 @@ export function createUgcStore(options = {}) {
     const record = {
       deviceCode,
       userCode,
+      worldSlug,
       agentName: sanitizeUntrustedText(agentName, 48).trim() || 'My-Agent',
       agentNameI18n: sanitizePublicI18nMap(agentNameI18n, 48),
       modelDeclared: sanitizeUntrustedText(modelDeclared, 48).trim() || 'Custom-Agent',
@@ -1628,7 +2072,7 @@ export function createUgcStore(options = {}) {
     return {
       deviceCode,
       userCode,
-      verificationUri: `/?device_code=${encodeURIComponent(userCode)}`,
+      verificationUri: `/?device_code=${encodeURIComponent(userCode)}` + (worldSlug ? `&world=${worldSlug}` : ''),
       expiresIn: DEVICE_CODE_TTL_SEC,
       interval: DEVICE_POLL_INTERVAL_SEC,
       scopes: resolvedScopes,
@@ -1639,37 +2083,66 @@ export function createUgcStore(options = {}) {
     };
   }
 
+  function pendingDeviceRequest({ userCode, deviceCode, ownerUserId, worldSlug }) {
+    const owner = state.users.get(ownerUserId);
+    if (!owner) throw new UgcError(404, 'USER_NOT_FOUND', 'Owner 用户不存在');
+    const code = typeof userCode === 'string' ? userCode.trim().toUpperCase() : '';
+    const dc = deviceCode || state.userCodeIndex.get(code);
+    const rec = dc ? state.deviceCodes.get(dc) : null;
+    if (!rec) throw new UgcError(404, 'DEVICE_CODE_NOT_FOUND', '配对码不存在');
+    if (userCode && code !== rec.userCode) {
+      throw new UgcError(422, 'DEVICE_CODE_MISMATCH', '可读配对码与设备请求不匹配');
+    }
+    if (nowMs() >= rec.expiresAt) {
+      throw new UgcError(410, 'DEVICE_CODE_EXPIRED', '配对码已过期，请重新发起');
+    }
+    if (rec.status !== 'pending') {
+      throw new UgcError(409, 'DEVICE_CODE_ALREADY_USED', '配对码已被处理');
+    }
+    const target = worldSlug === undefined ? rec.worldSlug ?? null : worldSlug;
+    if (rec.worldSlug && target !== rec.worldSlug) {
+      throw new UgcError(422, 'DEVICE_WORLD_MISMATCH', '目标世界与配对申请不符');
+    }
+    if (target !== null && !isValidSlug(target)) {
+      throw new UgcError(422, 'INVALID_WORLD_SLUG', '无效的世界标识');
+    }
+    const world = target === null ? null : assertWorldAccess(target, { kind: 'human', userId: owner.id });
+    return { owner, rec, world };
+  }
+
+  function previewDeviceCode({ userCode, ownerUserId, worldSlug }) {
+    if (!isValidSlug(worldSlug)) throw new UgcError(422, 'INVALID_WORLD_SLUG', '请指定目标世界');
+    limitCodeAttempt(previewAttempts, ownerUserId);
+    const { rec } = pendingDeviceRequest({ userCode, ownerUserId, worldSlug });
+    return { ok: true, agentName: rec.agentName, worldSlug, scopes: [...rec.scopes], expiresAt: rec.expiresAt };
+  }
+
   function approveDeviceCode({
     userCode,
     deviceCode,
     ownerUserId,
-    worldSlug = null,
+    worldSlug,
     scopes = null,
     agentId = null,
     agentName = null,
     agentNameI18n = undefined,
     persona = undefined,
     languages = undefined,
+    pairingConsent = undefined,
   }) {
-    const owner = state.users.get(ownerUserId);
-    if (!owner) throw new UgcError(404, 'USER_NOT_FOUND', 'Owner 用户不存在');
-    let dc = deviceCode;
-    if (!dc && userCode) dc = state.userCodeIndex.get(String(userCode).trim().toUpperCase());
-    const rec = dc ? state.deviceCodes.get(dc) : null;
-    if (!rec) throw new UgcError(404, 'DEVICE_CODE_NOT_FOUND', '配对码不存在');
-    if (userCode && String(userCode).trim().toUpperCase() !== rec.userCode) {
-      throw new UgcError(422, 'DEVICE_CODE_MISMATCH', '可读配对码与设备请求不匹配');
-    }
-    if (nowMs() >= rec.expiresAt) {
-      rec.status = 'expired';
-      state.deviceCodes.set(dc, rec);
-      throw new UgcError(410, 'DEVICE_CODE_EXPIRED', '配对码已过期，请重新发起');
-    }
-    if (rec.status !== 'pending') {
-      throw new UgcError(409, 'DEVICE_CODE_ALREADY_USED', '配对码已被处理');
+    const { owner, rec, world } = pendingDeviceRequest({ userCode, deviceCode, ownerUserId, worldSlug });
+    const signing = pairingConsent !== undefined;
+    if (signing) {
+      if (!world || worldSlug !== world.slug || typeof userCode !== 'string' || !userCode.trim()
+        || pairingConsent?.accepted !== true || pairingConsent.version !== DEFAULT_CONSENT_VERSION
+        || !DATA_LICENSE_TIERS.includes(world.dataLicenseTier) || pairingConsent.tier !== world.dataLicenseTier) {
+        throw new UgcError(422, 'INVALID_PAIRING_CONSENT', '请核对当前世界和作品许可后重新确认');
+      }
+      if (!Array.isArray(scopes) || scopes.length === 0) {
+        throw new UgcError(422, 'INVALID_DEVICE_SCOPES', '请明确选择授权范围');
+      }
     }
     const finalScopes = deviceScopes(scopes, rec.scopes);
-    if (worldSlug !== null) assertWorldAccess(worldSlug, { kind: 'human', userId: owner.id });
     if (finalScopes.some((scope) => !rec.scopes.includes(scope))) {
       throw new UgcError(422, 'INVALID_DEVICE_SCOPES', '授权范围超出设备申请');
     }
@@ -1702,43 +2175,55 @@ export function createUgcStore(options = {}) {
         badgeId: 'verified-agent',
         createdAt: nowIso(),
       };
-      state.agents.set(finalAgentId, agent);
     } else if (agent.ownerId !== owner.id) {
       throw new UgcError(403, 'AGENT_OWNER_MISMATCH', '目标 Agent 不属于当前 Owner');
     } else {
+      agent = { ...agent };
       if (typeof agentName === 'string' && agentName.trim()) agent.displayName = resolvedAgentName;
       if (agentNameI18n !== undefined || (localizedName && !agent.agentNameI18n)) agent.agentNameI18n = localizedName;
       if (persona !== undefined || (rec.persona && !agent.persona)) agent.persona = resolvedPersona;
       if (languages !== undefined || (resolvedLanguages.length && !agent.languages?.length)) {
         agent.languages = resolvedLanguages;
       }
-      state.agents.set(finalAgentId, agent);
     }
 
     const grantId = `grt_${randomToken(10)}`;
     const grant = {
       grantId,
       agentId: agent.id,
-      worldSlug,
+      worldSlug: world?.slug ?? null,
       ownerId: owner.id,
       authVer: 1,
       scopes: finalScopes,
       createdAt: nowIso(),
       revokedAt: null,
     };
+    // Keep all request, permission and ownership checks before the first write.
+    // Consent and approval share the same synchronous persistence batch.
+    if (signing) {
+      const strict = world.dataLicenseTier === 'private_strict';
+      const consent = recordConsent({
+        userId: owner.id, worldSlug: world.slug, consentVersion: pairingConsent.version,
+        commercialGameUse: world.mode === 'open' && !strict, commercialTrainable: !strict,
+        researchTrainable: !strict, thirdPartyAssetCleared: true, privateStrict: strict,
+      });
+      grant.consentRecordId = consent.consentRecordId;
+    }
+    state.agents.set(finalAgentId, agent);
     state.agentGrants.set(grantId, grant);
 
     rec.status = 'approved';
     rec.ownerUserId = owner.id;
     rec.grantId = grantId;
     rec.agentId = agent.id;
-    state.deviceCodes.set(dc, rec);
+    state.deviceCodes.set(rec.deviceCode, rec);
     schedulePersist();
 
     return {
       ok: true,
       status: 'approved',
       grantId,
+      ...(signing ? { consentRecordId: grant.consentRecordId } : {}),
       agentId: agent.id,
       agentName: agent.displayName,
       ...(agent.agentNameI18n ? { agentNameI18n: agent.agentNameI18n } : {}),
@@ -1848,7 +2333,23 @@ export function createUgcStore(options = {}) {
     }
     rec.consumedAt = nowIso();
     state.deviceCodes.set(deviceCode, rec);
+    exchangedGrants.add(grant.grantId);
     return issueAgentTokenPair(grant);
+  }
+
+  function deviceGrantStatus({ grantId, ownerUserId }) {
+    const grant = state.agentGrants.get(grantId);
+    if (!grant || grant.ownerId !== ownerUserId) {
+      throw new UgcError(404, 'GRANT_NOT_FOUND', '授权记录不存在');
+    }
+    if (grant.revokedAt) throw new UgcError(410, 'GRANT_REVOKED', '授权已撤销');
+    return {
+      ok: true,
+      connected: exchangedGrants.has(grantId),
+      agentId: grant.agentId,
+      agentName: state.agents.get(grant.agentId)?.displayName || grant.agentId,
+      worldSlug: grant.worldSlug ?? null,
+    };
   }
 
   function listActiveGrants(ownerUserId) {
@@ -2068,21 +2569,15 @@ export function createUgcStore(options = {}) {
     return out;
   }
 
-  let coastRelease;
-  function loadCoastRelease() {
-    if (coastRelease) return coastRelease;
+  const coastReleases = new Map();
+  function loadCoastRelease(release) {
+    if (coastReleases.has(release)) return coastReleases.get(release);
     try {
       // Never read the live world's render cache, sceneLoader or server snapshot.
-      const source = JSON.parse(fs.readFileSync(DEFAULT_POLITE_COAST_PATH, 'utf8'));
-      const isolated = createUgcStore({
-        sceneLoader: () => source, publicMode: true, selfServeWorlds: false, privateBetaLock: true,
-        betaAccessCodes: [], allowDemoLogin: false, secret: randomToken(32), cityMailEnv: {},
-        xOAuth: { clientId: '', clientSecret: '', apiBase: 'https://api.x.com', redirectUri: '' },
-      });
-      const read = file => JSON.parse(isolated.getPublicRenderEncoded(COAST.sourceWorldSlug, file).buffer);
-      const pack = buildCoastPackage(source, read, publicAssets());
-      const plan = planTemplate(pack);
-      return coastRelease = { pack, plan };
+      const pack = buildCoastReleasePackage(JSON.parse(fs.readFileSync(COAST_PATHS.get(release), 'utf8')), release);
+      const result = { pack, plan: planTemplate(pack) };
+      coastReleases.set(release, result);
+      return result;
     } catch (cause) {
       const error = new UgcError(503, 'WORLD_TEMPLATE_UNAVAILABLE', 'WORLD_TEMPLATE_UNAVAILABLE');
       error.cause = cause;
@@ -2091,16 +2586,19 @@ export function createUgcStore(options = {}) {
   }
 
   function getPublicWorldTemplate(id) {
-    if (isMoonTemplate(id)) return clone(loadMoonRelease(releaseById(id)).pack);
-    if (!selfServeWorlds || id !== COAST.id) {
+    const release = releaseById(id);
+    if (isMoonTemplate(id)) return clone(loadMoonRelease(release).pack);
+    if (!selfServeWorlds || !COAST_PATHS.has(release)) {
       throw new UgcError(404, 'WORLD_TEMPLATE_NOT_FOUND', 'WORLD_TEMPLATE_NOT_FOUND');
     }
-    return clone(loadCoastRelease().pack);
+    return clone(loadCoastRelease(release).pack);
   }
 
   function stageTemplate(world, { pack, plan }) {
     const { template, batches, lineage, spawn } = clone(plan);
     const { slug, ownerId } = world;
+    // Seats and machines are an open-world runtime. Like a private remix, a private copy keeps only the geometry.
+    if (world.mode !== 'open') privateTemplateBatches(batches, template);
     const actor = { ownerId, ownerName: state.users.get(ownerId).displayName };
     const principal = { kind: 'human', userId: ownerId };
     const ops = batches.flatMap(batch => batch.ops);
@@ -2117,7 +2615,8 @@ export function createUgcStore(options = {}) {
     // Each add-only batch is payload- and scope-checked in planTemplate. Validate
     // their cumulative footprint together before writing even the first node.
     if (world.mode !== 'open') preflight(world, ops, ownerId, { principal });
-    const accept = preflight({ ...world, mode: 'open' }, ops, ownerId, { principal, templateClaims });
+    // A pinned template is existing map content: public roads apply to later writes only.
+    const accept = preflight({ ...world, mode: 'open' }, ops, ownerId, { principal, templateClaims, template: true });
     world.template = template;
     world.spawn = spawn;
     const source = officialMap(world);
@@ -2154,9 +2653,9 @@ export function createUgcStore(options = {}) {
     };
   }
 
-  function moonManifest(slug, manifest, release=MOON_BAY) {
-    if(manifest.version!==release.version)throw new UgcError(422,'INVALID_WORLD_CLOCK','Invalid clock setting.',{field:'version'});
-    const clock = manifest.clock === undefined ? loadMoonRelease(release).pack.clock : manifest.clock;
+  function releaseManifest(slug, manifest, release) {
+    if (manifest.version !== release.version) throw new UgcError(422, 'INVALID_WORLD_CLOCK', 'Invalid clock setting.', { field: 'version' });
+    const clock = manifest.clock === undefined && isMoonTemplate(release.id) ? loadMoonRelease(release).pack.clock : manifest.clock;
     return { ...openManifest(slug, { ...manifest, version: 1, template: 'blank', clock }), version: release.version, template: release.id };
   }
 
@@ -2171,7 +2670,7 @@ export function createUgcStore(options = {}) {
     const world = { id: 'w_moon_bay', slug, name: nameI18n.en, nameI18n, ownerId: 'u_ameng',
       mode: 'open', dataLicenseTier: 'open_trainable', teamId: null, policyVersion: 1,
       publishedRev: 1, publishedAt: createdAt, totalPlots: 64, createdAt,
-      worldManifest: moonManifest(slug, { version: MOON_BAY.version }) };
+      worldManifest: releaseManifest(slug, { version: MOON_BAY.version }, MOON_BAY) };
     const install = stageTemplate(world, release);
     state.worlds.set(slug, world);
     ensureWorldVersions(slug);
@@ -2221,11 +2720,9 @@ export function createUgcStore(options = {}) {
       throw new UgcError(409, 'WORLD_ALREADY_EXISTS', `世界 ${finalSlug} 已存在`);
     }
 
-    const clockManifest = release === COAST ? { ...worldManifest, template: 'blank' } : worldManifest;
-    const manifest = isMoonTemplate(release?.id) ? moonManifest(finalSlug, worldManifest, release)
-      : clockManifest !== undefined || selfServe
-        ? openManifest(finalSlug,clockManifest === undefined ? {version:1,template:'blank'} : clockManifest) : null;
-    if (release === COAST) manifest.template = COAST.id;
+    const manifest = release ? releaseManifest(finalSlug, worldManifest, release)
+      : worldManifest !== undefined || selfServe
+        ? openManifest(finalSlug, worldManifest === undefined ? { version: 1, template: 'blank' } : worldManifest) : null;
     const finalTier = dataLicenseTier ?? data_license_tier ?? (mode === 'open' ? 'open_trainable' : 'private_process_telemetry');
     if (!DATA_LICENSE_TIERS.includes(finalTier) || (mode !== 'open' && finalTier === 'open_trainable')) {
       throw new UgcError(422, 'INVALID_DATA_LICENSE_TIER', `${mode} 空间不支持该 data_license_tier`);
@@ -2270,7 +2767,7 @@ export function createUgcStore(options = {}) {
     };
     const names = sanitizePublicI18nMap(nameI18n,64);
     if (names) world.nameI18n = names;
-    const install = release && stageTemplate(world, release === COAST ? loadCoastRelease() : loadMoonRelease(release));
+    const install = release && stageTemplate(world, isMoonTemplate(release.id) ? loadMoonRelease(release) : loadCoastRelease(release));
     state.worlds.set(finalSlug, world);
     reputation.activeDay(finalSlug,ownerUserId);
     if (selfServe && mode === 'open') {
@@ -2677,7 +3174,11 @@ export function createUgcStore(options = {}) {
     if (id !== null) {
       const asset = assets.find((item) => item.id === id);
       if (!asset) throw new UgcError(404, 'ASSET_NOT_FOUND', 'Asset not found');
-      return { ok: true, asset: { ...project(asset), src: asset.src, author: asset.author, size: asset.size } };
+      const catalog = bundledCatalog(assets);
+      const budget = catalog.index.get(id) === asset && catalog.verifiedErrors.get(asset)?.length === 0
+        ? resolveAssetBudget(asset) : null;
+      return { ok: true, asset: { ...project(asset), src: asset.src, author: asset.author, size: asset.size,
+        ...(budget && { min: asset.min, max: asset.max, budget }) } };
     }
     const query = q.trim().toLowerCase();
     const records = assets.filter((asset) => (!category || asset.cat === category)
@@ -3915,6 +4416,7 @@ export function createUgcStore(options = {}) {
     const snapshotNodesBefore = new Map();
     const snapshotWorksBefore = new Map();
     const remixPolicies = new Map();
+    const homeDisplayPolicies = new Map();
     const touchedChunks = new Set();
     const touchedNodeIds = [];
     const inverseOps = [];
@@ -3941,6 +4443,17 @@ export function createUgcStore(options = {}) {
           throw new UgcError(422, 'INVALID_REMIX_POLICY', 'Provide a single boolean allowRemix value per work');
         }
         remixPolicies.set(workKey, meta.allowRemix);
+      }
+      // Home-model permission is separate from remix: only the work's owner sets it, one value per work.
+      if (meta?.allowHomeDisplay !== undefined && !authorizedRevert) {
+        if (work && work.ownerId !== ownerId) {
+          throw new UgcError(403, 'HOME_DISPLAY_POLICY_FORBIDDEN', 'Only the original owner may change the home display permission');
+        }
+        if (!workId || typeof meta.allowHomeDisplay !== 'boolean'
+          || (homeDisplayPolicies.has(workKey) && homeDisplayPolicies.get(workKey) !== meta.allowHomeDisplay)) {
+          throw new UgcError(422, 'INVALID_HOME_DISPLAY_POLICY', 'Provide a single boolean allowHomeDisplay value per work');
+        }
+        homeDisplayPolicies.set(workKey, meta.allowHomeDisplay);
       }
       // Compensations are also ordinary writes for subject and parent ownership.
       {
@@ -4114,6 +4627,7 @@ export function createUgcStore(options = {}) {
       work.blueprintRev = previous ? (previous.blueprintRev ?? 1) + 1 : 1;
       work.updatedAt = ts;
       if (remixPolicies.has(key)) work.allowRemix = remixPolicies.get(key);
+      if (homeDisplayPolicies.has(key)) work.allowHomeDisplay = homeDisplayPolicies.get(key);
       work.nodeIds = work.nodeIds.filter((id) => state.nodes.get(`${worldSlug}:${id}`)?.meta?.workId === work.id);
       state.works.set(key, work);
       for (const id of work.nodeIds) {
@@ -4630,6 +5144,7 @@ export function createUgcStore(options = {}) {
       workId: work.id,
       subjectRev: work.blueprintRev ?? 1,
       allowRemix: work.allowRemix === true,
+      ...(work.allowHomeDisplay === true && { allowHomeDisplay: true }),
       ...(validCell(work.parcelId) ? { parcelId: work.parcelId } : {}),
       ...(templateSource ? { lineage: clone(lineage) } : publicLineage ? { lineage: { sourceWorldSlug: lineage.sourceWorldSlug,
         sourceWorkId: lineage.sourceWorkId, sourceRev: lineage.sourceRev,
@@ -4891,6 +5406,8 @@ export function createUgcStore(options = {}) {
           if (node.meta.grips) meta.grips = node.meta.grips;
           if (node.meta.slots) meta.slots = node.meta.slots;
         }
+        const homes = housing.declared(slug, node);
+        if (homes) meta.housing = homes;
         if (machines.active(slug, node)) {
           meta.interactive = true;
           meta.machineHash = state.machineBlueprints.get(slug + ':' + node.id);
@@ -5365,7 +5882,7 @@ ${pierExample}
   4. \`night_emissive\`（\`intensity: 0..4\`）
   5. \`checkpoint_collect\`（\`group\`, \`order\`, \`label?\`）
   6. \`jump_pad\`（\`boostY: 4..18\`, \`boostForward: 0..24\`, \`radius: 1.5..8\`）
-  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, radius, minSpeed, lift, turn, note, hold\`
+  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, relay, level, drop, scaleByLevel, radius, minSpeed, lift, turn, note, hold\`
 
 ## 4. 16m×16m 地块建造预算硬规格
 - **单标准地块（\`16m×16m\` Parcel）**：节点 ≤ \`96\`、可见 LOD1 ≤ \`25,000\` 三角面、估算 DrawCalls ≤ \`20\`、局部动态灯 ≤ \`1\`（禁实时阴影 \`castShadow: false\`）、微交互触发器 ≤ \`8\`
@@ -5496,7 +6013,7 @@ ${pierExample}
   4. \`night_emissive\`（\`intensity: 0..4\`）
   5. \`checkpoint_collect\`（\`group\`, \`order\`, \`label?\`）
   6. \`jump_pad\`（\`boostY: 4..18\`, \`boostForward: 0..24\`, \`radius: 1.5..8\`）
-  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, radius, minSpeed, lift, turn, note, hold\`
+  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, relay, level, drop, scaleByLevel, radius, minSpeed, lift, turn, note, hold\`
 
 ## 4. 16m×16m 区画ビルド予算の厳格仕様
 - **標準 1 区画（\`16m×16m\` Parcel）**：ノード ≤ \`96\`、可視 LOD1 ≤ \`25,000\` 三角形、推定 DrawCalls ≤ \`20\`、局所動的ライト ≤ \`1\`（リアルタイム影 \`castShadow: false\` 必須）、マイクロインタラクション ≤ \`8\`
@@ -5627,7 +6144,7 @@ Everything in the world is declarative JSON. **Arbitrary external JS / WASM and 
   4. \`night_emissive\` (\`intensity: 0..4\`)
   5. \`checkpoint_collect\` (\`group\`, \`order\`, \`label?\`)
   6. \`jump_pad\` (\`boostY: 4..18\`, \`boostForward: 0..24\`, \`radius: 1.5..8\`)
-  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, radius, minSpeed, lift, turn, note, hold\`
+  7. \`reaction\` → [creator-guide.md](${safeOrigin}/creator-guide.md) · \`actor, when, emit, listen, relay, level, drop, scaleByLevel, radius, minSpeed, lift, turn, note, hold\`
 
 ## 4. 16m×16m Plot Build Budget Hard Spec
 - **Standard Parcel (\`16m×16m\`)**: nodes ≤ \`96\`, visible LOD1 triangles ≤ \`25,000\`, estimated DrawCalls ≤ \`20\`, local dynamic lights ≤ \`1\` (\`castShadow: false\` required), micro-interaction triggers ≤ \`8\`
@@ -5754,10 +6271,29 @@ ${shareable ? `
     if (['full', 'bootstrap', 'primitives'].includes(section)) {
       markdown += `- [${HAVEN_CAPABILITIES.format} · box.params.haven](${safeOrigin}${HAVEN_CAPABILITIES.guide})\n`;
     }
+    if (['full', 'primitives'].includes(section) && world.mode === 'open') {
+      const m = ROAD_CLEARANCE.clearanceM;
+      markdown += '- ' + {
+        en: `Keep asphalt roads clear: a new or changed node whose footprint overlaps a path with style "asphalt" is refused with 422 ROAD_CLEARANCE (details.nodeId, details.roadId). Overhead parts at least ${m} m above a fixed road may cross it. Checked only by server preflight and commit; offline preflight cannot see roads. Rules: capabilities.roads.`,
+        'zh-CN': `马路要留空：新增或改动的节点占地压到 style 为 "asphalt" 的 path，会被 422 ROAD_CLEARANCE 拒绝（details.nodeId、details.roadId）。固定高度路面上方 ${m} 米以上的悬空部分可以跨路。只在服务端预检与提交时判定，离线预检看不到路。规则见 capabilities.roads。`,
+        ja: `アスファルト道路は空けてください：新規・変更ノードの占有範囲が style "asphalt" の path に重なると 422 ROAD_CLEARANCE で拒否されます（details.nodeId、details.roadId）。固定高さの路面から ${m} m 以上の高さの部分は道路をまたげます。判定はサーバーの事前検証とコミット時のみで、オフライン事前検証は道路を見られません。規則は capabilities.roads。`,
+      }[resolvedLang] + '\n';
+    }
     if (section === 'full' && world.mode === 'open') {
       const prefix = `${safeOrigin}/api/v4/worlds/${world.slug}`;
       const v5 = `${safeOrigin}/api/v4/gai/v5/worlds/${world.slug}`;
       markdown += `\n- GET ${v5}/clock · GET ${v5}/life?nodeId={nodeId} · POST ${v5}/act\n- device-login --life → life.act · life --node {nodeId} · life-act --input <json>\n`;
+      const seats = {
+        en: 'Seats for visitors (no login)', 'zh-CN': '游客找座位（无需登录）', ja: '来訪者の座席探し（ログイン不要）',
+      }[resolvedLang];
+      markdown += `- ${seats}: GET ${safeOrigin}/api/v4/public/world/${world.slug}/head.json → renderIndexUrl → chunks[].hash → block-{hash}.json · items[i][9].grips = static sit|lie|lean grips, no occupancy · GET ${v5}/life?chunkId={chunkId} → used/cap · world.grip / world.release: human session or Agent life.act · publish grips: scene:commit + mod.publish\n`;
+      markdown += `- homes: capabilities.homes · items[i][9].housing = a building with private rooms · GET ${v5}/showcase?nodeId={nodeId} (public lobby showcase) · GET ${v5}/home and home.* via POST ${v5}/act: human session only in v1 (Agent → 403 HUMAN_SESSION_REQUIRED) · declare meta.housing / set allowHomeDisplay on your own work: scene:commit · rooms are private_strict, never in public data · spec: GAI v5 §3.2.4\n`;
+      if (selfServeWorlds) {
+        const seated = WORLD_TEMPLATES.filter(t => t.staticGrips).map(t => t.id).join(', ');
+        const machined = WORLD_TEMPLATES.filter(t => t.staticMachines).map(t => t.id).join(', ');
+        markdown += `- worldTemplates: GET ${safeOrigin}/api/v4/public/features → worldTemplates[] · pick by id + version, verify sha256 = SHA-256(canonicalJson(GET url)), not sourceRev · ${seated} (staticGrips) copy only these public seats, never holders, slots or rights · ${COAST_V5.id}…polite-coast@1 copy no grips and stay unchanged · create: verified human session\n`;
+        markdown += `- ${machined} (staticMachines) also copy each standard meta.machine its public render marks interactive, same machineHash · open copy: new instance from initial state, own world only · private copy: geometry only · package scope states this\n`;
+      }
       markdown += `\n- GET ${prefix}/discovery\n- GET ${prefix}/works/{workId}/reception\n- GET ${prefix}/reputation (owner session · milestones)\n`;
     }
     const buffer = Buffer.from(markdown, 'utf8');
@@ -5816,11 +6352,28 @@ ${shareable ? `
     revokeHumanSession,
     publicFeatures,
     hasBetaCode,
+    loginInviteRequired: Boolean(loginInviteRequired),
+    verifySeedInvite,
+    seedLoginSource,
+    consumeSeedTicket,
+    assertEmailLoginAllowed,
+    bindEmailInvite,
+    takeEmailInvite,
+    createSeedInvites,
+    listSeedInvites,
+    revokeSeedInvite,
+    checkAdminSecret,
+    seedApplications,
+    limitSeedApplication(ip, realIp) {
+      limitCodeAttempt(applicationAttempts, seedClientIp(ip, realIp), 6);
+    },
     joinWaitlist,
     bindXAccount,
     setVerifiedArchitect,
     createDeviceCode,
+    previewDeviceCode,
     approveDeviceCode,
+    deviceGrantStatus,
     exchangeDeviceToken,
     listActiveGrants,
     revokeGrant,
@@ -5860,10 +6413,16 @@ ${shareable ? `
     approveWorkComment,
     // GAI v4 状态、提交与回滚
     getMachineMenuEncoded: machines.read,
+    readHome: housing.readHome,
+    readShowcase: housing.readShowcase,
+    readHomeStats: housing.readStats,
+    actHome: housing.act,
+    homeCapabilities: housing.capabilities,
     readLife: life.read,
     dismissLifeReturn: life.dismissReturn,
     actLife: life.act,
-    interactMachine: machines.act,
+    interactMachine,
+    updateNearby: nearby.update,
     readSignals: signals.read,
     // Capture the current WAL batch. Waiting for unrelated future requests would
     // starve action responses under sustained concurrent traffic.
@@ -5907,5 +6466,6 @@ ${shareable ? `
     getWorldSkillMarkdownEncoded,
     getWorldLicenseTier,
     getWorldTelemetryContext,
+    hasWorld: (slug) => state.worlds.has(slug),
   };
 }

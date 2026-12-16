@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { root, desk, ensureDirs, stateDir, scenesDir, atomicWrite, isSceneId } from './lib/common.mjs';
 import { getScene, listHistory, readSceneRev, rollbackScene, submitOps, undo, redo } from './lib/store.mjs';
@@ -74,7 +74,47 @@ function safeFile(requestPath, publicMode, hasDist) {
   if (pathname === '/blender-assembly-example.py') return 'tools/blender-assembly-example.py';
   if (pathname === '/wishdesk-pack.mjs') return 'tools/wishdesk-pack.mjs';
   if (pathname === '/star-tide.mjs') return 'tools/star-tide.mjs';
-  if (pathname === '/' || pathname === '/art-desk/' || pathname === '/art-desk/index.html') {
+  if (['/apply', '/apply/', '/art-desk/apply.html'].includes(pathname)) {
+    return publicMode && hasDist ? 'dist/apply.html' : 'apply.html';
+  }
+  if (pathname === '/worlds' || pathname === '/worlds/') return 'dist/worlds.html';
+  if (pathname === '/games' || pathname === '/games/') return 'dist/games.html';
+  if (pathname === '/publish' || pathname === '/publish/') return 'dist/publish.html';
+  if (pathname === '/worlds/nice-city' || pathname === '/worlds/nice-city/'
+      || pathname === '/worlds/polite-coast' || pathname === '/worlds/polite-coast/') {
+    return publicMode && hasDist ? 'dist/index.html' : 'index.html';
+  }
+  if (pathname === '/worlds/moon-bay' || pathname === '/worlds/moon-bay/') {
+    return publicMode && hasDist ? 'dist/index-moon-bay.html' : 'index.html';
+  }
+  if (pathname === '/worlds/cloud-and-mortals' || pathname === '/worlds/cloud-and-mortals/') {
+    return 'dist/world-cloud-and-mortals.html';
+  }
+  if (pathname === '/worlds/shanhaijing' || pathname === '/worlds/shanhaijing/') {
+    return 'dist/world-shanhaijing.html';
+  }
+  if (pathname === '/worlds/perfume-mask' || pathname === '/worlds/perfume-mask/') {
+    return 'dist/world-perfume-mask.html';
+  }
+  if (pathname === '/about' || pathname === '/about/' || pathname === '/en/about' || pathname === '/en/about/') {
+    return 'dist/about.html';
+  }
+  if (pathname === '/zh/about' || pathname === '/zh/about/') return 'dist/zh-about.html';
+  if (pathname === '/moon-bay' || pathname === '/moon-bay/' || pathname === '/en/moon-bay' || pathname === '/en/moon-bay/') {
+    return 'dist/moon-bay.html';
+  }
+  if (pathname === '/zh/moon-bay' || pathname === '/zh/moon-bay/') return 'dist/zh-moon-bay.html';
+  if (pathname === '/agents' || pathname === '/agents/' || pathname === '/bring-your-agent' || pathname === '/bring-your-agent/') {
+    return 'dist/agents.html';
+  }
+  if (pathname === '/llms.txt') return 'dist/llms.txt';
+  if (pathname === '/robots.txt') return 'dist/robots.txt';
+  if (pathname === '/sitemap.xml') return 'dist/sitemap.xml';
+  if (pathname === '/a9e4c71d2f804b6ea135d892c4f67b0e.txt') return 'dist/a9e4c71d2f804b6ea135d892c4f67b0e.txt';
+  if (pathname === '/') {
+    return publicMode && hasDist ? 'dist/portal.html' : 'index.html';
+  }
+  if (pathname === '/art-desk/' || pathname === '/art-desk/index.html') {
     return publicMode && hasDist ? 'dist/index.html' : 'index.html';
   }
   if (!pathname.startsWith('/art-desk/') || /[\\:%\x00-\x1f\x7f]/.test(pathname)) return null;
@@ -83,7 +123,7 @@ function safeFile(requestPath, publicMode, hasDist) {
   if (segments.some((segment) => !segment || /^[. ]|[. ]$|^mama-|^(?:docs|deploy|pipelines|server|skills|tools|plans|polyfork|teardown-vault)$/i.test(segment)
     || /\.(?:map|md)$/i.test(segment))) return null;
   const allowed = relative === 'desk.css'
-    || /^dist\/.+\.(?:js|css|html|svg|png)$/i.test(relative)
+    || /^dist\/.+\.(?:js|css|html|svg|png|webp)$/i.test(relative)
     || ((!publicMode || !hasDist) && relative.startsWith('src/'))
     || /^vendor\/.+\.(?:js|mjs|css|wasm)$/i.test(relative)
     || relative === 'assets/catalog.json'
@@ -94,8 +134,25 @@ function safeFile(requestPath, publicMode, hasDist) {
   return allowed ? relative : null;
 }
 
+// Public bundles carry a content hash in their name (see tools/build-public-web.mjs), so they never change.
+const HASHED_BUNDLE = /^dist\/(?:desk|app|apply)\.[0-9a-f]{16}\.(?:js|css)$/;
+const STATIC_TAG_LIMIT = 4096;
+const staticCacheControl = (relative) => HASHED_BUNDLE.test(relative) ? 'public, max-age=31536000, immutable' : 'no-cache';
+
+// If-None-Match uses weak comparison; proxies that compress (nginx gzip) weaken strong tags.
+function etagMatches(header, etag) {
+  if (typeof header !== 'string' || !header) return false;
+  const opaque = etag.replace(/^W\//, '');
+  return header.split(',').some((candidate) => {
+    const tag = candidate.trim();
+    return tag === '*' || tag.replace(/^W\//, '') === opaque;
+  });
+}
+
 const mime = (file) => ({
   '.md': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
   '.py': 'text/plain; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -103,6 +160,7 @@ const mime = (file) => ({
   '.json': 'application/json; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm',
   '.ogg': 'audio/ogg',
@@ -117,6 +175,8 @@ export async function createServer(options = {}) {
   const auth = publicMode ? null : createAuthService(options);
   const staticRoot = await fs.realpath(desk);
   const distIndex = path.join(staticRoot, 'dist', 'index.html');
+  // ETags are content hashes, recomputed only when a file's size, mtime or inode changes.
+  const staticTags = new Map();
   const vaultSink = options.vaultSink || createVaultSink({
     dir: process.env.UGC_VAULT_DIR || path.join(stateDir, 'private-vault'),
   });
@@ -456,11 +516,84 @@ export async function createServer(options = {}) {
     return send(response, 200, result);
   }
 
+  const AI_BOT_RULES = [
+    ['OAI-SearchBot', /OAI-SearchBot/i],
+    ['ChatGPT-User', /ChatGPT-User/i],
+    ['GPTBot', /GPTBot/i],
+    ['PerplexityBot', /PerplexityBot/i],
+    ['ClaudeBot', /ClaudeBot|anthropic-ai/i],
+    ['Googlebot', /Googlebot/i],
+    ['Bingbot', /Bingbot/i],
+    ['Bytespider', /Bytespider/i],
+    ['Applebot', /Applebot/i],
+    ['CCBot', /CCBot/i],
+    ['cohere-ai', /cohere-ai/i],
+    ['Meta-ExternalAgent', /Meta-ExternalAgent/i],
+  ];
+  const GEO_CRAWL_PATHS = new Set([
+    '/', '/llms.txt', '/robots.txt', '/sitemap.xml', '/skill.md',
+    '/worlds', '/games', '/publish', '/about', '/zh/about', '/en/about', '/agents', '/apply',
+    '/worlds/moon-bay', '/worlds/nice-city', '/worlds/polite-coast', '/worlds/moon-bay/skill.md',
+    '/worlds/cloud-and-mortals', '/worlds/shanhaijing', '/worlds/perfume-mask',
+  ]);
+  const botCrawlDir = process.env.UGC_VAULT_DIR || path.join(stateDir, 'private-vault');
+  const botCrawlFile = path.join(botCrawlDir, 'geo_bot_crawls.jsonl');
+  const botWindowSeen = new Map();
+  let botWindowStart = 0;
+  let botWindowCount = 0;
+  function detectCrawlBot(ua) {
+    if (!ua) return '';
+    for (const [name, re] of AI_BOT_RULES) if (re.test(ua)) return name;
+    return '';
+  }
+  function recordGeoBotCrawl(entry) {
+    const now = Date.now();
+    if (now - botWindowStart >= 60_000) {
+      botWindowStart = now;
+      botWindowCount = 0;
+      botWindowSeen.clear();
+    }
+    if (botWindowCount >= 60) return;
+    const dedupKey = `${entry.bot_name}::${entry.crawl_path}::${entry.status_code}`;
+    if (botWindowSeen.has(dedupKey)) return;
+    botWindowSeen.set(dedupKey, now);
+    botWindowCount++;
+    if (typeof options.botCrawlSink === 'function') {
+      try { options.botCrawlSink(entry); } catch {}
+      return;
+    }
+    fs.mkdir(botCrawlDir, { recursive: true })
+      .then(() => fs.appendFile(botCrawlFile, JSON.stringify(entry) + '\n', 'utf8'))
+      .catch(() => {});
+  }
+
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('X-Frame-Options', 'SAMEORIGIN');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(), payment=()');
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      const ua = String(request.headers['user-agent'] || '');
+      const botName = detectCrawlBot(ua);
+      if (botName) {
+        const rawUrl = String(request.url || '/');
+        const q = rawUrl.indexOf('?');
+        const crawlPath = (q >= 0 ? rawUrl.slice(0, q) : rawUrl).replace(/\/+$/, '') || '/';
+        if (GEO_CRAWL_PATHS.has(crawlPath)) {
+          response.on('finish', () => {
+            recordGeoBotCrawl({
+              event_type: 'bot_crawl',
+              data_license_tier: 'public_analytics',
+              bot_name: botName,
+              crawl_path: crawlPath,
+              status_code: response.statusCode,
+              method: request.method,
+              receivedAt: new Date().toISOString(),
+            });
+          });
+        }
+      }
+    }
     try {
       const url = new URL(request.url, 'http://127.0.0.1');
       if (url.pathname === '/_agl_ugc_origin_check') {
@@ -753,27 +886,80 @@ export async function createServer(options = {}) {
       if (request.method === 'GET' || request.method === 'HEAD') {
         const hasDist = publicMode && (await fs.stat(distIndex).catch(() => null))?.isFile();
         const rawPath = request.url.split('?', 1)[0];
-        const relative = safeFile(rawPath, publicMode, hasDist);
+        // Smooth legacy compatibility on /:
+        // 1) /?world=<slug>&... -> 302 /worlds/<slug>?...
+        // 2) /?device_code=... | ?scene=... | ?x_login=... | ?open_wardrobe=... -> serve Nice City runtime directly
+        const PUBLIC_WORLD_REDIRECTS = {
+          'polite-coast': '/worlds/nice-city',
+          'nice-city': '/worlds/nice-city',
+          'moon-bay': '/worlds/moon-bay',
+          'cloud-and-mortals': '/worlds/cloud-and-mortals',
+          shanhaijing: '/worlds/shanhaijing',
+          'perfume-mask': '/worlds/perfume-mask',
+        };
+        let relative = safeFile(rawPath, publicMode, hasDist);
+        if (rawPath === '/') {
+          const qs = url.searchParams;
+          const legacyWorld = qs.get('world');
+          if (legacyWorld && Object.hasOwn(PUBLIC_WORLD_REDIRECTS, legacyWorld)) {
+            const nextQs = new URLSearchParams(qs);
+            nextQs.delete('world');
+            const suffix = nextQs.toString();
+            response.writeHead(302, {
+              location: `${PUBLIC_WORLD_REDIRECTS[legacyWorld]}${suffix ? `?${suffix}` : ''}`,
+              'cache-control': 'no-store',
+            });
+            return response.end();
+          }
+          if (legacyWorld || qs.has('device_code') || qs.has('scene') || qs.has('x_login') || qs.has('open_wardrobe')) {
+            relative = publicMode && hasDist ? 'dist/index.html' : 'index.html';
+          }
+        }
         if (!relative) return send(response, 404, { error: '未找到' });
         const file = path.join(staticRoot, relative);
-        let data;
+        let actual, info;
         try {
-          const actual = await fs.realpath(file);
-          if (path.relative(file, actual) || !(await fs.stat(actual)).isFile()) {
+          actual = await fs.realpath(file);
+          info = await fs.stat(actual);
+          if (path.relative(file, actual) || !info.isFile()) {
             return send(response, 404, { error: '未找到' });
           }
+        } catch {
+          return send(response, 404, { error: '未找到' });
+        }
+        const rootEntry = (rawPath === '/' || rawPath.startsWith('/worlds/')) && relative === 'index.html';
+        const tagKey = `${rootEntry ? 'root' : 'file'}:${actual}`;
+        const signature = `${info.size}:${info.mtimeMs}:${info.ino}`;
+        const cacheControl = staticCacheControl(relative);
+        let tag = staticTags.get(tagKey);
+        if (tag?.signature === signature && etagMatches(request.headers['if-none-match'], tag.etag)) {
+          response.writeHead(304, { etag: tag.etag, 'cache-control': cacheControl });
+          return response.end();
+        }
+        let data;
+        try {
           data = await fs.readFile(actual);
         } catch {
           return send(response, 404, { error: '未找到' });
         }
-        if (rawPath === '/' && relative === 'index.html') {
+        if (rootEntry) {
           data = data.toString('utf8').replace('<head>', '<head><base href="/art-desk/">');
         }
         if (relative === 'worlds/moon-bay/recipe.mjs') {
           // Serve all three portable modules as siblings for agents downloading the public recipe.
           data = data.toString('utf8').replaceAll('../../tools/', './');
         }
-        const headers = { 'content-type': mime(file), 'cache-control': 'no-cache' };
+        if (tag?.signature !== signature) {
+          tag = { signature, etag: `"${createHash('sha256').update(data).digest('base64url').slice(0, 32)}"` };
+          staticTags.delete(tagKey);
+          if (staticTags.size >= STATIC_TAG_LIMIT) staticTags.delete(staticTags.keys().next().value);
+          staticTags.set(tagKey, tag);
+        }
+        if (etagMatches(request.headers['if-none-match'], tag.etag)) {
+          response.writeHead(304, { etag: tag.etag, 'cache-control': cacheControl });
+          return response.end();
+        }
+        const headers = { 'content-type': mime(file), 'cache-control': cacheControl, etag: tag.etag };
         response.writeHead(200, headers);
         return response.end(request.method === 'HEAD' ? undefined : data);
       }

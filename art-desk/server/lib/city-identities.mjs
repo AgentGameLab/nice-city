@@ -1,5 +1,5 @@
 // A contact is private. Never project it onto a world, a public user, an Agent grant or an SSE event.
-import { createCityMail } from './city-mail.mjs';
+import { createCityMail, mailbox } from './city-mail.mjs';
 import { createCityAlerts } from './city-alerts.mjs';
 import { isIP } from 'node:net';
 import { createCityX } from './city-x.mjs';
@@ -110,11 +110,16 @@ export function createCityIdentities({ state, options, xOptions, schedulePersist
     if (purpose === 'login') {
       if (existing) {
         if (existing.agentId || !state.users.has(existing.userId)) conflict();
-        return state.users.get(existing.userId);
+        const user = state.users.get(existing.userId);
+        // Seed invite gate: an account that was never activated redeems an invite before its session.
+        const stamp = args.admit?.(user);
+        if (stamp) state.users.set(user.id, Object.assign(user, stamp));
+        return user;
       }
+      const stamp = args.admit?.(null);
       // Never derive a public identifier or display name from an address.
       const user = { id:'mail:'+randomToken(16), provider:'email', displayName:'Creator '+randomToken(4),
-        verifiedArchitect:false, createdAt:new Date(nowMs()).toISOString() };
+        verifiedArchitect:false, createdAt:new Date(nowMs()).toISOString(), ...stamp };
       state.users.set(user.id,user);
       save({...get(user.id), email});
       return user;
@@ -124,6 +129,11 @@ export function createCityIdentities({ state, options, xOptions, schedulePersist
     if (row.email && row.email !== email) conflict();
     save({...row,email});
     return null;
+  }
+  // Login owner for a mailbox, used only server-side by the seed invite gate. Never returned to clients.
+  function emailOwner(raw) {
+    const row = rows.get(byEmail.get(mailbox(raw)));
+    return row && !row.agentId ? state.users.get(row.userId) ?? null : null;
   }
   function xOwner(xId) {
     // Accounts created before the contact table used the numeric X id as their immutable subject.
@@ -237,7 +247,7 @@ export function createCityIdentities({ state, options, xOptions, schedulePersist
   }
 
   const alerts = createCityAlerts({state,nowMs,schedulePersist,mail,publicOrigin,get,active,hasLiveWorkNodes});
-  return {publicOrigin,requestEmail,verifyEmail,target,generation,xOwner,bindX,view,notify,unlink,logout,revokeAgent,
+  return {publicOrigin,requestEmail,verifyEmail,emailOwner,target,generation,xOwner,bindX,view,notify,unlink,logout,revokeAgent,
     alerts,interaction:alerts.interaction,milestone:alerts.milestone,publish,unsubscribe,
     mentions:(userId,agentId)=>x.mentions(target(userId,agentId)),
     providers:{...(mail.enabled && {emailLogin:true}),...(x.enabled && {xSocial:true})}};

@@ -87,6 +87,13 @@ export function createLifeRuntime({state, worldChunkNodes, assertWorldAccess, ca
     const r = rowFor(slug,node.id);
     return !!r && !r.pin && r.workId === node.meta.workId && !disabled.has(r.hash);
   }
+  // A bundled static seat may opt into the public write gate. Never create
+  // custody, slot rights or a portable inventory during city initialization.
+  function seedSeat(node) {
+    const {grips, slots} = node.meta || {};
+    return slots == null && Array.isArray(grips) && grips.length > 0 &&
+      grips.every(g => ['sit','lie','lean'].includes(g?.pose)) && !disabled.has(canonicalHash(node));
+  }
   function visible(r) {
     if (!r || disabled.has(r.hash)) return false;
     if (r.pin) return state.lifePins.has(r.pin) && !disabled.has(r.pin);
@@ -669,5 +676,17 @@ export function createLifeRuntime({state, worldChunkNodes, assertWorldAccess, ca
     commitCharge(receiptKey,{hash,response,expires:now+ACTION_LIMITS.receiptTtlMs});
     return structuredClone(response);
   }
-  return {preflight,registered,read,act,dismissReturn};
+  // Read-only anchor for nearby presence: only this account's own human seat
+  // (never an Agent grant) on a declared grip, with a live lease and current version.
+  function seatAnchor(slug,uid,nodeId,gripId,now) {
+    if (state.worlds.get(slug)?.mode!=='open' || !uid) return null;
+    const r=rowFor(slug,nodeId);
+    if (!visible(r) || r.portable) return null;
+    const grip=r.grips?.find(g=>g.id===gripId);
+    const a=JSON.stringify([uid,null]);
+    const s=grip && r.seats.find(x=>x.id===grip.id && x.actor===a && x.uid===uid && !x.grant);
+    if (!s || !validSeat(s,slug,now)) return null;
+    return {nodeId:r.nodeId,gripId:grip.id,pose:grip.pose,generation:generation(r)};
+  }
+  return {preflight,registered,seedSeat,read,act,dismissReturn,seatAnchor};
 }

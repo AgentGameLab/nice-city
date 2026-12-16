@@ -667,9 +667,34 @@ export function createInspector({
   }
 
   // ---------- Main Render ----------
+  // 面板收起时不建表单 DOM，只同步一句话工单要用的参数表；面板一打开（hidden 摘掉）立刻补建
+  const panel = $('tune');
+  let stale = false;
+  if (panel) {
+    new MutationObserver(() => {
+      if (stale && !panel.hidden) render();
+    }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+  }
+
+  async function syncWishSchema(version) {
+    const current = getCurrent();
+    const selected = getSelected();
+    const node = current && selected && current.nodes.find((n) => n.id === selected);
+    if (!node) return;
+    const mod = await loadKind(node.kind, runtime.kindVersions.get(node.kind) || 0);
+    if (version !== inspectorVersion || getSelected() !== node.id) return;
+    onWishSchema?.({ id: node.id, params: mod.PARAMS });
+  }
+
   async function render() {
     const version = ++inspectorVersion;
     const body = $('ins-body');
+    if (panel?.hidden) {
+      stale = true;
+      body.replaceChildren();
+      return syncWishSchema(version);
+    }
+    stale = false;
     const current = getCurrent();
     const selected = getSelected();
     const selectedPart = getSelectedPart();

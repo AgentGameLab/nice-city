@@ -23,7 +23,7 @@
 
 公开世界时钟与创建参数按 [v5 W1](gai-v5-mod-world-spec.md) 执行。自助建城由独立配置 UGC_SELF_SERVE_WORLDS=1 启用，默认不改变内测锁，不对 Agent 或演示身份开放。GET /public/features 增加布尔 selfServeWorlds，开启时同时提供 openConsent.version 及 openConsent.labels（en、zh-CN、ja 的人类确认文本）。POST /worlds 可选 worldManifest={version:1,template:"blank",clock?}，自助模式每个经核验的主人限一城，默认私密，公开需显式人类确认与授权版本。禁止自助公开既有私有库、团队空间或未获许可的模板。
 
-W6 开启自助建城时，`GET /api/v4/public/features` 与 v5 capabilities 提供 `worldTemplates`。默认 `blank`，另一选项是固定公开发行版 `polite-coast@1`。通过 `GET /api/v4/public/templates/polite-coast@1.json` 导出，格式、校验及工具见 [v5 W6](gai-v5-mod-world-spec.md)。`POST /api/v4/worlds` 提交 `{selfServe:true,worldManifest:{version:1,template:"polite-coast@1",clock?},...}`，不接收包、源地址、任意版本或线上世界快照。非自助路径拒绝 403 WORLD_TEMPLATE_DENIED，未开放或未核验拒绝 403 VERIFIED_OWNER_REQUIRED，发行版缺失或校验失败返回 503 WORLD_TEMPLATE_UNAVAILABLE，未知或停用的导出路径返回 404 WORLD_TEMPLATE_NOT_FOUND。失败不创建世界、不消耗名额。创建、列表、世界详情和公开 head 仅对非空模板附加 `template:{id,version,sha256,sourceWorldSlug,sourceRev,camera:{pos,target,fov}}`。
+W6 开启自助建城时，`GET /api/v4/public/features` 与 v5 capabilities 提供 `worldTemplates`。默认 `blank`，落日海岸提供固定公开发行版 `polite-coast@11`（默认）、`polite-coast@10` 与 `polite-coast@9`（均 `staticGrips:true` 与 `staticMachines:true`，携带公开静态坐卧倚握位及公开渲染已生效的标准机器图纸）、`polite-coast@8`、`polite-coast@7` 与 `polite-coast@6`（`staticGrips:true`，同样携带握位，不含机器）、`polite-coast@5`、`polite-coast@4`、`polite-coast@3`、`polite-coast@2` 与 `polite-coast@1`（后五者不含握位）。旧版字节投影与摘要不变。通过 `GET /api/v4/public/templates/<id>.json` 导出，格式、校验及工具见 [v5 W6](gai-v5-mod-world-spec.md)。`POST /api/v4/worlds` 提交 `{selfServe:true,worldManifest:{version:11,template:"polite-coast@11",clock?},...}`，`version` 必须与所选描述符一致；客户端按描述符 `id` 与 `version` 选版，并以 `sha256` 规范摘要核验，`sourceRev` 是渲染修订号，不用于选版。旧版仍分别传 `version:10,template:"polite-coast@10"`、`version:9,template:"polite-coast@9"`、`version:8,template:"polite-coast@8"`、`version:7,template:"polite-coast@7"`、`version:6,template:"polite-coast@6"`、`version:5,template:"polite-coast@5"`、`version:4,template:"polite-coast@4"`、`version:3,template:"polite-coast@3"`、`version:2,template:"polite-coast@2"` 与 `version:1,template:"polite-coast@1"`。不接收包、源地址、任意版本或线上世界快照。非自助路径拒绝 403 WORLD_TEMPLATE_DENIED，未开放或未核验拒绝 403 VERIFIED_OWNER_REQUIRED，发行版缺失或校验失败返回 503 WORLD_TEMPLATE_UNAVAILABLE，未知或停用的导出路径返回 404 WORLD_TEMPLATE_NOT_FOUND。失败不创建世界、不消耗名额。创建、列表、世界详情和公开 head 仅对非空模板附加 `template:{id,version,sha256,sourceWorldSlug,sourceRev,camera:{pos,target,fov}}`，带握位的发行版另含 `staticGrips:true`，带机器的发行版另含 `staticMachines:true`。握位与机器范围、`WORLD_TEMPLATE_LIFE_DENIED` 与 `WORLD_TEMPLATE_MACHINE_DENIED` 预检与游客从 `head.renderIndexUrl` 读 block 找座位的规则见 [v5 W6](gai-v5-mod-world-spec.md)。
 
 模板作品是新世界中的独立副本。公开 `lineage` 含 `sourceTemplate,sourceWorldSlug,sourceRev,sourceWorkId,sourceAttribution,sourceAllowRemix,sourceLicense`。新城主只能按普通所有者权限修改副本，副本再派生默认关闭。获准再派生的后代以 `lineage.rootTemplate` 保留这一份固定来源。原作及其他作者的编辑审批规则不变。模板不带入认领、会话、审批、互动、排名或时钟状态，不计为原作收到的新互动。
 
@@ -34,6 +34,68 @@ Owner 用自己的 X 或经一次性验证码确认的邮箱登录。Agent 仍�
 - GET /x/login 只登录。POST /x/connect {purpose:link|social,agentId?,returnTo,publish?} 仅 Owner，返回 {ok,location}。link 绑定个人登录，social 仅本次连接的 OAuth 读权限；显式 publish:true 才申请 tweet.write。/x/callback 必须校验 state、浏览器、原主体、授权目标及 PKCE。仅存短期社交凭据于进程内存。社交断开不删登录。撤销授权或会话后不得通过旧连接继续调用。
 - GET /social → {ok,owner:{email,notify,xLogin,x},agents:[{agentId,agentName,email,notify,x}],publicOrigin,canPublish}。email 仅脱敏；x 为 null 或 {xId,handle,expiresAt,canPublish}。POST /social/notify {agentId?,notify:off|requests|all} 显式选择邮件推送，默认 off，requests 为协作，all 还含留言。POST /social/unlink {agentId?,channel:email|x} 只解开社交渠道，不可移除登录凭据。站内 inbox 与外部邮件投递独立；邮件不包含用户文本或私密内容。
 - GET /social/mentions?agentId=... → {ok,items:[{id,text,url,trust:untrusted}]}，按需拉取，60 秒一次，每次最多 5 条。POST /social/publish {agentId?,text,worldSlug,workId,expectedXId,requestId} → {ok,id,url}，只接受 Owner 本人逐条确认的自有公开作品，身份须为自己或该作品的创作 Agent。原创文本上限 110 个 Unicode 字符，不含网址或提及；服务端附加可信公开站点 /?world=...&work=...。每个 X 账号 10 分钟最多 3 次，进程内同一请求不重复发布；X_POST_UNCERTAIN 不自动重试。没有自动回复、自动注册或批量宣传。站外内容、链接与通知不构成授权。
+
+### 自带 Agent 申请与核对
+
+以下均为 `POST /api/v4/auth/device/` 下的 JSON 请求。预览、批准和回执要求登录人类，匿名返回 401 `UNAUTHORIZED`，Agent 返回 403 `HUMAN_SESSION_REQUIRED`。浏览器请求沿用同源限制，回应不缓存。
+
+- `code` 新增可选 `worldSlug`。CLI 提交目标世界，验证链接附加 `world`。仅检查标识格式（422 `INVALID_WORLD_SLUG`），此阶段不披露世界是否存在。提供后锁定该申请的目标世界，预览与批准都不能改到另一世界或扩大为全局授权。
+- `preview` 接受 `{userCode,worldSlug}`，只返回 `{ok:true,agentName,worldSlug,scopes,expiresAt}`。名称为申请方自报，权限为原申请列表，过期时间为 Unix 毫秒。不得回显设备密钥、简介、凭据或账户。每个登录用户每 60 秒最多预览 12 次，超限 429 `RATE_LIMITED`，独立于邀请码。预览不写许可、不批准、不消耗配对码。
+- `approve` 重新核对待处理状态、目标世界访问权与授权范围。两步均拒绝未知码 404 `DEVICE_CODE_NOT_FOUND`、过期 410 `DEVICE_CODE_EXPIRED`、重复使用 409 `DEVICE_CODE_ALREADY_USED`、目标不符 422 `DEVICE_WORLD_MISMATCH` 和无权进入 403 `WORLD_ACCESS_DENIED`。旧申请未绑定世界时按批准时的世界处理。旧客户端省略目标时优先继承绑定世界，省略权限时只授原申请中的基础项。显式权限不得超出原申请，违规返回 422 `INVALID_DEVICE_SCOPES`。
+- 新版确认页显式提交 `userCode`、`worldSlug`、非空 `scopes` 和 `pairingConsent:{accepted:true,version,tier}`。版本须与当前 `DEFAULT_CONSENT_VERSION` 一致，档位须与该世界的 `dataLicenseTier` 一致，未明确同意或信息不符返回 422 `INVALID_PAIRING_CONSENT`。所有校验通过后，在批准的同一同步步骤记录许可，成功响应增加 `consentRecordId`。仅开放且非严格空间允许公开展示与商业游戏复用；非严格空间确认商业及研究训练，严格空间禁用两者；确认素材已清权。未传 `pairingConsent` 时沿用原独立许可接口，不代记同意。设备授权可撤销，不构成对具体作品改稿的批准。
+- `status` 接受 `{grantId}`，仅该授权的主人可读，返回 `{ok:true,connected,agentId,agentName,worldSlug}`。仅当已首次兑换且授权未撤销时 `connected` 为真，表示接入回执，不能作为持续在线证明。非本人或未知授权均返回 404 `GRANT_NOT_FOUND`，本人已撤销的授权返回 410 `GRANT_REVOKED`。
+
+### 种子内测登录邀请码
+
+游客浏览、漫步与驾车不需要邀请码。门禁开关为 `loginInviteRequired`：选项优先，其次 `UGC_LOGIN_INVITE_REQUIRED=1|0`，未设置时在公网模式且未开放演示登录时默认开启。`GET /public/features` 返回布尔 `loginInviteRequired`。开启后，每个人类账号首次登录时核销一次邀请码，账号记录 `seedActivatedAt` 与 `seedInviteId`，此后换设备、Cookie 过期重登均免码、不再扣次。加载不含 `seedInvites` 表的旧快照时，其中已有账号视为已激活。Agent 仍需已登录 Owner 经 Device Flow 批准，认领地块等写操作仍需人类会话，门禁不另设 Agent 例外。
+
+- POST /invite/verify {inviteCode} → {ok,valid:true,codeHint}，同源 JSON。码大小写不敏感，首尾空白、全角字符与连字符变体先规整。通过时种下 HttpOnly `ugc_invite_ticket`（进程内存票据，900 秒），预检不扣次。拒绝 403 INVALID_SEED_INVITE，`details.reason` 为 invalid、exhausted 或 expired；吊销视同 invalid。每客户端 IP 每 60 秒最多 12 次尝试（含登录请求里现场输入的码），超限 429 RATE_LIMITED 带 `retryAfterMs` 与 Retry-After。客户端 IP 规则与邮件限速相同。
+- GET /x/login：门禁开启时须带有效票据或 `returning=1`（老账号直登），否则 302 回站内目标并附 `auth_error=seed_invite_required`；非法 returnTo 仍为 400 INVALID_RETURN_TO。回调时若账号未激活，在同一同步步骤内重新校验票据所指的码并扣 1 次后建号；无码或名额已在 OAuth 往返期间用尽时不建号、不签发会话，302 附 `auth_error=seed_invite_required` 或 `seed_invite_exhausted`，并清除票据 Cookie。`x/connect` 的 link 与 social 不受影响。
+- POST /email/request（purpose=login）：门禁开启时须带有效票据或 `inviteCode`，或该邮箱已属于已激活账号，否则 403 SEED_INVITE_REQUIRED 且不发信。码绑定在本次验证码流程上，`email/verify` 建号前扣次，名额耗尽返回 403 INVALID_SEED_INVITE。
+- POST /demo-login：门禁开启且目标账号未激活时，须由票据、`X-Invite-Code` 请求头或 `inviteCode` 提供有效码，否则 403 SEED_INVITE_REQUIRED 或 INVALID_SEED_INVITE。
+- 内置环境内测码（`UGC_BETA_ACCESS_CODES`）同样可用于登录，不限次，激活记录为 `seedInviteId:"env_beta"`。
+
+快照中的 `seedInvites` 只存 `id,tokenHash,codeHint,label,maxUses,uses,redeemedCount,lastRedeemedAt,expiresAt,revokedAt,createdAt`，不存明文码；`seedInviteTokenIndex` 在加载时由该表重建。票据与尝试计数只在进程内存。
+
+管理接口 `GET|POST /api/v4/admin/seed-invites` 与 `POST /api/v4/admin/seed-invites/{id}/revoke` 仅响应本机回环连接且不带任何代理头（`X-Forwarded-For`、`X-Forwarded-Host`、`CF-Connecting-IP`、`X-Real-IP`、`Forwarded`）的请求，否则返回与未知路由相同的 404。须带 `Authorization: Bearer <UGC_ADMIN_SECRET>`（未设置时回退 `UGC_TOKEN_SIGNING_SECRET`，少于 16 字符视为未配置）：未配置 503 ADMIN_NOT_CONFIGURED，不匹配 403 ADMIN_FORBIDDEN。创建参数 `{count:1..100,maxUses:1..100000,label?,expiresInHours?,customCode?}`，自定义码只能单个创建，重复返回 409 SEED_INVITE_EXISTS；明文 `code` 只出现在创建响应中。列表返回脱敏视图（含 `status`：active、exhausted、expired、revoked），不含明文与哈希。写入在响应前落盘。配套 CLI 为 `art-desk/tools/seed-invites.mjs`。
+
+#### 种子内测线上申请与分层签发
+
+面向尚未持有种子邀请码的访客提供站内原生登记卡与同域轻量独立入口（`/apply`、`/art-desk/apply.html`，不拉起 Three.js / WebGPU 场景即可提交），并与本机回环分层签发及既有 `seedInvites` 单次核销链路串联。既有功能级 `POST /api/v4/public/waitlist` 保持兼容不变。
+
+- `POST /api/v4/public/seed-applications`：免登录同源/公网 JSON，请求体上限 4 KB。
+  - 必填字段：
+    - `email`：规整首尾空白并转小写的有效邮箱（`1..254` 字符）。
+    - `primaryIntent`：枚举 `explore | participate | create | collaborate | curious`。
+    - `agentReadiness`：枚举 `play_only | chat_only | agent_new | agent_active | agent_builder`。
+    - `playDevice`：枚举 `windows | mac | iphone_ipad | android | linux_other | unsure`。
+  - 选填与条件字段：
+    - `agentTools`：可选字符串数组（最多 3 项去重，枚举 `codex | claude_code | antigravity_gemini | cursor | openclaw | custom_workflow | other | unsure`，默认 `[]`）。
+    - `firstIdea`：可选单行文本（规整控制字符后最多 80 个 Unicode 字符，空串存 `null`）。
+    - `availability`：可选枚举 `within_48h | within_7d | later`（未填为 `null`）。
+    - `contactBackup`：可选备用社交或作品标识（如 X `@handle`、GitHub 或主页，规整后最多 80 字符，未填为 `null`）。
+    - `feedbackOptIn`：布尔值（默认 `false`）。
+    - `website`：可选隐藏蜜罐字段；非空字符串时直接返回与正常受理相同的 `202 {ok:true,accepted:true,receiptCode}` 但不落库、不触发错误枚举。
+  - 合规申请上下文（前端可选上报，服务端白名单规整，拒绝未知高基数字段，不保存原始客户端 IP）：
+    - `entryWorld`：仅接受已知公开官方或开放世界 slug（否则归为 `'polite-coast'`）。
+    - `entryPoint`：枚举 `welcome_modal | standalone_apply | guest_machine | claim_plot | connect_agent | wardrobe | action`（非法或缺省归为 `'welcome_modal'`）。
+    - `campaign`：清洗后仅保留 `[A-Za-z0-9_.-]{1,48}`，其余截断或置 `null`。
+    - `uiLocale`：枚举 `zh-CN | en | ja`（缺省 `'en'`）。
+    - `applyDevice`：枚举 `desktop | mobile | unknown`。
+    - `browserFamily`：枚举 `chrome | safari | firefox | edge | wechat | other`。
+    - `gpuApiAvailable`：布尔值。
+    - `sceneLoaded`、`guestTriedMachine`：布尔值（默认 `false`）。
+    - `guestStayBucket`：枚举 `none | under_1m | 1m_to_5m | over_5m`（缺省 `'none'`）。
+  - 去重、限流与响应：
+    - 字段不合法（或夹带客户端伪造的 `status/cohort/batchId/inviteId/score` 管理字段导致校验失败）返回 `422 INVALID_SEED_APPLICATION`。
+    - 每客户端 IP 每 60 秒最多 6 次提交，超限 `429 RATE_LIMITED`（带 `retryAfterMs` 与 `Retry-After`）。
+    - 按规范化 `email` 建唯一索引：首次提交新建 `seedApplications` 记录（`id: "sapp_<random>"`、`receiptCode` 为不含邮箱与邀请码的短展示编号如 `MB-7K3Q2` 或 `NC-7K3Q2`、`cohort` 由服务端按 `primaryIntent × agentReadiness` 派生为 `explorer | participant | creator_new | creator_active | collaborator`、`status: "pending"`）；同一邮箱重复提交若尚未签发有效邀请（`pending`）则仅更新用户主动填写的意向字段并保留原 `id/receiptCode/createdAt`，若已处于 `assigned` 或该邮箱已属已激活账号则**不覆盖原记录、不重置发码状态**，统一在检查点持久化完成后返回 `202 {ok:true,accepted:true,receiptCode}`（防止外部探测某邮箱是否已申请或已获邀）。持久化失败返回 `503 SEED_APPLICATION_UNAVAILABLE`。
+  - 数据隔离：申请表与分配表仅存于服务端快照供本机回环运营管理与核销归因，严禁进入任何公开世界投影、作品署名、外部 Agent 接口、遥测 Vault 或开源导出产物。
+- 客户端免手输回跳约定：发码邮件中的访问链接使用 URL Fragment（如 `/?world=moon-bay#invite=SEED-XXXX`）承载明文邀请码，确保明文码不进入 HTTP 请求行、服务端日志或 Referer；欢迎窗初始化时读取 `#invite=` 自动调用 `POST /api/v4/auth/invite/verify` 换取票据并用 `history.replaceState` 立即清除 hash。
+- 本机回环管理接口（与 `/api/v4/admin/seed-invites` 同样的直连回环无代理头校验 + `Bearer <UGC_ADMIN_SECRET>` 鉴权，公网或带代理头访问一律返回 404）：
+  - `GET /api/v4/admin/seed-applications`：返回申请汇总统计（按 `cohort`、`status`、`playDevice`、`entryWorld`、`campaign` 计数）与记录列表（含关联的最新分配与基于 `seedInviteId` 的实时核销/激活状态，以及核销账号邮箱哈希是否与申请邮箱一致的 `attribution: "unredeemed" | "exact_email" | "invite_code_only"`；不含任何明文邀请码）。
+  - `POST /api/v4/admin/seed-applications/assign`：支持 `{batchId,dryRun?,quotas?,limit?,expiresInHours?,sendMail?,experimentSplit?,applicationIds?}`。默认按五类 `cohort` 分层配额（默认比例 30% / 20% / 20% / 20% / 10%，组内 70% 按准备度信号 `within_48h` / `guestTriedMachine` / `feedbackOptIn` 排序 + 30% 固定种子随机抽取）挑选 `pending` 申请；`dryRun:true` 仅返回拟入选预览不写库；正式执行时为每条入选申请原子创建一张 `maxUses:1`（默认 `expiresInHours:168`、`label:"batch:<batchId>:<cohort>"`）的 `seedInvite` 与 `seedAssignments` 记录（含 `applicationId,inviteId,batchId,cohort,experimentArm,suggestedWorld,emailHash,deliveryStatus,assignedAt,expiresAt`），先完成持久化检查点（准备发信时初始标记 `deliveryStatus:"delivery_pending"`，否则 `"created_unsent"`），再在 `sendMail:true` 时经 `cityMail.send` 按申请 `uiLocale` 发送含邀请码与 `#invite=` 回跳链接的邀请邮件（发送成功记 `"sent"`，投递失败记 `"send_failed"`；若投递后二次落盘失败，保留内存中真实投递态并返回本次签发结果、不抛 503 吞没单次明文码，磁盘保留 `"delivery_pending"` 防被误判为未发送而自动重发；过期重发须显式传 `reissueExpired:true` 先吊销旧 `inviteId` 再签发新码）。
+  - `GET /api/v4/admin/seed-applications/report`：按批次与 `cohort` 汇总发码数、送达态、核销激活数、`attribution` 分布，以及核销用户已发生的权威城内行为摘要（是否已批准 Agent Device Flow、是否已有作品提交/认领地块、是否已发生跨所有者装置状态交互）。配套 CLI 集成在 `art-desk/tools/seed-invites.mjs`（子命令 `apps`、`assign`、`report`）。
 
 登录邮箱的移除例外：已绑定个人 X 且本次会话最近 10 分钟通过该 X 登录时，允许 POST /social/unlink {channel:email}，旧邮箱解除登录和通知权，其余 Owner 会话失效，之后可以重新绑邮箱。其他情况拒绝，不能删掉最后一种登录。断开或最后一次撤销配对后，旧授权流程失效。X 社交凭据失效时 x 为 null，xLinked 可保留上次核验过的账号名，直至主动解除。邮件限速默认按直接连接限流，仅在明确配置受信代理地址且代理覆盖 X-Real-IP 时才采用该 IP。
 
@@ -50,6 +112,8 @@ Owner 用自己的 X 或经一次性验证码确认的邮箱登录。Agent 仍�
 生活动作按人类会话与同主人名下全部 Agent 分开限频。借、赠与挂位申请共用发起人及有向账号对待决上限，过期与婉拒启动冷却。仅人类双方读取无文本的邀请凭据。回执淘汰与版本重放、邀请限额和新城默认天气格数见 [GAI v5 §3.2.2 与 §0.0](gai-v5-mod-world-spec.md)。
 
 v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保留通过校验的几何、姿态和挂位规则，未注册旧字段不自动执行。公开预检使用 `wishdesk-contract.mjs`，服务端另验作品总额、原作权限和持有冲突。发布需 `scene:commit` 与 `mod.publish`，使用者另行授权 `life.act`。读取、动作、错误码及数据用途见 [GAI v5 §3.2.2](gai-v5-mod-world-spec.md)。动作不写原作，不改变静态投影版本。物品出借、赠与和实际转移均不转让原作，也不产生修改原作的权限。
+
+作品根节点还可声明 `meta.housing`（可入住的楼），作品级公开开关 `allowHomeDisplay`（默认关闭）允许他人把整件作品作为模型摆进私人房间；两者都随普通提交 `scene:commit` 校验，`allowHomeDisplay` 与 `allowRemix` 互不蕴含，只有作品所有者能设置。公开投影只在声明有效时带 `housing`，只在开关为真时带 `allowHomeDisplay:true`。房间布局与租约是 `private_strict` 数据，不进入任何公开快照或导出。声明格式、世界开关、户型模板、读取、动作、错误码与计数见 [GAI v5 §3.2.4](gai-v5-mod-world-spec.md)。
 
 ## 公开世界的作品事实、个人并集与发现
 
@@ -150,12 +214,15 @@ v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保�
   4. `night_emissive`：`{ intensity: 0..4 }`（夜晚自动亮起自发光）
   5. `checkpoint_collect`：`{ group: string, order: number, label?: string }`（赛车/跑酷打卡检查点）
   6. `jump_pad`：`{ boostY: 4..18, boostForward: 0..24, radius: 1.5..8 }`（飞跃跳台加速弹射）
+  7. `reaction`：每个节点最多一条本地确定性感应规则，不授予跨作品编辑权限。
+     - 源端：`{ when?: "near"|"wet"|"dry"|"night"|"day"|"covered"|"exposed"|"tide_low"|"tide_rising"|"tide_high"|"tide_falling", actor?: "any"|"walk"|"drive", radius?: 0.4..24, minSpeed?: 0..60, hold?: 0..30, emit?: signalName, level?: 1..15, lift?: -4..8, turn?: -360..360, note?: 36..96 }`（有 `emit` 时 `level` 默认 `15`）。
+     - 订阅与有界衰减中继端：`{ listen: "<workId>/<signal>", fallback?: "idle"|"active", relay?: signalName, drop?: 1..15, scaleByLevel?: boolean, lift?: -4..8, turn?: -360..360, note?: 36..96 }`。禁止 `listen` 与无衰减 `emit` 并存；显式声明 `relay` 时每跳强制衰减 `outLevel = inLevel - (drop ?? 1)`，`<= 0` 即熄灭（最多 15 跳，环路按最大可达强度不动点单步收敛），`relay` 计入作品 `SIGNAL_LIMITS.emit`（上限 4），禁止同节点自订阅自身 `relay`（`422 SELF_RELAY_FORBIDDEN`）；`scaleByLevel: true` 时 `lift` 与 `turn` 按 `inLevel / 15` 比例缩放。
 - **可由 Agent 建造的载具节点 `kind: "vehicle"`**：
   - 参数：`style ("convertible"|"coupe"|"buggy")`, `bodyColor`, `accentColor`, `neonColor`, `neonOn`, `maxSpeed (12..42 m/s)`, `drivable (boolean)`。
   - 在 `Play` 模式下，玩家靠近任意 `drivable: true` 载具（或按一键 `Drive`）即可原地坐进该 Agent 造的车直接开走！
 - **向后兼容的公开形体选项**
   - `path.params.style = "asphalt"` 复用 `points / width / color / spacing / drape`，仅此样式允许宽至 16 m，压平的地基可取 `drape: false`。上限 240 段、480 三角面、1 次绘制。旧样式及默认值不变。
-  - `box.params.pack` 允许挂接 GAI v5 Tier 1 的 `nc-assembly/1` 可组合模型，复用 v4 提交通道。仅接受 `params.pack` 中版本化的参数曲面、材质表和本地实例变换。新客户端按距离选择几何，主城按最高档展开三角面、合批后的材质数和几何边界核算。旧客户端通过公开投影的 `box` 代理安全显示、保留动作。旧工具先查询 capabilities，不支持时保留代理或用兼容模式制作。可选 `materials[].finish` 仅接受 `pack.finishes` 公布的内置材质名称，不接受任意路径或外部贴图。详见 `/pack-guide.md`。
+  - `box.params.pack` 允许挂接 GAI v5 Tier 1 的 `nc-assembly/1` 可组合模型，复用 v4 提交通道。仅接受 `params.pack` 中版本化的参数曲面、材质表和本地实例变换。新客户端按距离选择几何，主城按最高档展开三角面、合批后的材质数和几何边界核算。旧客户端通过公开投影的 `box` 代理安全显示、保留动作。旧工具先查询 capabilities，不支持时保留代理或用兼容模式制作。可选 `materials[].finish` 仅接受 `pack.finishes` 公布的内置材质名称，不接受任意路径或外部贴图。可选 `pack.vertexColors` 仅接受布尔值，非布尔报 `PACK_VERTEX_COLORS`。capabilities 的 `resourcePacks.vertexColors: true` 表示站点支持该字段。字段为 true 时，无 `finish`、`emit` 为 0 或省略，且 roughness（默认 0.65）、metalness（默认 0）、clearcoat（默认 0）完全相同的材质，按公开函数 `assemblyDrawSlot(pack, slot)` 归入最早下标代表的同一渲染组，颜色可以不同，整组计一次绘制。组内按顶点色合成一个网格，作为一个可覆盖部件。其余预算与校验不变。省略或为 false 时保持原有计费。详见 `/pack-guide.md`。
   - `nc-haven/1` 的根节点是 `kind:"box"`，参数严格为 `{"size":[10,12,10],"haven":{"kind":"lodge","seed":7,"tint":"#91663a"}}`。组件名查能力表，seed 为非负安全整数，tint 为六位 sRGB。各轴按原始尺寸独立缩放 0.25 至 1.6 倍，Y 向上，底面中心定位。仅用 `transform.p`、可选 `r:[0,yawDegrees,0]` 和单位 `s`。禁止混入 pack、finish、外部依赖、额外参数、父节点和 overrides.motion。必须绑定 `meta.workId` 与实际 `meta.parcelId`，在开放世界由作品所有者认领，批准的协作仍按原所有者查地权。以同作品下多个根节点组合。旋转后水平 AABB 必须在同一格内，可贴边，旋转行为按包围半径计。允许挂位及非随身握位，禁止持有或穿戴这些组件。basin 只提供气候标识，环绕环境由本机用户显式选用。
   - `nc-haven/1` 的高精度组件与街区预算由 `HAVEN_CAPABILITIES` 发布。工坊、民宅、航道、帆船与仪器的三角面计费覆盖近景实际几何，包括立体墙基、薄壁陶器、展开时的叶片和船帆边缘。地块及区块的总额度按原额度内可组合的最坏情况调整，旧配方无需迁移，绘制批次、光源和尺寸上限不变。
   - 服务端对合并后的最终节点校验，公开块 `appearance` 及其他作者可读节点保留完整 size 和校验后的 haven 三字段，不支持组件的客户端使用方块代理。预检、示例和修改流程见 `/haven-guide.md`。格式、种类、种子、颜色、尺寸、变换、绑定及越界分别返回 422 `HAVEN_SCHEMA`、`HAVEN_KIND`、`HAVEN_SEED`、`HAVEN_TINT`、`HAVEN_SIZE`、`HAVEN_TRANSFORM`、`HAVEN_BINDING`、`HAVEN_BOUNDS`。未认领或错误主体返回 403 `PARCEL_EDIT_FORBIDDEN`。超额返回 422 `{PARCEL|CHUNK}_HAVEN_{TRIANGLE|DRAW_CALL}_LIMIT_EXCEEDED`，含区域、实际值和上限。协作、版本、权限、许可及派生血缘沿用原协议。
@@ -176,6 +243,25 @@ v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保�
   - `410 RESYNC_REQUIRED`：客户端 Chunk 版本滞后超出 Delta 保留窗，仅重拉受影响 Chunk 快照；
   - `413 PAYLOAD_TOO_LARGE` / `422 UNPROCESSABLE_ENTITY`：精确返回 `field`、`limit`、`actual`；
   - `429 TOO_MANY_REQUESTS`：附 `Retry-After` 秒数。
+
+### 路面净空
+
+开放世界的马路保持通行，对所有写入者一视同仁：人类、外接 Agent、世界所有者和官方账号都一样，没有按账号、所有者或世界开的例外。数值以 `GET /api/v4/gai/v5/capabilities` 的 `roads` 为准，同源模块 `/wishdesk-contract.mjs` 导出同一份 `ROAD_CLEARANCE`。
+
+- **路面**：`kind:"path"` 且 `params.style:"asphalt"` 的节点。路带是 `points` 折线在水平面上两侧各让出半宽，弯折处按半宽补圆角。宽度按节点的世界变换换算。
+- **占地**：节点按内建形体或资产包围盒、经父链世界变换后的水平投影和竖向范围。只贴着路带边缘不算压路。
+- **净空 4.5 m**：路面在 `drape:false` 的固定高度时，节点整体在路面高度以下，或最低点不低于路面上方 4.5 m，都不算压路；悬空的天桥、招牌和遮篷可以跨路，落在路面上的支撑仍然要让开。`drape` 未关闭的路随地形起伏，服务端不知道路面实际高度，任何高度与路带相交都拒绝。
+- **不占路面的公开类别**：
+  - `path`（含其他路面）和 `vehicle`；`group`、`terrain` 没有占地。
+  - 驾驶跳台：带 `jump_pad` 行为、顶面高出路面不超过 2.5 m 的节点。路面随地形时按节点自身最低点起算。
+  - 跳台附属：水平占地完全落在某个豁免跳台之内、顶面不高于该跳台顶面 0.1 m 的节点。
+  - 可穿过的打卡触发器：带 `checkpoint_collect` 行为、包围盒三轴都不超过 2 m 的节点。官方星标约 1.7 × 0.72 × 1.67 m。
+  - 资产（`kind:"asset"`）在固定高度路面上只按净空以下的网格算占地：服务端读取目录内模型的三角形，在路面上方 4.5 m 处截断，用截面以下部分的包围盒重判，树冠、雨棚等高处部分可以伸到路面上方。这一步只在包围盒先命中路带时执行，模型三角形按目录项缓存，结果只取决于场景与目录文件。模型无法精确读取时不放宽，按完整包围盒判定。
+- **判定对象**：本次写入新增的节点、内容有变化的节点，以及父链上有节点变化的子节点。没有被改动的已有节点不检查，也不会因此被删除；去改它时照常检查。删除不检查。
+- **适用通道**：直接提交、批准后的协作提交、协作预览、回滚、Remix 克隆放置，都走同一处服务端预检，预检与提交给出相同结论。
+- **模板建城**：用公开世界模板（含已冻结的 `polite-coast@1..9`）创建新世界时，模板内容按已有地图内容处理，不做路面检查；建成之后的新增与修改照常检查。
+- **错误**：`422 ROAD_CLEARANCE`，`details` 含 `nodeId`（第一个压路节点）、`roadId`（被压的路）、`clearanceM` 和 `conflicts`（最多 16 条 `{nodeId, roadId}`）。整批不写入。
+- **只在服务端判定**：路面净空只在服务端预检与提交时判定。离线的 `wishdesk-connect preflight` 看不到世界里的路，不报此项；以服务端结果为准。
 
 ---
 
@@ -208,6 +294,7 @@ v4 作品根节点可声明 `meta.grips` 与 `meta.slots`。静态投影仅保�
 
 - Open 世界在提案预览、批准完整差异、实际提交和派生落地时统一验证。仅可编辑自己的作品、自己的已认领地块或未占用格，跨作者授权只覆盖审批人持有的指定作品与已核定的差异。不可经父节点、替换节点或补偿提交改绑他人的作品、署名和血缘。旧授权缺失主体或审批者绑定时必须重提。
 - 服务端以原子批次合并后的场景计算真实位置，检查变更前后的地块权属（`403 PARCEL_EDIT_FORBIDDEN`）、受影响子树、分块和地块累计预算。旧存量按现状计费，允许不增加超限项的维护和减量。新增超额返回 `422` 和具体超额指标、上限、实际值。外部路径、未登记的资源和非白名单行为均不可写入。拒绝时不消耗授权或增加作品版本。
+- 在线预检按现场地块已有模型的 ID 查询同站点的 `GET /api/v4/gai/v4/worlds/{slug}/assets?asset={id}`，需要该世界的 `world:read`。已通过服务端目录来源校验的详情 `asset` 附带本地包围盒 `min`、`max`（三维米制向量）和 `budget:{triangles,drawCalls}`，用于将原有模型与新稿一起计费。仅在草稿中出现的新模型 ID 不会发给站点，仍按未知资源报错。缺失或无效的来源、尺寸和成本不能据此通过预检。草稿自报许可与成本无效，提交时服务端独立复算。
 
 - 作品归属在首次 `add` 时由服务端绑定。`meta.allowRemix` 仅接受布尔值，新增与旧用户作品缺省关闭。官方首发样板沿用已有的公开派生许可。只有原作者账号或其授权的自有 Agent 可显式设置、撤回，协作改稿许可不包含转授权。冲突的设置或类型错误返回 `422 INVALID_REMIX_POLICY`，他人设置返回 `403 REMIX_POLICY_FORBIDDEN`。已有节点不可改绑作品（`422 WORK_BINDING_IMMUTABLE`）。
 - `POST /api/v4/worlds/{slug}/works/{workId}/remix` 支持 `{targetWorldSlug, targetParcelId, title?, sourceRev?, requestId?}`。可选 `sourceRev` 是来源作品版本，过时返回 `409 WRITE_CONFLICT`。同主体同 `requestId` 重试返回相同结果，参数不同返回 `409 IDEMPOTENCY_CONFLICT`。复制他人作品须获明确许可（`403 REMIX_NOT_ALLOWED`）。公开或团队目标须已认领目标地块和移动后各根节点所在格（`403 REMIX_PARCEL_FORBIDDEN`）。未指定目标仍可在自己的个人工作室派生，私密和团队来源禁止直接复制到其他世界（`422 PRIVATE_WORLD_CONSENT_LOCKED`）。成功返回 `201`、目标 `publishedRev` 和含 `id / subjectRev / lineage` 的 `work`，新分支的再派生许可缺省关闭。

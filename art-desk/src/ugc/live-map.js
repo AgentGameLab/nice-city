@@ -63,21 +63,34 @@ export function checkVisits(storage, slug, works, visiting = null) {
   return change;
 }
 
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const sea = '#23394a', deep = rgb('#165271'), shallow = rgb('#257793'), sand = rgb('#c5ac85'), land = rgb('#41575a');
+
+// Terrain is sampled into one ImageData (2×2 pixels per sample) and put once,
+// instead of one fillRect per sample. Same thresholds and colours.
 function paintBase(g, frame, records) {
-  g.fillStyle = '#23394a';
-  g.fillRect(0, 0, size, size);
+  let image = null;
   for (const rec of records.values()) {
     if (rec.json?.kind !== 'terrain') continue;
     const field = rec.content?.userData;
     if (!field?.heightAt || !field.terrainState) continue;
-    const p = rec.json.transform.p;
+    if (!image) {
+      image = g.createImageData(size, size);
+      const [r, gr, b] = rgb(sea), px = image.data;
+      for (let i = 0; i < px.length; i += 4) { px[i] = r; px[i + 1] = gr; px[i + 2] = b; px[i + 3] = 255; }
+    }
+    const px = image.data, p = rec.json.transform.p;
     for (let u = 0; u < size; u += 2) for (let v = 0; v < size; v += 2) {
       const x = frame.x + (u - mid) / scale - p[0], z = frame.z + (v - mid) / scale - p[2];
       const d = field.heightAt(x, z) - field.terrainState.seaY;
-      g.fillStyle = d < -0.8 ? '#165271' : d < 0 ? '#257793' : d < 0.4 ? '#c5ac85' : '#41575a';
-      g.fillRect(u, v, 2, 2);
+      const c = d < -0.8 ? deep : d < 0 ? shallow : d < 0.4 ? sand : land;
+      for (let i = (v * size + u) * 4, row = 0; row < 2; row++, i += size * 4) {
+        px[i] = px[i + 4] = c[0]; px[i + 1] = px[i + 5] = c[1]; px[i + 2] = px[i + 6] = c[2]; px[i + 3] = px[i + 7] = 255;
+      }
     }
   }
+  if (image) g.putImageData(image, 0, 0);
+  else { g.fillStyle = sea; g.fillRect(0, 0, size, size); }
   g.save();
   g.translate(mid - frame.x * scale, mid - frame.z * scale);
   g.scale(scale, scale);

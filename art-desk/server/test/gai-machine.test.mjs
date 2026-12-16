@@ -209,6 +209,22 @@ test('Machine labels are localized display text scoped to the current state and 
   assert.deepEqual(result.item.labels,{on:labels.on,silence:labels.silence});
 });
 
+test('Machine menus preview one step of each ordinary action for a local visitor trial',()=>{
+  const {publish,menu,act}=local();
+  const labels={off:{en:'Rest'},on:{en:'Open'},toggle:{en:'Switch'}};
+  publish([add('lamp',{...machine,labels})]);
+  const first=menu();
+  // The target's label lives only in next, never widening labels beyond the current state and actions.
+  assert.deepEqual(first.next,{toggle:{state:'on',visual:'glow',label:labels.on}});
+  assert.deepEqual(first.labels,{off:labels.off,toggle:labels.toggle});
+  const result=act(action(first,'turn'));
+  assert.deepEqual(result.item.next,{silence:{state:'off',visual:'off',label:labels.off}});
+  assert.equal(menu().stateRev,2);
+  // A terminal state has no actions and no preview.
+  publish([add('stone',{initial:'end',states:[{id:'end',on:{}}]},9,9)]);
+  assert.equal(Object.hasOwn(menu('stone'),'next'),false);
+});
+
 test('GAI v5 · declarative syntax, cross-commit parcel pressure, deterministic tick throttle', () => {
   let now = 120000;
   const { publish, menu, act } = local({ now: () => now });

@@ -5,12 +5,14 @@
 //   high:   <= 8 active local lights, <= 3 local shadow casters
 import * as THREE from 'three';
 import { QUALITY_PRESETS } from './quality.js';
+import { materialBase } from './material-base.js';
 
 const tiers = Object.values(QUALITY_PRESETS);
 const MAX_POOL = Math.max(...tiers.map(t => t.maxLocalLights));
 const MAX_CASTERS = Math.max(...tiers.map(t => t.maxShadowLights));
 const LAMP_ASSET_RE = /(?:^|[/_\-.])(lamp|lantern|candle|torch|sconce|chandelier|streetlight|light|neon|fire|brazier)(?:$|[/_\-.\d])/i;
 const DEFAULT_WARM_COLOR = '#ffcf86';
+
 
 // Pure deterministic candidate budget allocator (exported for Node unit testing!)
 export function allocateLightBudget(candidates, preset) {
@@ -166,13 +168,14 @@ export function createLightPool(scene) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
         if (!m.emissive) continue;
-        if (m.userData?.base?.emissive) {
+        const base = materialBase(m);
+        if (base?.emissive) {
           if (intensity > 0) {
             m.emissive.copy(tmpEmitCol);
             m.emissiveIntensity = intensity;
           } else {
-            m.emissive.copy(m.userData.base.emissive);
-            m.emissiveIntensity = m.userData.base.emissiveIntensity ?? 1;
+            m.emissive.copy(base.emissive);
+            m.emissiveIntensity = base.emissiveIntensity ?? 1;
           }
         }
       }
@@ -186,6 +189,7 @@ export function createLightPool(scene) {
     const candidates = [];
     const seenHalos = new Set();
     let nightLitSockets = 0;
+    let dormantSockets = 0;
     moving.clear();
     // A carried or shelved luminous object competes for the same camera-local
     // lights as street lamps. Moving it never creates another shadow pass.
@@ -255,6 +259,9 @@ export function createLightPool(scene) {
         applySocketEmissive(content, socket.color, emitActive ? emitIntensity : 0);
       }
 
+      if (!emitActive && !hasOwnLight && (ovEmit?.autoNight || (!ovEmit && socket?.autoNight))) {
+        dormantSockets++;
+      }
       if (emitActive && !hasOwnLight) {
         if (socketOffset) {
           tmpPos.set(socketOffset[0], socketOffset[1], socketOffset[2]);
@@ -339,6 +346,18 @@ export function createLightPool(scene) {
             pl.shadow.camera.updateProjectionMatrix();
           }
         }
+      }
+    }
+
+    // WebGPU includes visible light identities in every lit material graph.
+    // A streetlight fading to zero must not invalidate the whole city. Reuse
+    // spare unshadowed slots after ranking, without charging a shadow pass
+    // or displacing emitters. A removed socket no longer holds a slot.
+    const spare = Math.min(MAX_POOL, preset?.maxLocalLights ?? MAX_POOL) - plan.activeCount;
+    const shadowLimit = Math.min(MAX_CASTERS, preset?.maxShadowLights ?? MAX_CASTERS);
+    if (plan.shadowCount === shadowLimit && plan.activeCount > 0) {
+      for (let i = 0; i < Math.min(spare, dormantSockets); i++) {
+        pool[poolIdx++].visible = true; // intensity was reset above
       }
     }
 

@@ -556,7 +556,7 @@ life-returnedNotice = 借期已到，已按约自动送回主人处。
 life-thank = 去留言致谢
 life-dismiss = 知道了
 life-returnSoon = 即将归还
-life-arrival = 先随便逛逛，也可以带上自己的 Agent，在这里一起创作与生活。
+life-arrival = 这里的每样东西，都是一个人和 TA 的 AI 一起造的。进城逛逛，认识他们。
 life-templateLabel = 世界起点
 life-coastTemplate = 落日海岸 · 可编辑副本
 life-templateHint = 副本完全独立，含可编辑布景与署名作品并保留来源；不会改动原城，也不会复制玩家身份或互动记录。
@@ -603,6 +603,108 @@ mb-tide-low = 低潮
 mb-tide-rising = 涨潮
 mb-tide-high = 高潮
 mb-tide-falling = 退潮
+
+## 私人房间与大堂展示窗
+
+home-entry = 「{ $name }」 · 可以入住
+home-sample-open = 看看样板房
+home-look = 看看房间
+home-rent = 入住
+home-return-rent = 免费重新入住
+home-return-note = 你之前住过这里。重新入住免费，上次的布局会原样恢复。
+home-go = 回家
+home-go-aria = 回到你在「{ $name }」的房间
+home-guide = 指路
+home-guide-aria = 指路去「{ $name }」
+home-elsewhere = 你在这座城里已经有一间房，在别的楼。
+home-loading = 正在读取你的房间…
+home-sample-banner = 样板房，登录后入住才会保存
+home-sample-gain = 登录后入住：这间房归你，摆的东西会保存，下次进城可以直接回家。
+home-login = 登录后入住
+home-preview-banner = 还没入住，这里的摆放只在这台设备上试看，入住后才会保存。
+home-save-trials = 入住并保存这些摆放
+home-exit = 出门
+home-lease = 租约到 { $date }，回家会自动续
+home-leave = 退租
+home-leave-title = 确定退租？
+home-leave-body = 退租后，楼下展示窗会撤下你公开的陈设。房间布局会保留，之后可以免费重新入住并恢复。
+home-leave-confirm = 确认退租
+home-cancel = 取消
+home-left = 已退租。布局还留着，随时可以回来重新入住。
+home-rented = 入住成功。租约到 { $date }，回家会自动续。
+home-restored = 欢迎回来，上次的布局已恢复。
+home-slot-sill = 窗台
+home-slot-desk = 书桌
+home-slot-wall = 墙上搁板
+home-slot-cabinet = 矮柜
+home-slot-empty = { $slot } · 空着
+home-place = 摆点什么
+home-manage = 管理
+home-room = 房间
+home-room-title = 我的房间
+home-pick-title = 摆到{ $slot }
+home-pick-note = 见闻册里见过、作者允许摆进家里的作品，以及你自己的作品。
+home-pick-own = 我的作品
+home-pick-empty = 还没有可以摆的作品。逛城时走近一件作品，它会记进见闻册；作者允许「摆进家里」的才能选。
+home-pick-closed = 另有 { $count } 件见过的作品，作者没有开放摆进家里。
+home-trial = 试摆中：「{ $work }」。确认后保存。
+home-trial-sample = 试摆中：「{ $work }」。这里只是试看，不会保存。
+home-trial-loading = 正在把「{ $work }」做成小模型…
+home-confirm-place = 确认摆放
+home-try-other = 换一件
+home-credit = { $owner } × { $agent }
+home-item = 「{ $work }」 · { $owner } × { $agent }
+home-move = 换位置
+home-move-title = 把「{ $work }」挪到哪里？
+home-move-to = 挪到{ $slot }
+home-move-swap = 和「{ $work }」交换
+home-stow = 收起
+home-visit = 去看原作
+home-update = 有新版本 · 换成新版
+home-updated = 已换成新版
+home-disabled = 这件作品的内容已被平台停用，这里先空着。可以收起它，换别的摆上。
+home-missing = 这件作品的快照读不到了，可以收起它。
+home-source-gone = 原作已不在城里，这里留着你摆放时的版本。
+home-trial-too-big = 这件作品太大，放不进房间（超过 { $limit } 个面）。
+home-showcase = 公开到楼下展示窗
+home-showcase-title = 选最多 { $max } 件公开
+home-showcase-note = 公开后，任何进城的人都能在楼下展示窗看到这些作品和它们的作者。
+home-showcase-sign = 署上我的名字
+home-showcase-next = 下一步
+home-showcase-confirm-body = { $signed ->
+    [yes] 将把 { $count } 件作品公开到楼下展示窗，并显示你的名字。
+   *[no] 将把 { $count } 件作品公开到楼下展示窗，不显示你的名字。
+}
+home-showcase-confirm = 确认公开
+home-showcase-live = { $signed ->
+    [yes] 已公开 { $count } 件到楼下展示窗，署了你的名字。
+   *[no] 已公开 { $count } 件到楼下展示窗，未署名。
+}
+home-showcase-withdraw = 撤回公开
+home-showcase-withdrawn = 已从展示窗撤下。
+home-showcase-none = 先摆几件作品，才能公开。
+home-close = 关闭
+home-saved = 已保存
+home-lobby = 公寓展示窗
+home-lobby-open = 看看展示窗
+home-lobby-empty = 还没有住户公开陈设。住进来的人可以从自己的房间里选几件公开到这里。
+home-lobby-count = 住户公开的陈设 · { $count } 组
+home-lobby-group = 一位住户的陈设
+home-lobby-group-credit = { $name } 的陈设
+home-guide-home = 回「{ $name }」
+home-error-stale = 房间刚在别处改过，已刷新。你的试摆还在。
+home-error-too-large = 这件作品太大，超出了摆进家里的预算。
+home-error-denied = 作者没有开放这件作品摆进家里。
+home-error-rate = 操作太快了，{ $seconds } 秒后再试。
+home-error-lease = 租约已经结束，重新入住后才能保存。
+home-error-disabled = 这件作品的内容已被平台停用。
+home-error-missing = 原作已经不在城里了。
+home-error-building = 这栋楼暂时不能入住。
+home-error-limit = 你在这座城里已经有一间房了。
+home-error-rented = 你已经住在这里了。
+home-error-login = 请先登录。
+home-error-network = 网络断了，没有保存。连上后再试。
+home-error-generic = 没能完成（{ $code }）。
 mb-music-ebb = 滩头早市
 mb-music-flood = 满潮解缆
 mb-music-night = 码头晚灯
@@ -612,3 +714,17 @@ mb-music-volume = 背景音乐音量
 mb-music-auto = 跟随场景自动选曲
 mb-music-failed = 加载失败，重试
 mb-music-loading = 音乐加载中
+
+## 游客本地试用（只在本机呈现，不写入、不计贡献）
+
+machine-trial-active = 试用中 · 只在你的设备上呈现，不会保存
+machine-trial-saved = 登录后，你的操作会留在这座城里
+machine-trial-chorus = 这一下会计入协作，登录后才能参与
+machine-trial-login = 这个动作要登录后才能操作
+tour-try-next = { $left ->
+    [0] 「{ $work }」还没试过，可以上手试试 · { $by } · { $m } 米
+   *[other] 还有 { $left } 件没见过 · 最近能上手试的「{ $work }」 · { $by } · { $m } 米
+}
+tour-tried-count = 试过 { $n } 件
+tour-tag-met = 见过
+tour-tag-tried = 试过

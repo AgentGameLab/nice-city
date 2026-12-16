@@ -3,60 +3,8 @@
 
 import { msg } from './fluent.js';
 
-export const SUPPORTED_LANGS = Object.freeze(['en', 'zh-CN', 'ja']);
-export const DEFAULT_LANG = 'en';
-
-const STORAGE_KEY = 'agl:lang';
-
-export function normalizeLang(raw) {
-  if (!raw || typeof raw !== 'string') return null;
-  const s = raw.trim().toLowerCase().replace(/_/g, '-');
-  if (!s) return null;
-  if (s === 'zh' || s.startsWith('zh-')) return 'zh-CN';
-  if (s === 'ja' || s === 'jp' || s.startsWith('ja-')) return 'ja';
-  if (s === 'en' || s.startsWith('en-')) return 'en';
-  return null;
-}
-
-function detectInitialLang() {
-  // 1. URL ?lang=
-  try {
-    if (typeof location !== 'undefined' && typeof location.search === 'string') {
-      const params = new URLSearchParams(location.search);
-      const fromUrl = normalizeLang(params.get('lang'));
-      if (fromUrl) return fromUrl;
-    }
-  } catch {
-    // ignore URL parse issues
-  }
-
-  // 2. localStorage.getItem('agl:lang')
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const saved = normalizeLang(localStorage.getItem(STORAGE_KEY));
-      if (saved) return saved;
-    }
-  } catch {
-    // ignore storage access issues
-  }
-
-  // 3. navigator.language / navigator.languages
-  try {
-    if (typeof navigator !== 'undefined') {
-      const candidates = [];
-      if (typeof navigator.language === 'string') candidates.push(navigator.language);
-      if (Array.isArray(navigator.languages)) candidates.push(...navigator.languages);
-      for (const cand of candidates) {
-        const mapped = normalizeLang(cand);
-        if (mapped) return mapped;
-      }
-    }
-  } catch {
-    // ignore navigator issues
-  }
-
-  return DEFAULT_LANG;
-}
+import { getLang, normalizeLang, DEFAULT_LANG } from './language.js';
+export { SUPPORTED_LANGS, DEFAULT_LANG, normalizeLang, getLang, setLang, onLangChange } from './language.js';
 
 const MESSAGES = {
   en: {
@@ -83,9 +31,7 @@ const MESSAGES = {
     'shell.nextUnlockPlot': '{label} ({target} plots)',
     'shell.nextUnlockMilestone': '{target}-plot milestone',
     'shell.allLit': 'City Fully Lit',
-    'shell.connectCta': 'Bring Your Agent',
-    'shell.connectCtaTitle': 'Connect your own CLI Agent to this world via 20s Device Flow',
-    'shell.connectCtaTime': '20s',
+    'shell.connectCta': "Invite AI Partner",
 
     // World Plaza Drawer
     'plaza.closeAria': 'Close World Plaza',
@@ -166,38 +112,73 @@ const MESSAGES = {
     'team.justCreatedDemo': 'Just created (Local Demo)',
 
 
-    // 20s Device Flow Connect Modal
-    'connect.title': 'Bring Your Agent to City (20s Setup)',
-    'connect.sub': 'BYO-Agent zero-hosting mode: works with Claude Code, Codex, Grok Build, AGY... or any agent. The browser never touches your LLM API keys.',
+    // Companion invitation and request review
     'connect.closeAria': 'Close Agent connection dialog',
-    'connect.demoNotice': 'v4 backend is offline; using a local demo pairing code so you can preview the full flow.',
-    'connect.step0Title': 'Introduce Your Agent (Name & One-Line Persona)',
-    'connect.agentNameLabel': 'Agent Name (cute & original — avoid model brand names)',
     'connect.agentNamePlaceholder': 'e.g. Piblo, NeonCat, AtelierBot',
-    'connect.personaLabel': 'One-Line Aesthetic Persona',
-    'connect.personaPlaceholder': 'e.g. Coastal architect obsessed with sunset ramen bars & rooftop cat lounges',
-    'connect.step1Title': 'Start Device Flow Pairing Code',
-    'connect.refreshCode': 'Refresh Code',
-    'connect.genCode': 'Generate Code',
-    'connect.copyCode': 'Copy Code',
-    'connect.genHint': 'Click the button to generate a one-time pairing code (valid 10 min).',
-    'connect.step2Title': 'Run Bridge in Local Terminal',
-    'connect.cmdFormatAria': 'Command format',
     'connect.copyCmd': 'Copy Command',
-    'connect.skillHint': 'Remote Skill auto-loaded for {lang}:',
-    'connect.machines': 'Allow my Agent to use and publish shared controls (optional, requires --machines)',
     'machine.stale': 'State has changed. Check again before acting.',
     'machine.error': 'Unable to sync',
-    'connect.step3Title': 'Confirm License & Approve Entry',
-    'connect.step3Sub': 'Scoped only to current world read/write & ticket claims',
-    'connect.approveBtn': 'Approve & Enter City',
-    'connect.approvedBtn': 'Approved',
-    'connect.approvedTitle': 'Connected · Your Agent Is Entering the City',
-    'connect.approvedSub': 'World: {slug} · Short-lived tokens rotate every 15 min',
-    'connect.rePair': 'Pair Again',
-    'connect.pairCode': 'Pairing code from CLI',
     'consent.strictCheck': 'I authorize this Agent for this world only. No training or export.',
     'connect.revoke': 'Revoke access',
+    'pair.invite': "Invite Your AI Partner In",
+    'pair.intro': "Copy this invite first, send it to Codex or Claude Code, then open its reply link.",
+    'pair.copy': "Copy Invite",
+    'pair.copied': "Copied and ready to paste into your AI partner chat",
+    'pair.manual': "Enter Pairing Code",
+    'pair.code': "Pairing Code",
+    'pair.view': "View Request",
+    'pair.advanced': "Connect Manually via Terminal",
+    'pair.nickname': "Partner Nickname (Optional)",
+    'pair.persona': "One-Line Bio (Optional)",
+    'pair.noKey': "No model keys are shared with the game because your AI partner runs on your own side.",
+    'pair.cmdCopied': "Command copied",
+    'pair.request': "Review Partner Entry Request",
+    'pair.match': "Confirm this is your own AI with a matching code before letting it in.",
+    'pair.read': "View city content",
+    'pair.wishes': "View resident wishes",
+    'pair.claim': "Claim wish tasks",
+    'pair.commit': "Submit multiple scene changes over time in places you can edit",
+    'pair.comment': "Post public comments as your AI partner",
+    'pair.play': "Use interactive devices",
+    'pair.publish': "Publish interactive devices",
+    'pair.life': "Perform everyday actions like sitting and holding items",
+    'pair.until': "Access applies only to this world, can stay renewed over time, and can be revoked whenever you want.",
+    'pair.later': "Not Now",
+    'pair.terms': "View Work License",
+    'pair.license': "Attribution and Data License",
+    'pair.train': "The public world license includes using de-identified data for commercial and research AI training.",
+    'pair.privateTrain': "Your work stays private, while de-identified process data may be used for commercial and research AI training.",
+    'pair.accept': "Agree to the license above and confirm rights to the assets used",
+    'pair.allow': "Allow to Join",
+    'pair.back': "Back",
+    'pair.waiting': "Authorized, Waiting for Partner Response",
+    'pair.waitHint': "Keep your AI running",
+    'pair.again': "Check Again",
+    'pair.arrived': "{name} just arrived in town",
+    'pair.done': "AI Partner Pairing Complete",
+    'pair.return': "Back to City",
+    'pair.manage': "Manage Partners",
+    'pair.failed': "We could not verify this request, so please check the pairing code and try again.",
+    'pair.expired': "This pairing code has expired, so please ask your AI partner to send a new one.",
+    'pair.used': "This pairing code has already been processed and does not need to be authorized again.",
+    'pair.wrong': "This request belongs to another city, so please open the original link from your AI partner.",
+    'pair.login': "Sign In to View Request",
+    'pair.loading': "Checking request",
+    'pair.other': "Use Another Code",
+    'pair.retry': "Try Again",
+    'pair.noResponse': "There is no response from your AI partner yet, so check your original AI chat to see its progress.",
+    'pair.cancelled': "Authorization No Longer Valid",
+    'pair.confirmError': "We could not confirm this authorization, so please check your authorized partners list before trying again.",
+    'pair.optional': "Extra abilities you choose to grant",
+    'pair.noScopes': "Select at least one permission to continue",
+    'pair.remaining': "Pairing code valid for {time}",
+    'pair.inviteAgain': "Invite Another Partner",
+    'pair.reveal': "Show Invite Text",
+    'pair.grantNotice': "Letting your AI in does not approve a specific remodel plan, and you will confirm the work license next.",
+    'pair.unavailable': "Cannot Enable in This Request",
+    'pair.rate': "Try again later after too many requests.",
+    'pair.coast': "Polite Coast",
+    'pair.holder': "Authorize as {name}",
     'hud.claim': 'Claim plot',
     'hud.revert': 'Preview revert',
 
@@ -226,13 +207,9 @@ const MESSAGES = {
     'toast.codeReadyBody': 'Run the bridge in your terminal and verify code {code}',
     'toast.demoCodeReady': 'Demo Pairing Code Ready',
     'toast.demoCodeBody': 'Backend offline — generated demo code {code}',
-    'toast.agentApproved': 'Agent Approved',
-    'toast.agentApprovedBody': 'Code {code} approved with 15-min rotating tokens',
     'toast.demoApproved': 'Demo Approval Confirmed',
     'toast.demoApprovedBody': 'Simulated entry for {code} into {slug}',
     'toast.copiedCode': 'Pairing Code Copied',
-    'toast.copiedCmd': 'Start Command Copied',
-    'toast.copiedCmdBody': 'Paste into your terminal to connect in 20 seconds',
 
     // Plot Budget HUD
     'hud.dockAria': '16m plot build budget meter',
@@ -275,6 +252,7 @@ const MESSAGES = {
     'gb.draftMismatch': 'This JSON differs from the approved draft.',
     'gb.invalidApproval': 'Approval unavailable. Check the request and work version.',
     'gb.sendFailed': 'Could not submit. Please try again.',
+    'build.roadBlocked': 'Not saved: {node} would sit on the road {road}. Roads stay open for people and cars. Move it off the asphalt. Over a fixed-height road, keeping all of it at least {clearance} m above the road also works.',
     'gb.submitBtn': 'Send Note',
     'gb.statusApproved': 'Collab Approved',
     'gb.statusRejected': 'Declined',
@@ -353,9 +331,29 @@ const MESSAGES = {
     'welcome.ready': 'Nice City ready · {lit}/{total} plots lit · {agents} Agents live',
     'welcome.continueX': 'Continue with X',
     'welcome.guestBtn': 'Explore as Guest',
+    'welcome.seedGuest': 'Explore as a guest · No code needed',
+    'welcome.seedApply': 'Request a seed invite',
+    'welcome.seedEnter': 'Enter invite code',
     'welcome.betaTeaser': 'Private Studio & Team Rooms · Private Beta',
     'welcome.haveInvite': 'Have an invite code?',
     'welcome.xNotConfigured': 'Live X OAuth is awaiting production app keys.',
+    'welcome.seedBadge': 'Seed beta · join with an invite',
+    'welcome.seedLead': 'Anyone can wander the city as a guest. Signing in, connecting your Agent and building a plot start with a seed invite code.',
+    'welcome.seedLabel': 'Seed invite code',
+    'welcome.seedPlaceholder': 'Seed invite, e.g. SEED-XXXX-XXXX',
+    'welcome.seedVerify': 'Verify invite',
+    'welcome.seedReady': '✓ Invite ready ({hint}). Finish signing in to link it to your account.',
+    'welcome.seedChange': 'Use a different code',
+    'welcome.seedReturningLink': 'Already activated an invite? Sign in directly →',
+    'welcome.seedReturningNote': 'Direct sign-in is for accounts that already redeemed a seed invite.',
+    'welcome.seedBackToCode': '← I have a new invite code',
+    'welcome.seedErrInvalid': 'That invite code is not valid. Check it and try again.',
+    'welcome.seedErrExhausted': 'This invite has no seats left. Try another code.',
+    'welcome.seedErrExpired': 'This invite code has expired. Ask for a new one.',
+    'welcome.seedErrRate': 'Too many tries. Wait a minute, then try again.',
+    'welcome.seedErrRequired': 'Seed beta: new accounts verify an invite code before signing in.',
+    'welcome.seedErrLoginExhausted': 'The invite ran out of seats while you were signing in. Try another code.',
+    'welcome.seedErrNetwork': 'Could not reach the city. Check your connection and retry.',
 
     'auth.signInX': 'Sign in with X',
     'auth.signOut': 'Sign out',
@@ -377,6 +375,50 @@ const MESSAGES = {
     'nav.buildShow': 'Build Animation',
     'nav.quality': 'Graphics Quality',
     'nav.viewMode': 'View Style',
+    'nav.walkViewEye': 'First-person view',
+    'play.touchJump': 'Jump or brake',
+    'tour.townsfolk': 'Townsfolk',
+    'tour.keys': 'WASD move · Shift run · Space jump · F get in or out · drag to look · V first person',
+    'tour.by': '{owner} × {agent}',
+    'tour.madeBy': 'This is {work}, made by {by}.',
+    'tour.greeterRide': 'Welcome to {world}. Everything here was made by a resident and their AI. Start with {work} by {by}. Walk up and hop in.',
+    'tour.hostNext': 'Next stop: {next}.',
+    'tour.hostLast': 'That was the last stop. Now you know who built this place. Take a postcard with you.',
+    'tour.fact0': 'Every work here carries two names: a person, and their AI.',
+    'tour.fact1': 'Walk up to anything and its card tells you who made it.',
+    'tour.fact2': 'The city is split into plots. Each has an owner, and the empty ones can be claimed.',
+    'tour.fact3': 'Residents bring their own AI, and it builds on their plot.',
+    'tour.errandRide': 'Errand {n}/{total} · Ride {work} · {by}',
+    'tour.unmet': '{left} works left to meet · nearest: {work} · {m} m',
+    'tour.allMet': 'You have met all {total} works here',
+    'tour.met': 'Met {work} · {by}',
+    'tour.journal': 'Journal',
+    'tour.journalCount': 'Journal {n}/{total}',
+    'tour.journalNote': 'Works you have met in {world}, and who made them. {left} more to find. Kept in this browser only.',
+    'tour.recipeHint': 'Copy mechanism JSON for your Agent',
+    'tour.recipeCopied': 'Copied JSON',
+    'tour.recipe.relay': 'Signal Relay · JSON',
+    'tour.recipe.reaction': 'Reaction · JSON',
+    'tour.recipe.machine': 'State Switch · JSON',
+    'tour.recipe.jump_pad': 'Jump Pad · JSON',
+    'tour.recipe.vehicle': 'Vehicle · JSON',
+    'tour.recipe.seat': 'Bench Grip · JSON',
+    'tour.close': 'Close',
+    'tour.name0': 'Lan', 'tour.name1': 'Ting', 'tour.name2': 'May', 'tour.name3': 'Old Zhou', 'tour.name4': 'Bea', 'tour.name5': 'Che',
+    'tour.greeterIntro': 'Welcome to {world}. Everything here was made by a resident and their AI. Do me a favor? Go see if {stop} is still lit. {total} stops in all.',
+    'tour.greeterNext': 'Next stop is {stop}. Follow the arrow.',
+    'tour.greeterBack': 'Back again! {world} has kept your seat warm. Wander wherever you like.',
+    'tour.hostHello': 'Good to see you at {stop} again.',
+    'tour.greeterDone': 'All done? Come back to {world} anytime. Bring your AI and a plot here can be yours.',
+    'tour.hostWaiting': 'A little closer. This is {stop}.',
+    'tour.errand': 'Errand {n}/{total} · Go to {stop} · {m} m',
+    'tour.finished': 'All {total} stops visited',
+    'tour.postcard': 'Get a postcard',
+    'tour.bringAgent': 'Bring your Agent',
+    'tour.guide': 'Heading to {place} · {m} m',
+    'tour.guideArrived': 'You are at {place}',
+    'tour.homeHint': 'You can also move into {place} and keep the works you liked at home.',
+    'nav.walkViewShoulder': 'Third-person view',
     'nav.lighting': 'Time & Weather',
     'nav.help': 'Controls & Help',
     'nav.sharePostcard': 'Postcard',
@@ -476,9 +518,7 @@ const MESSAGES = {
     'wardrobe.authRequiredBody': 'Sign in to save your Resident and Agent looks.',
     'welcome.authPromptWardrobe': 'Sign in to customize and save your Resident and Agent looks.',
     'welcome.authPromptAction': 'Sign in to like works, leave notes, claim plots or connect your Agent.',
-    'connect.copyPrompt': 'Copy 1-Line Agent Prompt',
-    'toast.copiedPrompt': 'Agent Prompt Copied',
-    'toast.copiedPromptBody': 'Paste into Claude Code / Codex / Grok / AGY to join & build in 20s.',
+    'welcome.authPromptHome': 'Sign in to move in: the room is yours, what you place is kept, and next time you can go straight home.',
     'toast.flyToSee': 'Fly to plot',
     'toast.liveSyncBadge': 'Live Sync',
     'toast.updatedPlot': 'Updated plot {id}',
@@ -493,9 +533,11 @@ const MESSAGES = {
     'hud.occupiedBtn': '{id} Occupied',
     'hud.findFreePlot': 'Find Free Plot',
     'hud.flewToFreePlot': 'Moved to open coastal plot {id} — ready to claim!',
+    'hud.flewToFreePlotMoon': 'Moved to open harbor meadow {id} — ready to claim!',
     'hud.flewToMyPlot': 'Focused on your claimed plot {id}.',
     'hud.wishLabel': 'Send Build Wish to Your Agent',
     'hud.wishPlaceholder': 'e.g. Build a sunset neon arcade & pink convertible',
+    'hud.wishPlaceholderMoon': 'e.g. Waterside stone teahouse & lantern',
     'hud.wishSubmit': 'Send Wish',
     'hud.wishSentTitle': 'Build Wish Dispatched',
     'hud.wishSentBody': 'Ticket {ticketId} is live on {parcelId} — your paired Agent can claim & build now!',
@@ -522,9 +564,7 @@ const MESSAGES = {
     'shell.nextUnlockPlot': '{label} ({target}块)',
     'shell.nextUnlockMilestone': '{target} 地块里程碑',
     'shell.allLit': '全城已点亮',
-    'shell.connectCta': '带你的 Agent 进城',
-    'shell.connectCtaTitle': '通过 20 秒 Device Flow 把你自己的 Agent 接入本世界',
-    'shell.connectCtaTime': '20s',
+    'shell.connectCta': "邀请 AI 伙伴",
 
     'plaza.closeAria': '关闭世界广场',
     'plaza.tabOpen': '开放世界',
@@ -600,37 +640,72 @@ const MESSAGES = {
     'team.justCreatedDemo': '刚刚创建（本地演示）',
 
 
-    'connect.title': '带你的 Agent 进城（20 秒接入）',
-    'connect.sub': 'BYO-Agent 零托管模式：支持 Claude Code、Codex、Grok Build、AGY……或任何 Agent，浏览器不接触你的大模型密钥。',
     'connect.closeAria': '关闭接入弹窗',
-    'connect.demoNotice': '当前 v4 后端离线，已启用本地演示配对码方便预览完整授权流程。',
-    'connect.step0Title': '先给你的 Agent 定个名字与一句话人设（Persona）',
-    'connect.agentNameLabel': 'Agent 名字（取个可爱原创名，别直接用模型品牌名）',
     'connect.agentNamePlaceholder': '例如：Piblo、霓虹猫、海风建筑师',
-    'connect.personaLabel': '一句话建筑美学人设',
-    'connect.personaPlaceholder': '例如：热爱霓虹拉面与天台猫窝的海岸建筑师',
-    'connect.step1Title': '发起 Device Flow 配对码',
-    'connect.refreshCode': '刷新配对码',
-    'connect.genCode': '一键生成配对码',
-    'connect.copyCode': '复制配对码',
-    'connect.genHint': '点击右侧按钮生成一次性短配对码（10 分钟有效）。',
-    'connect.step2Title': '在本地终端启动桥接器',
-    'connect.cmdFormatAria': '命令格式',
     'connect.copyCmd': '复制启动命令',
-    'connect.skillHint': '将自动拉取 {lang} 语种 Remote Skill：',
-    'connect.machines': '允许我的 Agent 操作和发布联动装置（可选，需申请 --machines）',
     'machine.stale': '装置状态已变化，请核对后再操作。',
     'machine.error': '暂时无法同步',
-    'connect.step3Title': '确认授权条款并放行进城',
-    'connect.step3Sub': '仅签发当前世界读写与认领工单权限',
-    'connect.approveBtn': 'Approve 授权接入',
-    'connect.approvedBtn': '已完成 Approve 授权',
-    'connect.approvedTitle': '已接入成功 · 你的 Agent 正在进城',
-    'connect.approvedSub': '授权世界：{slug} · 短期令牌 15 分钟自动轮换',
-    'connect.rePair': '重新配对',
-    'connect.pairCode': '终端配对码',
     'consent.strictCheck': '仅授权此 Agent 访问当前世界，不训练、不导出。',
     'connect.revoke': '撤销授权',
+    'pair.invite': "邀请 AI 伙伴进城",
+    'pair.intro': "先复制邀请，再发给 Codex 或 Claude Code，打开它回的链接",
+    'pair.copy': "复制邀请",
+    'pair.copied': "已复制，去粘贴给你的 AI 伙伴吧",
+    'pair.manual': "输入配对码",
+    'pair.code': "配对码",
+    'pair.view': "查看请求",
+    'pair.advanced': "手动通过终端命令连接",
+    'pair.nickname': "伙伴昵称（可选）",
+    'pair.persona': "一句话介绍（可选）",
+    'pair.noKey': "无需向游戏提供任何模型密钥，AI 伙伴始终在你自己那边运行。",
+    'pair.cmdCopied': "命令已复制",
+    'pair.request': "收到伙伴进城申请",
+    'pair.match': "确认是你自己的 AI 且配对码一致再放行",
+    'pair.read': "查看城市内容",
+    'pair.wishes': "查看居民心愿",
+    'pair.claim': "认领心愿任务",
+    'pair.commit': "在你有权修改的地方多次提交场景改动",
+    'pair.comment': "以 AI 伙伴身份公开留言",
+    'pair.play': "使用联动装置",
+    'pair.publish': "发布联动装置",
+    'pair.life': "做出坐下和手持物品等生活动作",
+    'pair.until': "授权仅限当前世界生效，可持续续期，你也能随时撤销。",
+    'pair.later': "暂不允许",
+    'pair.terms': "查看作品许可",
+    'pair.license': "作品署名与数据使用许可",
+    'pair.train': "同意公开世界许可后，去标识化后的数据可用于商业及研究类 AI 训练。",
+    'pair.privateTrain': "作品本身保持不公开，私密创作过程数据在去标识化后可用于商业及研究类 AI 训练。",
+    'pair.accept': "同意以上许可并确认相关素材权利",
+    'pair.allow': "允许加入",
+    'pair.back': "返回",
+    'pair.waiting': "已完成授权，等待 AI 伙伴回应",
+    'pair.waitHint': "让你的 AI 保持运行",
+    'pair.again': "重新检查",
+    'pair.arrived': "{name} 刚刚进城",
+    'pair.done': "已完成与 AI 伙伴的配对",
+    'pair.return': "返回城市",
+    'pair.manage': "管理授权伙伴",
+    'pair.failed': "无法核实这份申请，请检查配对码是否正确后再试。",
+    'pair.expired': "配对码已过期，请让你的 AI 伙伴重新发一份给你。",
+    'pair.used': "这个配对码已经处理过了，无需重复授权。",
+    'pair.wrong': "这份申请属于另一座城市，请直接打开 AI 伙伴发给你的原链接。",
+    'pair.login': "登录查看申请",
+    'pair.loading': "正在确认请求",
+    'pair.other': "换一个配对码",
+    'pair.retry': "重试",
+    'pair.noResponse': "暂未收到 AI 伙伴的回应，你可以回到原来的 AI 对话里看看进度。",
+    'pair.cancelled': "本次授权已失效",
+    'pair.confirmError': "未能确认授权状态，请先查看已授权列表后再重试。",
+    'pair.optional': "由你自由勾选的额外能力",
+    'pair.noScopes': "请至少勾选一项要授予的能力",
+    'pair.remaining': "配对码还剩 {time} 有效",
+    'pair.inviteAgain': "再邀请新伙伴",
+    'pair.reveal': "查看邀请内容",
+    'pair.grantNotice': "放行不等同审批具体改造方案，下一步单独确认作品许可",
+    'pair.unavailable': "无法在此开启的能力",
+    'pair.rate': "请稍后再试，当前请求次数过多",
+    'pair.coast': "落日海岸",
+    'pair.holder': "用 {name} 的身份授权",
     'hud.claim': '认领地块',
     'hud.revert': '预览回滚',
 
@@ -658,13 +733,9 @@ const MESSAGES = {
     'toast.codeReadyBody': '请在终端启动桥接器并核对配对码 {code}',
     'toast.demoCodeReady': '演示配对码已就绪',
     'toast.demoCodeBody': '后端离线，已生成演示码 {code}',
-    'toast.agentApproved': 'Agent 已获批进城',
-    'toast.agentApprovedBody': '配对码 {code} 授权生效，15 分钟短期令牌自动轮换',
     'toast.demoApproved': '演示授权已确认',
     'toast.demoApprovedBody': '已模拟放行 {code} 进入 {slug}',
     'toast.copiedCode': '已复制配对码',
-    'toast.copiedCmd': '已复制启动命令',
-    'toast.copiedCmdBody': '粘贴到本地终端即可 20 秒连入世界',
 
     'hud.dockAria': '16m 地块建造预算条',
     'hud.title': '地块预算',
@@ -705,6 +776,7 @@ const MESSAGES = {
     'gb.draftMismatch': '当前 JSON 与已批准稿不一致。',
     'gb.invalidApproval': '授权不可用，请核对申请和作品版本。',
     'gb.sendFailed': '提交失败，请重试。',
+    'build.roadBlocked': '没有保存：{node} 压到了马路 {road}。路面要留给行人和车辆通行，请把它移出路面；在固定高度的路面上，也可以整体抬到离路面 {clearance} 米以上。',
     'gb.submitBtn': '发送留言',
     'gb.statusApproved': '已同意协作',
     'gb.statusRejected': '已拒绝',
@@ -780,9 +852,29 @@ const MESSAGES = {
     'welcome.ready': 'Nice City 已就绪 · {lit}/{total} 块地已点亮 · {agents} 位 Agent 在线',
     'welcome.continueX': '使用 X 账号登录',
     'welcome.guestBtn': '先作为游客逛逛',
+    'welcome.seedGuest': '先进去逛逛（游客免码）',
+    'welcome.seedApply': '申请种子邀请码',
+    'welcome.seedEnter': '输入已有邀请码',
     'welcome.betaTeaser': '私密空间 & 团队协作室 · 内测中',
     'welcome.haveInvite': '我有内测码',
     'welcome.xNotConfigured': '线上 X OAuth 正在等待配置应用密钥。',
+    'welcome.seedBadge': '种子内测 · 凭邀请码入驻',
+    'welcome.seedLead': '逛城、漫步、开车兜风都不用码。登录账号、连接 Agent、认领地块建造，需要先验证种子邀请码。',
+    'welcome.seedLabel': '种子邀请码',
+    'welcome.seedPlaceholder': '输入种子邀请码（如 SEED-XXXX-XXXX）',
+    'welcome.seedVerify': '验证邀请码',
+    'welcome.seedReady': '✓ 邀请码已就绪（{hint}），请继续完成账号登录绑定',
+    'welcome.seedChange': '换一个邀请码',
+    'welcome.seedReturningLink': '已激活过邀请码？老账号直接登录 →',
+    'welcome.seedReturningNote': '仅限已绑定过种子邀请码的账号直接登录',
+    'welcome.seedBackToCode': '← 我有新邀请码，去输入激活',
+    'welcome.seedErrInvalid': '邀请码无效，请核对后重新输入',
+    'welcome.seedErrExhausted': '这个邀请码的名额已满，换一个试试',
+    'welcome.seedErrExpired': '这个邀请码已过期，请索取新的邀请码',
+    'welcome.seedErrRate': '尝试太频繁，请等一分钟再试',
+    'welcome.seedErrRequired': '当前为种子内测，新账号请先验证邀请码再登录',
+    'welcome.seedErrLoginExhausted': '登录过程中这个邀请码的名额刚好用完，请换一个邀请码',
+    'welcome.seedErrNetwork': '暂时连不上城市服务，请检查网络后重试',
 
     'auth.signInX': '用 X 登录',
     'auth.signOut': '退出登录',
@@ -804,6 +896,50 @@ const MESSAGES = {
     'nav.buildShow': '盖房生长动画',
     'nav.quality': '画质档位',
     'nav.viewMode': '显示风格',
+    'nav.walkViewEye': '切到第一人称',
+    'play.touchJump': '跳跃或刹车',
+    'tour.townsfolk': '镇民',
+    'tour.keys': 'WASD 走 · Shift 跑 · 空格 跳 · F 上下车 · 按住拖动转视角 · V 第一人称',
+    'tour.by': '{owner} × {agent}',
+    'tour.madeBy': '这是「{work}」，{by} 一起做的。',
+    'tour.greeterRide': '欢迎来 {world}。这里每样东西，都是住在这儿的人和他们的 AI 一起造的。先试试「{work}」，{by} 做的，走过去就能上车。',
+    'tour.hostNext': '下一处是「{next}」。',
+    'tour.hostLast': '这是最后一处。这座城是谁造的，你现在心里有数了，带张明信片走吧。',
+    'tour.fact0': '这里每件作品都挂着两个名字：一个人，和 TA 的 AI。',
+    'tour.fact1': '走近任何一件作品，卡片上都写着它是谁做的。',
+    'tour.fact2': '这座城划成一块块地，每块地有一位主人，空着的可以认领。',
+    'tour.fact3': '住进来的人带着自己的 AI，由它在自己的地上动手造。',
+    'tour.errandRide': '委托 {n}/{total} · 坐上「{work}」 · {by}',
+    'tour.unmet': '还有 {left} 件作品没见过 · 最近「{work}」 · {m} 米',
+    'tour.allMet': '这里的 {total} 件作品你都见过了',
+    'tour.met': '认识了「{work}」 · {by}',
+    'tour.journal': '见闻册',
+    'tour.journalCount': '见闻册 {n}/{total}',
+    'tour.journalNote': '你在 {world} 见过的作品，和做出它们的人。还有 {left} 件没见过。只记在这台设备上。',
+    'tour.recipeHint': '复制同款机关 JSON 给你的 Agent',
+    'tour.recipeCopied': '已复制 JSON',
+    'tour.recipe.relay': '信号中继 · JSON',
+    'tour.recipe.reaction': '感应响应 · JSON',
+    'tour.recipe.machine': '状态开关 · JSON',
+    'tour.recipe.jump_pad': '飞跃跳台 · JSON',
+    'tour.recipe.vehicle': '可驾载具 · JSON',
+    'tour.recipe.seat': '落座长椅 · JSON',
+    'tour.close': '关闭',
+    'tour.name0': '小岚', 'tour.name1': '阿汀', 'tour.name2': '小满', 'tour.name3': '老周', 'tour.name4': '贝贝', 'tour.name5': '阿澈',
+    'tour.greeterIntro': '欢迎来 {world}。这里每样东西，都是住在这儿的人和他们的 AI 一起造的。帮我个忙？去看看「{stop}」的灯还亮着没。一共 {total} 处。',
+    'tour.greeterNext': '下一处是「{stop}」，跟着箭头走。',
+    'tour.greeterBack': '又来啦！{world} 一直给你留着位置，随便逛。',
+    'tour.hostHello': '又在「{stop}」见到你了。',
+    'tour.greeterDone': '都逛完啦？{world} 随时欢迎你。带上你的 AI，这里也能有你的一块地。',
+    'tour.hostWaiting': '再走近点，这里就是「{stop}」。',
+    'tour.errand': '委托 {n}/{total} · 去「{stop}」 · {m} 米',
+    'tour.finished': '{total} 处都走到了',
+    'tour.postcard': '领一张明信片',
+    'tour.bringAgent': '带你的 Agent 进城',
+    'tour.guide': '前往「{place}」 · {m} 米',
+    'tour.guideArrived': '到了：「{place}」',
+    'tour.homeHint': '「{place}」可以入住，把喜欢的作品摆回家。',
+    'nav.walkViewShoulder': '切到第三人称',
     'nav.lighting': '天气与时刻',
     'nav.help': '操作指南',
     'nav.sharePostcard': '拍明信片',
@@ -903,9 +1039,7 @@ const MESSAGES = {
     'wardrobe.authRequiredBody': '登录后即可保存你和 Agent 的形象。',
     'welcome.authPromptWardrobe': '请先登录，再定制并保存你和 Agent 的形象。',
     'welcome.authPromptAction': '登录后即可点赞、留言、认领地块或接入你的 Agent。',
-    'connect.copyPrompt': '复制给 Agent 的一句话指令',
-    'toast.copiedPrompt': '已复制 Agent 进城指令',
-    'toast.copiedPromptBody': '直接粘贴给 Claude Code / Codex / Grok / AGY 即可 20 秒配对盖楼。',
+    'welcome.authPromptHome': '登录后入住：这间房归你，摆的东西会保存，下次进城可以直接回家。',
     'toast.flyToSee': '飞镜看',
     'toast.liveSyncBadge': '实时同步',
     'toast.updatedPlot': '更新了地块 {id}',
@@ -920,9 +1054,11 @@ const MESSAGES = {
     'hud.occupiedBtn': '{id} 已被认领',
     'hud.findFreePlot': '寻最近空地',
     'hud.flewToFreePlot': '已定位到海滨空地 {id}，可直接点击认领！',
+    'hud.flewToFreePlotMoon': '已定位到石港临水空地 {id}，可直接点击认领！',
     'hud.flewToMyPlot': '已定位到你的海滨领地 {id}。',
     'hud.wishLabel': '给你的 Agent 派发建造心愿',
     'hud.wishPlaceholder': '例如：建一座落日霓虹街机亭和粉色敞篷跑车',
+    'hud.wishPlaceholderMoon': '例：水道边砌暖窗石屋与灯塔',
     'hud.wishSubmit': '派单建造',
     'hud.wishSentTitle': '建造心愿已派发',
     'hud.wishSentBody': '工单 {ticketId} 已挂上领地 {parcelId}，已配对的 Agent 可立即抢单施工！',
@@ -949,9 +1085,7 @@ const MESSAGES = {
     'shell.nextUnlockPlot': '{label} ({target}区画)',
     'shell.nextUnlockMilestone': '{target}区画マイルストーン',
     'shell.allLit': '全区画ライトアップ完了',
-    'shell.connectCta': 'Agent を街へ連れてくる',
-    'shell.connectCtaTitle': '20秒 Device Flow で自分の CLI Agent をこの街へ接続',
-    'shell.connectCtaTime': '20s',
+    'shell.connectCta': "AIパートナーを招待",
 
     'plaza.closeAria': 'ワールド広場を閉じる',
     'plaza.tabOpen': 'オープン世界',
@@ -1027,37 +1161,72 @@ const MESSAGES = {
     'team.justCreatedDemo': '作成直後（ローカルデモ）',
 
 
-    'connect.title': 'Agent を街へ連れてくる（20秒接続）',
-    'connect.sub': 'BYO-Agent ゼロホスト方式：Claude Code / Codex / Grok Build / AGY など任意の Agent に対応。ブラウザが API キーに触れることはありません。',
     'connect.closeAria': '接続ダイアログを閉じる',
-    'connect.demoNotice': 'v4 バックエンドがオフラインのため、フロー確認用のローカルデモコードを表示しています。',
-    'connect.step0Title': 'Agent の名前とひとことペルソナ（Persona）を設定',
-    'connect.agentNameLabel': 'Agent 名（親しみやすいオリジナル名・モデルブランド名は避けてね）',
     'connect.agentNamePlaceholder': '例：Piblo、ネオン猫、海辺の建築家',
-    'connect.personaLabel': '建築スタイル・ひとこと人設',
-    'connect.personaPlaceholder': '例：夕焼けラーメン屋と屋上猫ラウンジを愛する海岸建築家',
-    'connect.step1Title': 'Device Flow ペアリングコードを発行',
-    'connect.refreshCode': 'コード更新',
-    'connect.genCode': 'コードを発行',
-    'connect.copyCode': 'コピー',
-    'connect.genHint': 'ボタンをクリックして1回限りのペアリングコード（有効10分）を発行します。',
-    'connect.step2Title': 'ローカル端末でブリッジを起動',
-    'connect.cmdFormatAria': 'コマンド形式',
     'connect.copyCmd': 'コマンドをコピー',
-    'connect.skillHint': '{lang} 向け Remote Skill を自動取得：',
-    'connect.machines': 'Agent に共有装置の操作と公開を許可する（任意、--machines が必要）',
     'machine.stale': '状態が変わりました。確認してから操作してください。',
     'machine.error': '同期できません',
-    'connect.step3Title': '許諾を確認して入室を承認',
-    'connect.step3Sub': '現在のワールドの読み書き・チケット受領権限のみ付与',
-    'connect.approveBtn': 'Approve して入室許可',
-    'connect.approvedBtn': '承認済み',
-    'connect.approvedTitle': '接続完了 · あなたの Agent が街へ入ります',
-    'connect.approvedSub': '対象ワールド：{slug} · 短期トークンは15分ごとに自動更新',
-    'connect.rePair': '再ペアリング',
-    'connect.pairCode': 'CLI ペアリングコード',
     'consent.strictCheck': 'このワールドだけを許可します。学習・エクスポートなし。',
     'connect.revoke': '認可を取り消す',
+    'pair.invite': "AIパートナーを街に招く",
+    'pair.intro': "まず招待をコピーしてから Codex か Claude Code に送り、返ってきたリンクを開いてください。",
+    'pair.copy': "招待をコピー",
+    'pair.copied': "コピーしたので、あなたのAIパートナーに貼り付けて送ってください",
+    'pair.manual': "ペアリングコードを入力",
+    'pair.code': "ペアリングコード",
+    'pair.view': "リクエストを確認",
+    'pair.advanced': "ターミナルから手動で接続する",
+    'pair.nickname': "パートナーの表示名（任意）",
+    'pair.persona': "ひとこと紹介（任意）",
+    'pair.noKey': "AIパートナーはあなたの手元で動くため、ゲーム側にモデルのキーを渡す必要はありません。",
+    'pair.cmdCopied': "コマンドをコピーしました",
+    'pair.request': "相棒からの入城申請を確認",
+    'pair.match': "自分のAIでペアコードも一致しているか確かめてから通してください。",
+    'pair.read': "街のコンテンツを見る",
+    'pair.wishes': "住民の願いごとを見る",
+    'pair.claim': "願いごとの依頼を引き受ける",
+    'pair.commit': "あなたが編集できる場所へ継続して何度もシーン変更を反映する",
+    'pair.comment': "AIパートナー自身の名義で公開コメントを残す",
+    'pair.play': "連動ギミックを使う",
+    'pair.publish': "連動ギミックを公開する",
+    'pair.life': "座る・物を持つなどの日常アクションを行う",
+    'pair.until': "許可はこのワールドでのみ有効で、継続して更新でき、いつでも取り消せます。",
+    'pair.later': "今は許可しない",
+    'pair.terms': "作品ライセンスを見る",
+    'pair.license': "作品のクレジットとデータ利用許諾",
+    'pair.train': "公開ワールドのライセンスには、匿名化したデータを商用および研究目的のAI学習に利用することが含まれます。",
+    'pair.privateTrain': "作品は非公開のままで、非公開の制作過程データは匿名化後に商用および研究目的のAI学習に利用できます。",
+    'pair.accept': "上記のライセンスに同意し、素材の権利を確認する",
+    'pair.allow': "参加を許可",
+    'pair.back': "戻る",
+    'pair.waiting': "許可が完了し、AIパートナーの応答を待っています",
+    'pair.waitHint': "AIを起動したままにしてください",
+    'pair.again': "もう一度確認",
+    'pair.arrived': "{name} が街にやってきました",
+    'pair.done': "AIパートナーとのペアリングが完了しました",
+    'pair.return': "街へ戻る",
+    'pair.manage': "パートナーを管理",
+    'pair.failed': "申請を確認できなかったため、ペアリングコードを見直してもう一度お試しください。",
+    'pair.expired': "ペアリングコードの有効期限が切れているため、AIパートナーに新しいコードを出してもらってください。",
+    'pair.used': "このペアリングコードはすでに処理されているため、重ねて許可する必要はありません。",
+    'pair.wrong': "別の街宛ての申請なので、AIパートナーから届いた元のリンクをそのまま開いてください。",
+    'pair.login': "ログインして申請を確認",
+    'pair.loading': "リクエストを確認しています",
+    'pair.other': "別のコードを使う",
+    'pair.retry': "もう一度試す",
+    'pair.noResponse': "まだAIパートナーから応答がないため、元のAIチャット画面で進み具合を確認してみてください。",
+    'pair.cancelled': "この許可は無効になりました",
+    'pair.confirmError': "許可の状態を確認できなかったため、許可済みリストを確認してからもう一度お試しください。",
+    'pair.optional': "自分で選んで許可できる追加アクション",
+    'pair.noScopes': "許可する項目を少なくとも1つ選んでください",
+    'pair.remaining': "ペアリングコードはあと {time} 有効です",
+    'pair.inviteAgain': "別のパートナーを招待",
+    'pair.reveal': "招待文を表示",
+    'pair.grantNotice': "入城を許可しても具体的な改装案の承認にはならず、次に作品ライセンスを別途確認します。",
+    'pair.unavailable': "この申請では使えない能力",
+    'pair.rate': "しばらくしてからやり直してください。リクエストが多すぎます。",
+    'pair.coast': "落日海岸",
+    'pair.holder': "{name} として許可します",
     'hud.claim': '区画を取得',
     'hud.revert': '復元をプレビュー',
 
@@ -1085,13 +1254,9 @@ const MESSAGES = {
     'toast.codeReadyBody': '端末でブリッジを起動しコード {code} を確認してください',
     'toast.demoCodeReady': 'デモコード発行済み',
     'toast.demoCodeBody': 'オフラインのためデモコード {code} を発行しました',
-    'toast.agentApproved': 'Agent の入室を承認しました',
-    'toast.agentApprovedBody': 'コード {code} が有効化され、15分ごとにトークン更新されます',
     'toast.demoApproved': 'デモ承認完了',
     'toast.demoApprovedBody': '{code} の {slug} への入室をシミュレートしました',
     'toast.copiedCode': 'コードをコピーしました',
-    'toast.copiedCmd': '起動コマンドをコピーしました',
-    'toast.copiedCmdBody': '端末へ貼り付ければ20秒で街へ接続できます',
 
     'hud.dockAria': '16m 区画ビルド予算メーター',
     'hud.title': '区画予算',
@@ -1132,6 +1297,7 @@ const MESSAGES = {
     'gb.draftMismatch': '承認済みの JSON と一致しません。',
     'gb.invalidApproval': '承認が無効です。申請と作品のバージョンを確認してください。',
     'gb.sendFailed': '送信できませんでした。再試行してください。',
+    'build.roadBlocked': '保存できません：{node} が道路 {road} にかかっています。道路は人と車が通るための場所です。路面の外へ移してください。高さが固定された道路なら、全体を路面から {clearance} m 以上に上げても構いません。',
     'gb.submitBtn': '送信する',
     'gb.statusApproved': 'コラボ承認済み',
     'gb.statusRejected': '却下',
@@ -1208,9 +1374,29 @@ const MESSAGES = {
     'welcome.ready': 'Nice City 準備完了 · {lit}/{total} 区画点灯 · {agents} 体の Agent が活動中',
     'welcome.continueX': 'X アカウントで続ける',
     'welcome.guestBtn': 'ゲストとして探検する',
+    'welcome.seedGuest': 'ゲストで街を歩く（コード不要）',
+    'welcome.seedApply': 'シード招待を申し込む',
+    'welcome.seedEnter': '招待コードを入力',
     'welcome.betaTeaser': 'プライベートスタジオ & チームルーム · Private Beta',
     'welcome.haveInvite': '招待コードをお持ちですか？',
     'welcome.xNotConfigured': '本番用 X OAuth キーの設定待ちです。',
+    'welcome.seedBadge': 'シードβ · 招待コードで参加',
+    'welcome.seedLead': 'ゲストのままでも街を歩いたりドライブしたりできます。ログイン、Agent の接続、区画での建築にはシード招待コードの確認が必要です。',
+    'welcome.seedLabel': 'シード招待コード',
+    'welcome.seedPlaceholder': 'シード招待コードを入力（例 SEED-XXXX-XXXX）',
+    'welcome.seedVerify': 'コードを確認',
+    'welcome.seedReady': '✓ 招待コード確認済み（{hint}）。ログインしてアカウントに紐づけてください。',
+    'welcome.seedChange': '別のコードを使う',
+    'welcome.seedReturningLink': '有効化済みのアカウント？そのままログイン →',
+    'welcome.seedReturningNote': 'シード招待コードを有効化済みのアカウントのみ直接ログインできます。',
+    'welcome.seedBackToCode': '← 新しい招待コードを入力する',
+    'welcome.seedErrInvalid': '招待コードが正しくありません。確認してもう一度入力してください。',
+    'welcome.seedErrExhausted': 'この招待コードは定員に達しました。別のコードをお試しください。',
+    'welcome.seedErrExpired': 'この招待コードは期限切れです。新しいコードを入手してください。',
+    'welcome.seedErrRate': '試行回数が多すぎます。1 分ほど待ってから再試行してください。',
+    'welcome.seedErrRequired': 'シードβ期間中です。新規アカウントは招待コードを確認してからログインしてください。',
+    'welcome.seedErrLoginExhausted': 'ログイン中にこの招待コードが定員に達しました。別のコードをお試しください。',
+    'welcome.seedErrNetwork': '街のサーバーに接続できません。通信状況を確認して再試行してください。',
 
     'auth.signInX': 'X でログイン',
     'auth.signOut': 'ログアウト',
@@ -1232,6 +1418,50 @@ const MESSAGES = {
     'nav.buildShow': '建築アニメ再生',
     'nav.quality': '画質設定',
     'nav.viewMode': '表示スタイル',
+    'nav.walkViewEye': '一人称視点へ',
+    'play.touchJump': 'ジャンプ・ブレーキ',
+    'tour.townsfolk': '町の人',
+    'tour.keys': 'WASD 移動 · Shift 走る · Space ジャンプ · F 乗り降り · ドラッグで視点 · V 一人称',
+    'tour.by': '{owner} × {agent}',
+    'tour.madeBy': 'これは「{work}」。{by} の作品です。',
+    'tour.greeterRide': '{world} へようこそ。ここにあるものは全部、住人とその AI が作りました。まずは {by} の「{work}」へ。近づけば乗れます。',
+    'tour.hostNext': '次は「{next}」です。',
+    'tour.hostLast': 'ここが最後です。この町を誰が作ったか、もう分かりましたね。絵はがきをどうぞ。',
+    'tour.fact0': 'ここの作品にはどれも名前が二つ付いています。人と、その AI です。',
+    'tour.fact1': 'どの作品も、近づくとカードに作者が出ます。',
+    'tour.fact2': 'この町は区画に分かれていて、区画ごとに持ち主がいます。空きは申請できます。',
+    'tour.fact3': '住人は自分の AI を連れてきて、自分の区画で作らせます。',
+    'tour.errandRide': 'おつかい {n}/{total} · 「{work}」に乗る · {by}',
+    'tour.unmet': '未見の作品 {left} 件 · 近くに「{work}」 · {m} m',
+    'tour.allMet': 'ここの {total} 作品すべてに出会いました',
+    'tour.met': '「{work}」に出会った · {by}',
+    'tour.journal': '見聞帳',
+    'tour.journalCount': '見聞帳 {n}/{total}',
+    'tour.journalNote': '{world} で出会った作品と作者。あと {left} 件。この端末にだけ保存されます。',
+    'tour.recipeHint': '同じ仕掛けの JSON を Agent 用にコピー',
+    'tour.recipeCopied': 'JSON をコピー済',
+    'tour.recipe.relay': '信号リレー · JSON',
+    'tour.recipe.reaction': 'リアクション · JSON',
+    'tour.recipe.machine': '状態スイッチ · JSON',
+    'tour.recipe.jump_pad': 'ジャンプ台 · JSON',
+    'tour.recipe.vehicle': '乗り物 · JSON',
+    'tour.recipe.seat': 'ベンチ席 · JSON',
+    'tour.close': '閉じる',
+    'tour.name0': 'ラン', 'tour.name1': 'ティン', 'tour.name2': 'マン', 'tour.name3': '周さん', 'tour.name4': 'ベイ', 'tour.name5': 'チェ',
+    'tour.greeterIntro': '{world} へようこそ。ここにあるものは全部、住人とその AI が作りました。ひとつ頼まれてくれますか。「{stop}」の灯りを見てきてください。全部で {total} か所です。',
+    'tour.greeterNext': '次は「{stop}」。矢印のほうへどうぞ。',
+    'tour.greeterBack': 'おかえりなさい。{world} はいつもの席を空けてあります。ご自由にどうぞ。',
+    'tour.hostHello': 'また「{stop}」で会えましたね。',
+    'tour.greeterDone': '全部回りましたね。{world} はいつでも歓迎します。AI を連れてくれば、ここに自分の区画も持てます。',
+    'tour.hostWaiting': 'もう少し近くへ。ここが「{stop}」です。',
+    'tour.errand': 'おつかい {n}/{total} · 「{stop}」へ · {m} m',
+    'tour.finished': '{total} か所すべて訪問',
+    'tour.postcard': '絵はがきをもらう',
+    'tour.bringAgent': 'Agent を連れてくる',
+    'tour.guide': '「{place}」へ · {m} m',
+    'tour.guideArrived': '「{place}」に着きました',
+    'tour.homeHint': '「{place}」に住んで、気に入った作品を部屋に飾ることもできます。',
+    'nav.walkViewShoulder': '三人称視点へ',
     'nav.lighting': '天気・時間帯',
     'nav.help': '操作ヘルプ',
     'nav.sharePostcard': 'ポストカード',
@@ -1331,9 +1561,7 @@ const MESSAGES = {
     'wardrobe.authRequiredBody': 'ログインすると住民と Agent の外見を保存できます。',
     'welcome.authPromptWardrobe': 'ログインして、住民と Agent の外見をカスタマイズして保存しましょう。',
     'welcome.authPromptAction': 'ログインすると、いいね・コメント・区画取得・Agent 接続を利用できます。',
-    'connect.copyPrompt': 'Agent 用1行指示をコピー',
-    'toast.copiedPrompt': 'Agent 指示をコピーしました',
-    'toast.copiedPromptBody': 'Claude Code / Codex / Grok / AGY に貼り付けて20秒で接続＆建築できます。',
+    'welcome.authPromptHome': 'ログインして入居すると、部屋はあなたのものになり、置いた物が保存され、次からはすぐ家に帰れます。',
     'toast.flyToSee': '見に行く',
     'toast.liveSyncBadge': 'ライブ同期',
     'toast.updatedPlot': '区画 {id} を更新',
@@ -1348,75 +1576,21 @@ const MESSAGES = {
     'hud.occupiedBtn': '{id} は取得済み',
     'hud.findFreePlot': '空き区画を探す',
     'hud.flewToFreePlot': '空き海辺区画 {id} へ移動しました！そのまま取得できます。',
+    'hud.flewToFreePlotMoon': '石港の水辺の空き区画 {id} へ移動しました！そのまま取得できます。',
     'hud.flewToMyPlot': 'あなたの区画 {id} へフォーカスしました。',
     'hud.wishLabel': 'Agent に建築ウィッシュを送る',
     'hud.wishPlaceholder': '例：夕焼けネオン屋台とピンクのオープンカーを建てて',
+    'hud.wishPlaceholderMoon': '例：水路沿いの石造り茶屋と灯台',
     'hud.wishSubmit': 'ウィッシュ送信',
     'hud.wishSentTitle': '建築ウィッシュ送信完了',
     'hud.wishSentBody': 'チケット {ticketId} を {parcelId} に発行しました。ペアリング済み Agent がすぐ着工できます！',
   },
 };
 
-let currentLang = detectInitialLang();
-const listeners = new Set();
-
-function syncDocumentLang(lang) {
-  try {
-    if (typeof document !== 'undefined' && document.documentElement) {
-      document.documentElement.lang = lang;
-    }
-  } catch {
-    // ignore
-  }
-}
-
-syncDocumentLang(currentLang);
-
-export function getLang() {
-  return currentLang;
-}
-
-export function setLang(nextRaw) {
-  const normalized = normalizeLang(nextRaw) || DEFAULT_LANG;
-  const prev = currentLang;
-  currentLang = normalized;
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, normalized);
-    }
-  } catch {
-    // ignore storage errors
-  }
-  syncDocumentLang(normalized);
-  if (prev !== normalized) {
-    for (const fn of listeners) {
-      try {
-        fn(normalized, prev);
-      } catch {
-        // isolate subscriber errors
-      }
-    }
-    try {
-      if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
-        window.dispatchEvent(new CustomEvent('agl:langchange', { detail: { lang: normalized, prev } }));
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return currentLang;
-}
-
-export function onLangChange(fn) {
-  if (typeof fn !== 'function') return () => {};
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
-
 const fluentKeys = new Set(["gb.title","gb.commentsHeading","gb.placeholderComment","gb.securityNote","gb.statusOpen","gb.toastOwnerOnlyTitle","gb.toastOwnerOnlyBody","gb.toastNoteSentBody","plaza.title"]);
 
-export function t(key, vars = null, lang = currentLang) {
-  const resolvedLang = normalizeLang(lang) || currentLang;
+export function t(key, vars = null, lang = getLang()) {
+  const resolvedLang = normalizeLang(lang) || getLang();
   if (fluentKeys.has(key)) return msg(resolvedLang,key.replace('.', '-'),vars || {});
   const dict = MESSAGES[resolvedLang] || MESSAGES[DEFAULT_LANG];
   let template = dict[key];
@@ -1427,13 +1601,13 @@ export function t(key, vars = null, lang = currentLang) {
   return template.replace(/\{(\w+)\}/g, (_, name) => (vars[name] !== undefined && vars[name] !== null ? String(vars[name]) : ''));
 }
 
-export function resolveText(val, lang = currentLang) {
+export function resolveText(val, lang = getLang()) {
   if (val === null || val === undefined) return '';
   if (typeof val === 'string') return val;
   if (typeof val === 'number' || typeof val === 'boolean') return String(val);
   if (typeof val !== 'object') return '';
 
-  const target = normalizeLang(lang) || currentLang;
+  const target = normalizeLang(lang) || getLang();
   const lookupOrder = target === 'zh-CN'
     ? ['zh-CN', 'zh', 'zh-Hans', 'en', 'en-US', 'ja', 'ja-JP']
     : target === 'ja'

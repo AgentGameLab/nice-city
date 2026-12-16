@@ -1,7 +1,7 @@
 import { safeFetchJson } from './request.js';
 import { socialText as l, soloCredit } from './social-text.js';
 import { workLink } from './work-link.js';
-import { getLang, resolveText } from './i18n.js';
+import { getLang, resolveText, t } from './i18n.js';
 import { msg } from './fluent.js';
 
 const esc = (v) => String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -35,6 +35,12 @@ export function localLink(url) {
 
 function errorText(result) {
   if (result.errorCode === 'RECENT_X_LOGIN_REQUIRED') return l('recentX');
+  // Seed beta: a mailbox that never redeemed an invite goes back to the invite step in the welcome card.
+  if (result.errorCode === 'SEED_INVITE_REQUIRED') return t('welcome.seedErrRequired');
+  if (result.errorCode === 'INVALID_SEED_INVITE') {
+    const reason = result.data?.error?.details?.reason;
+    return t(reason === 'exhausted' ? 'welcome.seedErrLoginExhausted' : reason === 'expired' ? 'welcome.seedErrExpired' : 'welcome.seedErrInvalid');
+  }
   if (result.status === 429) return l('slowDown');
   if (result.status === 401) return l('expired');
   if (/ALREADY_LINKED|IN_USE|CONFLICT/.test(result.errorCode)) return l('conflict');

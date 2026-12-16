@@ -1,0 +1,25 @@
+{
+  "ops": [{
+    "op": "add",
+    "node": {
+      "id": "shore_arrow",
+      "kind": "sign",
+      "transform": { "p": [8, 0, 8], "r": [0, 0, 0], "s": [1, 1, 1] },
+      "params": {
+        "text": "SEA  →", "style": "neon", "color": "#ffcf88", "bgColor": "#135964",
+        "emissive": true, "width": 2.4, "height": 0.8, "postHeight": 1.65
+      },
+      "meta": {
+        "workId": "shore", "parcelId": "p_0_0",
+        "machine": {
+          "initial": "parked",
+          "states": [
+            { "id": "parked", "on": { "turn": "seaward" } },
+            { "id": "seaward", "on": { "reset": "parked" } }
+          ]
+        },
+        "behaviors": [{ "type": "reaction", "listen": "shore/seaward", "fallback": "idle", "turn": 90 }]
+      }
+    }
+  }]
+}

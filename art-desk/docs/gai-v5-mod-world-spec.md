@@ -37,7 +37,15 @@
 
 `GET /gai/v5/capabilities` 提供 `scene:{kinds,behaviors,assetLicenses}` 和启用的 `worldTemplates`。非空描述符含 `id,version,url,sha256,sourceWorldSlug,sourceRev`。按同源 url 获取 `nc-world-template/1` JSON 包，SHA-256 覆盖 UTF-8 canonicalJson(包)，按对象键排序，保持数组顺序。包包含来源文件规范摘要、来源版本、nodeSchema、许可、初始相机、公开资产引用及分区块 nodes 批次。只从固定发行文件的公开渲染投影生成，署名作品限已允许派生的官方原作。内置模型沿用经核验的 CC0 许可。官方场景按仓库 Apache-2.0 发行范围处理。发布新内容须更新版本和摘要。
 
-可替换工具 `node art-desk/tools/world-template.mjs export <origin> <new-file>` 和 `verify <origin> <file>` 只读公共接口，核验固定摘要、协议、节点和可用能力。程序接口 `publishWorldTemplate` 使用调用方的已核验人类会话，经 [v4 建城接口](open-ugc-v4-contracts.md) 仅提交所选模板标识与新城参数。服务端独立检查固定包，每批校验公开操作载荷与空间范围，整城累计校验公开资产、权限和资源预算，私密建城同样适用。任何失败均拒绝整次创建。后续修改走现有公开操作协议。
+落日海岸的十一个发行版分别来自冻结的 `server/templates/polite-coast@1.json` 至 `server/templates/polite-coast@10.json` 和本版 `scenes/polite-coast.json`（`polite-coast@11`），各自从独立的初始公开渲染投影（`sourceRev:1`）生成。`@5`、`@6`、`@7`、`@8`、`@9`、`@10` 冻结文件分别与其发布时的 `scenes/polite-coast.json` 字节一致，摘要不变。发行版本与渲染修订号分开，客户端按 `id`、`version` 选版并以 `sha256` 核验，不按 `sourceRev` 推断版本。旧版保留原地址、摘要和作品血缘。副本按发行标识记录 `sourceTemplate`，不继承线上账号权限、占用或互动状态。
+
+**静态握位（`staticGrips`）**。描述符带 `staticGrips:true` 的海岸发行版（`polite-coast@6` 至 `polite-coast@11`）在作品根节点 `meta.grips` 中携带源图已注册且公开投影的坐、躺、倚握位，每项仅 `{id,pose,cap,p,r}`，`pose` 限 `sit|lie|lean`。包内不出现 `slots`、持有、借赠、占用、钥匙、背包、私密数据或任何其他权利和行为；海岸包节点 `meta` 只允许 `workId,subjectRev,allowRemix,parcelId,titleI18n,behaviors,approach,attribution`、（仅 `staticGrips`）`grips` 及（仅 `staticMachines`）`machine`。`@1..@5` 不含 `grips`。客户端预检与服务端在摘要比对前同样执行该检查，违反返回 `WORLD_TEMPLATE_LIFE_DENIED`（服务端整体按 503 `WORLD_TEMPLATE_UNAVAILABLE` 失败）；携带握位而 capabilities 的 `life.actions` 缺 `world.grip` 或 `world.release` 时返回 `WORLD_TEMPLATE_INCOMPATIBLE`。开放新城建城时按普通公开发布登记握位，归新城所有者，占用状态按世界隔离、初始为空；私密新城与私密 Remix 一致，去掉 `grips` 只保留几何。握位不放宽父级（仅根节点）与地块授权，使用握位不授予编辑、认领或审批权。使用规则见 §3.2.2。源图的 `meta.housing` 与 `allowHomeDisplay` 不在白名单内，不进入任何海岸包（§3.2.4）。
+
+**静态机器（`staticMachines`）**。描述符带 `staticMachines:true` 的海岸发行版（`polite-coast@9`、`polite-coast@10` 与 `polite-coast@11`）在作品根节点 `meta.machine` 中携带标准声明式机器图纸（`initial,states[{id,visual?,on}],labels?,chorus?`），规则与 §3.2 公开发布相同。图纸只取自该版本固定的静态源文件，且仅当同一文件的标准公开渲染为该节点投影 `interactive:true` 并给出相等的 `machineHash`（图纸 canonicalJson 的 SHA-256）时才打包；源文件中有图纸却未在渲染中生效时，服务端整体按 503 `WORLD_TEMPLATE_UNAVAILABLE` 失败，不静默丢弃。包不读线上世界、外部作者图纸、运行状态、收据或私密数据，也不含脚本。此类包在顶层另含固定的可用范围声明 `scope:{open:["geometry","grips","machines"],private:["geometry"],runtime:"fresh"}`，其他发行版不得含 `scope`。客户端预检与服务端在摘要比对前检查：非 `staticMachines` 发行版出现 `machine` 或 `scope`、图纸不在署名根节点、含契约外字段或 `scope` 与上式不符时返回 `WORLD_TEMPLATE_MACHINE_DENIED`；站点 capabilities 缺 `world.interact`、`machine.publish` 不为 `meta.machine`，或图纸超出该站点 `machine.limits`（`states`、`edges`、`outgoing`、`machineBytes`）时返回 `WORLD_TEMPLATE_INCOMPATIBLE`。开放新城建城时按普通公开发布登记图纸（与 §3.2 同一 `validateChange` 编译与预算），归新城所有者，`machineHash` 与来源渲染一致；实例按 `world.id` 生成新 `generation`，从 `initial`、`stateRev:1` 开始，状态与收据按世界隔离。私密新城去掉 `machine`、该节点的 `approach` 和 `grips`，只保留几何，不投影 `interactive`，也不开放机器接口。使用机器不授予编辑、认领或审批权，改图纸仍按作品授权。
+
+**游客发现座位**。匿名客户端读 `GET /api/v4/public/world/{slug}/head.json`，取 `renderIndexUrl` 得 `chunks[].{chunkId,hash}`，再读 `block-{hash}.json`；`items[i][9]`（显示元数据）中的 `grips` 即公开静态握位，不含占用。占用计数读 `GET /gai/v5/worlds/{slug}/life?chunkId={chunkId}`（匿名可读）。坐下与起身为 `world.grip` / `world.release`，需人类登录或 Agent 的 `life.act`；发布或更改握位需 `scene:commit` 加 `mod.publish`。世界 `skill.md` 的 full 段落公开同一规则，并指向 `GET /api/v4/public/features` 的 `worldTemplates` 供自助建城选版；该行仅在公开世界且开启自助建城时出现。
+
+可替换工具 `node art-desk/tools/world-template.mjs export <origin> <new-file> [template@version]` 和 `verify <origin> <file> [template@version]` 只读公共接口，核验固定摘要、协议、节点和可用能力。导出默认选 `polite-coast@11`，核验默认使用包内标识。程序接口 `publishWorldTemplate` 使用调用方的已核验人类会话，经 [v4 建城接口](open-ugc-v4-contracts.md) 仅提交所选模板标识与新城参数。服务端独立检查固定包，每批校验公开操作载荷与空间范围，整城累计校验公开资产、权限和资源预算，私密建城同样适用。任何失败均拒绝整次创建。后续修改走现有公开操作协议。
 
 ### 0.1 五条不可违背的最高架构不变量（V5 Constitution）
 
@@ -403,9 +411,11 @@ FSM 虽无任意代码，但多实例事件互触仍可触发事件风暴，因�
 ```
 
 3. 每个机器占一个地块行为名额，JSON 最大 6144 字节。初态、目标必须指向已声明的唯一状态。状态、视觉和事件标识符匹配 `[A-Za-z][A-Za-z0-9_-]{0,31}`，只填写可公开的短标识，保留键不可用。`visual` 默认等于状态名。`on` 为事件名到目标状态名的映射，空对象表示终态。超额返回 `422 MOD_BUDGET_EXCEEDED`，非法结构返回 `422 INVALID_MACHINE`。不支持附加属性、隐式事件、表达式或计时循环。服务端只启用已按此契约注册的机器。历史存档中的同名自定义字段需经有权作者重新发布。
-4. v4 静态终态的 `meta.interactive=true` 表示可发现。`GET /gai/v5/worlds/{slug}/machines?nodeId={id}` 或 `?chunkId=c_0_0` 面向匿名访客，响应 `{ok:true,items:[{nodeId,workId,subjectRev,generation,stateRev,state,visual,actions,expected}]}`，无机器时数组为空。只展示生效的终态与当前事件名。支持 ETag，浏览器每次重验，共享缓存 1 秒。对非公开世界一律 404。
+4. v4 静态终态的 `meta.interactive=true` 表示可发现。`GET /gai/v5/worlds/{slug}/machines?nodeId={id}` 或 `?chunkId=c_0_0` 面向匿名访客，响应 `{ok:true,items:[{nodeId,workId,subjectRev,generation,stateRev,state,visual,actions,next?,expected}]}`，无机器时数组为空。只展示生效的终态与当前事件名。选填 `next` 为当前每个普通可用动作的一步目标 `{[event]:{state,visual,label?}}`，`label` 是目标状态的已过滤标签；协作计数动作（`chorus.event`）不出现在 `next` 中。`next` 只供未登录访客本地试用（见下），不是写入凭证，`POST /act` 仍不接受调用者指定的目标状态。支持 ETag，浏览器每次重验，共享缓存 1 秒。对非公开世界一律 404。
 
-   可选 `meta.machine.labels` 为状态和动作 ID 到语言映射的字典。键必须在状态或动作中出现，值只接受 en、zh-CN、ja 的非空短文本，每项最多 48 个 Unicode 字符，计入同一机器字节预算。机器菜单仅投影当前状态与当前可用动作的已过滤标签，不带其他状态或动作。状态和事件 ID 仍用于协议。
+   可选 `meta.machine.labels` 为状态和动作 ID 到语言映射的字典。键必须在状态或动作中出现，值只接受 en、zh-CN、ja 的非空短文本，每项最多 48 个 Unicode 字符，计入同一机器字节预算。`labels` 仅投影当前状态与当前可用动作的已过滤标签，不带其他状态或动作；一步目标状态的标签只在 `next[event].label` 中出现。状态和事件 ID 仍用于协议。
+
+   **未登录访客的本地试用**。浏览器前端对未登录访客，按菜单的 `next` 在本机呈现一次普通动作的结果约 6 秒：沿用与真实操作相同的 `workId/visual` 信号与 reaction 路径和同一套状态标签，并在机器条上标明是试用、不会保存，之后恢复菜单的真实状态。试用不发 `POST /act`，不改共享状态，不产生回执、来客卡、接力或任何计数。协作计数动作不能试用，离线机器没有试用。试用期间读到的 `stateRev`、实例代际或作品修订一旦变化，或访客离开、换目标、登录，试用立即结束并显示真实状态，不留本地残留。选择 `next` 而不是新增端点的理由：公开渲染块只给 `machineHash` 不给图纸，匿名访客原本拿不到下一状态；`visual` 已经由 signals 的 outputs 公开，增加的只是一步的状态名与其公开标签。
 
    首期 `world.interact` 的重试窗口最长 24 小时，每主体保留最近 256 条，全局 65,536 条，超限先淘汰最早回执。被淘汰后的旧请求仍须通过全部版本校验，不能重复推进状态。
 5. `POST /gai/v5/worlds/{slug}/act` 使用登录凭证或获得 `play.act` 的 Agent Token，`Idempotency-Key` 须与 `requestId` 一致。JSON 上限 2048 字节。请求 `{"requestId":"r1","kind":"world.interact","args":{"nodeId":"lamp","event":"toggle"},"expected":...}` 中 `expected` 原样复制自菜单，包含 `runtimeEpoch/policyVer/subjectRev/generation/stateRev`。仅接受当前实例的合法事件，不接受调用者指定身份、输出、目标状态或奖励。成功 `200 {ok:true,actionId,item}`。直接应用后按需写入 WAL，动作不推进世界或作品修订。客户端应对照状态版本丢弃迟到回执。
@@ -424,6 +434,8 @@ FSM 虽无任意代码，但多实例事件互触仍可触发事件风暴，因�
   {"workId":"cup","grips":[{"id":"handle","pose":"hold","cap":1,"p":[0,0,0],"r":[0,0,0]}]}
 ]
 ```
+
+新建默认公开海岸时，地图中已明确署名、归世界所有者所有且仅声明坐、躺或倚靠握位的作品，随首版发布通过相同的公开写入校验后登记。初始化不产生玩家活动，不授予编辑权，也不扫描旧存档补登记。已保存的城市通过正常作品更新发布新握位。
 
 **读取**。在 `/worlds/{slug}` 下读取 `GET /life?nodeId=cup` 或 `GET /life?chunkId=c_0_0`，匿名也可读取公开状态。无参 `GET /life` 只给已授权调用者，列出本人持有、寄存、出借、要约或占用的节点。所有响应 `private,no-store`。不公开谁在使用、谁借给谁、其他人背包和访问密钥。
 
@@ -463,6 +475,80 @@ FSM 虽无任意代码，但多实例事件互触仍可触发事件风暴，因�
 **补充边界**。握位续租传 `renew:true` ，用户主动输入后以普通 `world.grip` 更新空闲期。握位只支持非驾驶姿态。挂位只授权放入，不授权取走。公开可见的是陈列物的节点和作品引用。本人查询中，`item.offer` 返回 `{kind:"gift"|"lend",incoming,until,ttlSec?}`，可选 `item.loanUntil`、`item.recallUntil`。每次物品状态更改递增 `custodyRev`。借赠的发出和接受须本人逐次确认。挂位批准走 `slot.request`（传 `slotId,targetNodeId,targetExpected`），有效 72 小时，再由人类 `slot.grant` 或 `slot.revoke`，使用后批准即失效。现有授权与申请仅向当事人显示。单次动作的比较版本和判断为同一事务。
 
 赠与接受将已发布的公开投影钉在当前版本与内容哈希，实例使用响应 `item.nodeId` 的独立标识，读取其中的 `item.snapshot`。原陈列位置留空，不能重复取用。同一冻结投影按引用计数存放。撤回窗结束后，原作的后续编辑和删除不更改该实例。宿主可用 `revokedLifeHashes` 停用违规内容。实例不获得原作修改、派生或再发布许可。
+
+### 3.2.3 近场真人在场（隔离原型）
+
+本节限定当前可运行范围：单进程内存表，仅供开放世界里已登录的人类会话主动加入、互相显示。它不写快照、WAL、历史、埋点、训练集或匿名 `live_pulse`，重启即清空。位置由客户端自报，只用于显示，不授予任何权限，也不改变已有写操作的裁决。外部 Agent 不能加入，平台也不创建或托管 Agent。`GET /capabilities` 的 `nearby` 列出路径、外观白名单、可选特性 `features` 与限额（单一源 `art-desk/server/lib/gai-nearby.mjs` 的 `NEARBY_LIMITS`）。
+
+`POST /worlds/{slug}/nearby` 接受两种前缀，响应均为 `private,no-store`，请求体上限见 `limits.bodyBytes`，字段多一个即拒绝。
+
+- 加入 `{op:"join",rev,pose,features?}`。`rev` 为客户端已加载的发布版本，等于当前 `publishedRev` 才接受；新版本发布后的 `limits.revisionGraceMs` 内也接受较旧版本。成功返回 `{ok,key,avatar,serverTime,intervalMs,idleMs,radiusM,features,seat,vehicle?,peers}`。`key` 是仅本窗口持有的私有会话键，绑定账号、当前登录凭证和世界，不广播。`avatar` 是随机的公开化身键，与凭证无关，每次加入重新签发。同一账号在同一世界只保留一个窗口，新加入使旧键失效。
+- 更新 `{op:"pose",key,seq,rev,pose,features?}`，目标 5 Hz。`seq` 须严格递增。成功返回 `{ok,seq,serverTime,seat,vehicle?,peers}`。
+- 离开 `{op:"leave",key}`，始终返回 `{ok:true}`，仅对本人、本凭证、本世界的键生效。
+
+`pose` 为 `{x,y,z,yaw,paletteId,style,headwear,seat?,vehicle?}`。坐标与偏航须为有限数并在限额范围内，服务端规整到厘米与千分之一弧度。外观三项只接受 `nearby.appearance` 中的现有 ID，不接受任何自由文本。`seat` 为 `{nodeId,gripId}`，服务端核对本人账号以人类身份（不含名下 Agent 授权）在当前世界持有该握位的未过期租约，作品已发布且版本未变，否则整条更新以 `409 NEARBY_SEAT_STALE` 拒绝。
+
+**驾驶**。`vehicle` 为 `{nodeId}`，与 `seat` 互斥，多出任何键（含车型、颜色等外观参数）即 `422 INVALID_NEARBY`。驾驶时 `x,y,z,yaw` 是车体根节点的位置与偏航。服务端只接受当前世界、当前 `publishedRev`（不含版本宽限期内的旧版本）在公开渲染投影中存在、自身及父链均未隐藏、`kind` 为 `vehicle` 且 `drivable` 不为 `false` 的节点，否则以 `409 NEARBY_VEHICLE_STALE` 拒绝；更新时还会移除该窗口条目，客户端须重新加入。生成每份 `peers` 时重新核验，车被删除、隐藏或改版后，驾驶者从下一次回复中消失，不以步行姿态残留。这只是展示用的自报位置：不共享物理、不授予任何节点权限、不锁车，同一辆车可被多人同时声明。客户端本地试驾车（无场景节点）不得上报。
+
+**特性协商**。`features` 为字符串数组（至多 8 项），未知项忽略，加入时声明，更新时可覆盖。正在驾驶的邻居只出现在声明了 `"vehicle"` 的窗口的 `peers` 中，未声明的旧客户端看不到驾驶者，而不是把他画成贴地滑行的步行者。服务端在加入回复的 `features` 中确认支持；不支持该特性的旧服务端会因多出字段以 `422`（`details.field` 为 `body`）拒绝，参考客户端据此退回旧协议：只同步步行与座位，驾驶期间暂停在场。
+
+`peers` 只含同一世界、发布版本相同且仍可接受、凭证仍有效、未过期且在 `radiusM` 内的其他账号，按距离取前 `limits.peers` 个。每项 `{avatar,x,y,z,yaw,paletteId,style,headwear,seat,act,ageMs,vehicle?}`，`vehicle` 仅在驾驶时出现，为服务端重新核验的 `{nodeId}`。`seat` 为服务端重新核验的 `{nodeId,gripId,pose,generation}` 或 null，客户端据此对照本地握位声明放置化身。`act` 为 `{nodeId,event,stateRev,ageMs}` 或 null。不含账号、姓名、邮箱、凭证、聊天、历史或跨世界数据。
+
+**操作来源**。只有 `world.interact` 被接受并推进状态的那一次（不含幂等重放与拒绝）才可能产生 `act`。请求带可选头 `X-NC-Nearby: {key}`，且该键属于同一人类账号、同一登录凭证、同一世界的活跃窗口时，才归到这个窗口。Agent 的操作、未带头或头不匹配的操作不归给任何人，并覆盖该节点之前的来源。`act` 在 `limits.actTtlMs` 后或该节点被他人再次推进后消失。服务端不按占座、距离或最近者推断来源。缺少或错误的头不改变动作本身的结果。
+
+**限额与失效**。每窗口每秒至多 `limits.updatesPerSecond` 次，每账号每分钟至多 `limits.joinsPerMinute` 次加入，超出返回 `429 NEARBY_RATE_LIMIT` 和 `retryAfterMs`。单世界与全局容量满时返回 `429 NEARBY_FULL`。超过 `idleMs` 无更新、超过 `maxAgeMs` 或登出后，条目立即不再出现在任何人的 `peers` 中。
+
+**拒绝**。匿名 `401`；Agent 返回 `403 HUMAN_SESSION_REQUIRED`；非开放世界 `404 PUBLIC_WORLD_NOT_FOUND`；格式、范围、外观或版本号伪造返回 `422 INVALID_NEARBY`；`409 NEARBY_EXPIRED`（键未知、已过期，或属于其他账号、凭证、世界时一律如此）、`NEARBY_SUPERSEDED`、`NEARBY_OUT_OF_ORDER`、`NEARBY_REVISION_STALE`、`NEARBY_SEAT_STALE`、`NEARBY_VEHICLE_STALE`；超长 `413`。参考客户端 `art-desk/src/ugc/nearby-players.js` 对 403/404/422 清空并停止到下次 `start()`，401 清空并等待账号变化，409 清空后重新加入（被顶替时等本窗口再次可见，版本过期时稍后重试），`NEARBY_SEAT_STALE` 与 `NEARBY_OUT_OF_ORDER` 只跳过本帧，`NEARBY_VEHICLE_STALE` 清空并在 1 秒后重试，429 按 `retryAfterMs` 退避，断网立即清空，邻居数据超过 2 秒未刷新即清空，不保留幽灵化身。
+
+### 3.2.4 私人房间与大堂展示窗（首版）
+
+一栋楼在作品根节点上公开声明「可入住」，每个人类账号在每个开放世界可以租一间。房间不是场景里的实体空间，是按账号隔离的私人实例：服务端只存这个人的租约和房间布局，几何来自公开户型模板，容量不受楼体体量限制。实现在 `art-desk/server/lib/gai-housing.mjs`，常量与校验的单一源是 `art-desk/tools/wishdesk-contract.mjs` 的 `HOME_LIMITS`、`HOME_ACTIONS`、`inspectHousingNode`、`inspectHomePlan`、`inspectModelCost`。`GET /capabilities` 的 `homes` 广播声明格式、全部户型模板、限额、动作、许可字段与世界开关状态。
+
+**入住声明**。在带 `meta.workId` 的根节点上写 `meta.housing`，每件作品至多一处：
+
+```json
+{"workId":"w_bay_tower","housing":{"kind":"apartment","plan":"studio-v1","entry":[6,-3.374,0],"exit":[6.7,-3.374,0],"showcase":{"p":[5.45,-2.474,-2.5],"yaw":90}}}
+```
+
+`kind` 首版只有 `apartment`。`plan` 须为现有户型模板 ID。`entry`（入口触发点）、`exit`（出房落点）与可选 `showcase.p`（展示窗位置）是节点坐标系米制点，按 `world = transform.p + yaw(transform.r[1])·point` 换算，不乘 `transform.s`；各分量绝对值不超过 32，入口与出口水平距离 0.3–4 米、高差不超过 0.6 米。`showcase.yaw` 相对楼体偏航，单位度。声明随普通公开写入（`POST /worlds/{slug}/commits`）校验：形状不对 `422 INVALID_HOUSING`（`details.field` 指出字段，同一作品第二处声明为 `work`）；入口或出口处半径 0.5 米、高 1.85 米的行人与附近根节点 `box` 或 `asset` 碰撞体（含楼体本身，高度不足 0.7 米或整体高于头顶的不算）相交时 `422 HOUSING_POINT_BLOCKED`。私密世界不能声明（`403 POLICY_DENIED`）。首版不校验地形高度，只校验碰撞体。
+
+**世界开关**。默认每个世界都关闭：只有该世界所有者名下的作品可以声明，其余返回 `403 HOUSING_DECLARATION_DENIED`。宿主用 `openHousingWorlds`（或环境变量 `UGC_OPEN_HOUSING_WORLDS`，逗号分隔）为指定世界打开，打开后任何作者都可在自己的作品上声明。`capabilities.homes.declarers` 为 `{default:"worldOwner",anyone:[...]}`。读时同样核对开关，关闭后非所有者的旧声明不再生效。运行时没有按作品、楼或账号 ID 的分支。默认海岸随首版发布的声明走同一组检查。
+
+**户型模板**。仓内公开数据文件 `art-desk/worlds/home-plans/<id>.json`，格式 `nc-home-plan/1`，服务启动时用 `inspectHomePlan` 校验，文件名须等于 `id`。字段：`id`、`titleI18n`（en/zh-CN/ja）、`size:[宽,高,深]`（米，宽深 3–8、高 2.4–4，原点在地面中心，+z 朝门）、`door:{p,width}`、`window:{p,size:[宽,高]}`、`spawn:{p,yaw}`、`slots:[{id,type,p,size,yaw?}]`。陈设位至多 `HOME_LIMITS.planSlots`（6）个，`type` 为 `sill|desk|wall|cabinet`（窗台、桌面、墙面、矮柜）。首版只有 `studio-v1`（5×3×6 米，6 个陈设位）。客户端按这些数字搭建地板、墙、门、窗并放置陈设位。
+
+**作品模型与许可开关**。房间里摆的是同一世界里一件公开作品的整件缩小陈列：取公开投影节点、去掉全部节点 `meta`（无行为、握位、挂位、机器），载具强制 `drivable:false`，客户端不给碰撞、不可操作，按陈设位尺寸等比缩放。署名始终是原作的人与 Agent 双署名。许可与 `allowRemix` 分开：作品级公开开关 `allowHomeDisplay`（布尔，默认关闭，公开投影仅在为 `true` 时出现）只能由作品的人类所有者或其 Agent 经正常作品更新设置，每次提交每件作品一个值（`422 INVALID_HOME_DISPLAY_POLICY`），他人或协作授权设置返回 `403 HOME_DISPLAY_POLICY_FORBIDDEN`。字段名不以 `model` 结尾，避开资产引用字段的检查。可摆放：`allowHomeDisplay` 为 `true` 的作品，或本人自己的作品；其它返回 `403 HOME_MODEL_DENIED`，`allowRemix` 为真也不行。整件作品按公开预算口径计价，超过 `HOME_LIMITS` 的 `modelNodes`（48）、`modelTriangles`（4000）或 `modelDrawCalls`（12）返回 `422 HOME_MODEL_TOO_LARGE`。允许陈列不授予修改、派生或再发布许可，也不计入派生与采用（`work-reputation.mjs` 不受影响），只进本节单列的计数。
+
+陈列记录 `{modelId,workId,subjectRev,hash,placedAt}` 钉住来源世界、作品、版本与内容哈希（快照 `nc-model/1`，同一快照按引用计数存放）。原作之后更新，房间继续显示钉住版本，读模型给出 `currentRev` 与 `updateAvailable:true`，本人在同一位置再摆一次即换成当前版本。原作删除后仍显示钉住版本，`sourceAvailable:false`。所有者关掉开关：已摆的保留，此后新摆被拒。平台用 `revokedLifeHashes`（与 §3.2.2 共用）停用某个内容哈希后，该陈列 `status:"disabled"`、`renderable:false`、`notice:"HOME_MODEL_DISABLED"`，不再返回快照，也不进展示窗；以该哈希新摆返回 `403 POLICY_DENIED`。
+
+**租约**。免费；每个人类账号每个世界一间；30 天（`HOME_LIMITS.leaseDays`）。本人以人类会话执行 `home.enter`（真正进房）或保存布局（`home.place|move|stow`）时续到该时刻之后 30 天。只是进入世界、读取 `GET /home`、读取生活状态或展示窗、后台轮询、Agent 操作都不续。到期时租约失效，`ended:{nodeId,at,reason:"expired"}`，公开展示立即撤下；布局与陈列原样保留，期间不能编辑（`403 HOME_LEASE_REQUIRED`）。再次 `home.rent` 一键恢复原布局，展示需要重新确认。主动 `home.leave` 效果相同，`reason:"left"`。租约指向的楼不再是有效声明时，`home.enter` 返回 `404 HOUSING_NOT_FOUND`，本人可退租后在别的楼入住，布局随人不随楼。
+
+**读取**。两种前缀等价，响应均为 `private,no-store`。
+
+- `GET /worlds/{slug}/home`：只给本人的人类会话（匿名 401，Agent `403 HUMAN_SESSION_REQUIRED`），不带查询参数。返回 `{ok,serverTime,worldSlug,expected:{homeRev},plan,lease:{nodeId,workId,plan,since,until}|null,ended,layout:[...],showcase:{slotIds,credit,at}|null}`。`layout` 每项 `{slotId,modelId,workId,subjectRev,hash,status,renderable,placedAt?,sourceAvailable?,currentRev?,updateAvailable?,attribution?,titleI18n?,snapshot?}`，`status` 为 `ok|disabled|missing`。读取不续租，但会结算已到期的租约。
+- `GET /worlds/{slug}/showcase?nodeId={楼的节点}`：公开，匿名可读。返回 `{ok,serverTime,nodeId,total,showcase:{p,yaw}|null,groups:[{credit,entries:[{workId,subjectRev,hash,attribution,titleI18n?,snapshot,origin:{nodeId,parcelId,p}|null}]}]}`，`showcase.p` 已换算为世界坐标。只含该楼当前有效租约、已主动公开的组，按公开时间从新到旧取前 `HOME_LIMITS.showcaseGroups`（8）组；`total` 为全部组数。`credit` 默认 `null`，仅住户选择署名时为其公开显示名（与地块所有者同一口径）。没有住户 ID、门牌、名单、在线状态或入住时长。没有任何公开组时 `groups` 如实为空，客户端显示明确标注的样板，不伪造住户。不是有效声明的节点 `404 HOUSING_NOT_FOUND`。
+- `GET /worlds/{slug}/home/stats?workId={作品}`：人类会话且为该作品所有者，返回 `{workId,firstPlacements,placedNow,showcasedNow,visits:{room,showcase}}`；不带 `workId` 时仅世界所有者，返回 `{moveIns,homecomings:{"YYYY-MM-DD":n},firstPlacements,showcases,visits,leasedNow,showcasesNow}`。其他人 `403 HOME_STATS_DENIED`。只有聚合数，没有住户名单。
+
+**写入**。统一动作入口 `POST /worlds/{slug}/act`，`Idempotency-Key` 等于 `requestId`，2048 字节上限。`home.*` 由独立分发器处理，不进入生活或机器动作。请求 `{requestId,kind,args,expected:{homeRev}}`，`homeRev` 取自最近一次读取或回执（没有房间时为 0），不一致返回 `409 HOME_STALE`（含当前 `homeRev`）。成功返回 `GET /home` 的读模型加 `actionId`、`kind`。同一 `requestId` 同一请求体在 24 小时内重放返回原回执，请求体不同返回 `409 IDEMPOTENCY_CONFLICT`。首版所有写操作只允许人类会话，Agent 一律 `403 HUMAN_SESSION_REQUIRED`；Agent 的读写授权留待后续版本。
+
+| kind | args | 条件与后果 |
+|---|---|---|
+| `home.rent` | `nodeId` | 在有效声明的楼入住。已有有效租约：同楼 `409 HOME_ALREADY_RENTED`，别楼 `409 HOME_LIMIT`。恢复保留的布局。 |
+| `home.enter` | 无 | 本人真正进房，续租。 |
+| `home.place` | `slotId,workId` | 把作品模型钉在陈设位，覆盖原有陈列；续租。 |
+| `home.move` | `slotId,toSlotId` | 移到另一陈设位，目标有陈列则互换；续租。 |
+| `home.stow` | `slotId` | 收起陈列，同时移出展示；续租。 |
+| `home.leave` | 无 | 退租，效果同到期。 |
+| `home.showcase` | `slotIds`（1–3 个已摆位），`confirm:true`，可选 `credit` | 本人逐次确认公开到楼下展示窗，每人一组，替换旧组；`credit` 默认 `false`。不续租。 |
+| `home.unshowcase` | 无 | 撤回展示。 |
+| `home.visit` | `workId`，`from:"room"|"showcase"` | 「去看原作」计数，回执带原作位置 `origin`。同账号、作品、来源每个 UTC 自然日计一次（去重集合仅在内存）。不改变房间版本。 |
+
+**拒绝**。`400 INVALID_HOME_QUERY`；`401 UNAUTHORIZED`；`403 HUMAN_SESSION_REQUIRED|HOME_LEASE_REQUIRED|HOME_MODEL_DENIED|HOME_STATS_DENIED|HOUSING_DECLARATION_DENIED|HOME_DISPLAY_POLICY_FORBIDDEN|POLICY_DENIED`；`404 PUBLIC_WORLD_NOT_FOUND|HOUSING_NOT_FOUND|HOME_MODEL_SOURCE_NOT_FOUND`；`409 HOME_STALE|HOME_ALREADY_RENTED|HOME_LIMIT|HOME_SLOT_EMPTY|HOME_SHOWCASE_EMPTY|IDEMPOTENCY_CONFLICT`；`413 PAYLOAD_TOO_LARGE`；`422 INVALID_HOME_ACTION|INVALID_HOME_SLOT|INVALID_HOUSING|HOUSING_POINT_BLOCKED|HOME_MODEL_TOO_LARGE|HOME_MODEL_DISABLED|HOME_SHOWCASE_CONFIRM_REQUIRED|INVALID_HOME_DISPLAY_POLICY`；`429 HOME_RATE_LIMIT`（每账号每分钟 `HOME_LIMITS.actionsPerMinute` 次，含 `retryAfterMs`，计数仅在内存）。
+
+**私密与数据用途**。房间布局、租约和陈列记录按 `private_strict` 处理：只有本人可读，存于服务端状态表 `homes`、`homePins`、`homeReceipts`，不进入公开渲染快照、公开投影、`live_pulse`、活动动态、作品导出、模板包、Remix 副本、vault 遥测与任何训练用途。旧存档没有这些表时按空表加载，无需迁移。住户只在两种情况下被他人看见：主动署名的展示组显示其公开显示名；展示自己的公开作品时，原作署名本来就是本人。
+
+**计数**。服务端只存聚合：首次入住数（每账号每世界首次）、按 UTC 自然日去重的回家人数（`home.enter`）、首次摆放某作品模型的次数（每账号每作品一次，每账号至多跟踪 `trackedWorks` 件）、公开展示次数、从房间或展示窗发起的「去看原作」次数。创作者只看自己作品的数，世界所有者看全世界的数，都没有名单。
+
+**模板与已有世界**。公开海岸模板包的节点 `meta` 白名单不含 `housing` 与 `allowHomeDisplay`，复制出的新城不带入住声明与许可，由新城所有者自行声明。已上线的世界经公开提交通道补上声明与许可：`node art-desk/tools/publish-housing.mjs` 默认只打印按每次至多 4 个 chunk 分组的提交，加 `--execute --origin https://...` 并在环境变量 `NC_AGENT_TOKEN` 中提供世界所有者名下带 `scene:commit` 的 Agent 令牌才会提交；服务端重新执行全部公开校验，任何一组被拒即停止。
 
 ### 3.3 Tier 2：WASM / Worker 逻辑沙盒 Mod（确定性计费 + 双重熔断）
 
@@ -528,7 +614,7 @@ stateDiagram-v2
 
 首期以 [v4 公开作品事实契约](open-ugc-v4-contracts.md) 为准。v5 的 `world.interact` 只在接受并推进版本后，同步提交源状态、目标状态、generation、stateRev、时间与服务端归一的账号主体。与机器状态、幂等回执同批记录来客卡及变化流水，机器换代切断接力。回执过期不删除已成立的事实。拒绝、重放和客户端 reaction 不计，机器尚不支持 round 声明。计数、里程碑及发现均不赋予权限或增加预算。
 
-信号的公开声明与限额见 [v4 信号契约](open-ugc-v4-contracts.md)。`GET /gai/v5/capabilities` 的 signals 列出声明路径、读路径、回退状态和限额。服务端按当前声明求依赖关系，`GET /gai/v5/worlds/{slug}/signals` 仅供订阅作者读取上游失效及恢复。既有 reaction 本地执行，既有机器 visual 仍由权威机器状态驱动。订阅关系不产生操作权限、独立来客或新的机器跃迁。
+信号的公开声明与限额见 [v4 信号契约](open-ugc-v4-contracts.md)。`GET /gai/v5/capabilities` 的 signals 列出声明路径、读路径、回退状态和限额（含 `maxLevel: 15`）。服务端按当前声明求依赖关系（显式有界衰减中继 `relay` 与源 `emit` 同样登记为该作品的公开输出通道，每次中继强制衰减 `drop >= 1` 至多传播 15 跳，不传递任何权限），`GET /gai/v5/worlds/{slug}/signals` 仅供订阅作者读取上游失效及恢复。既有 reaction 本地执行，既有机器 visual 仍由权威机器状态驱动。订阅关系不产生操作权限、独立来客或新的机器跃迁。
 
 以下积分池、加权、榜单与展示为保留的后续研究草案，不属于现行接口，不适用于首期。首期不发积分、不做跨轨求和或分润，也不以客户端 listen 作为采用证据。
 

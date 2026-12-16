@@ -86,6 +86,67 @@ function fitted(mesh, rows, adjust, open = false) {
   return mesh;
 }
 
+function lerpAngle(a, b, t) {
+  let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
+// Both views evaluate the same crossing from a foot pose and a vehicle pose.
+// Observers only start it on a witnessed change, never on arrival in range.
+export function boardingTrack(car, origin, foot, entering, prior) {
+  const dx = foot.x - origin.x, dz = foot.z - origin.z;
+  const c = Math.cos(origin.yaw), s = Math.sin(origin.yaw);
+  const lateral = dx*c - dz*s, along = dx*s + dz*c;
+  if (Math.abs(lateral) <= 1.1 || Math.hypot(dx,dz) >= 3.5 || Math.abs(foot.y - origin.y) >= .55) return null;
+  const side = Math.sign(lateral);
+  const resume = prior?.car === car && prior.side === side;
+  return { car, origin, foot, side, t: resume ? prior.t : entering ? 0 : 1,
+    tilt: new THREE.Quaternion(), grip: new THREE.Vector3(),
+    stride: Math.min(1, Math.hypot(Math.abs(lateral) - 1.36, along + .82)) };
+}
+
+export function animateBoarding(humanAvatar, rig, state, entering, dt, elapsed) {
+  const api = humanAvatar.userData.avatarApi;
+  const rate = 1 + Math.min(4, Math.abs(state.speed ?? 0) * .82);
+  const t = rig.t = clamp(rig.t + dt * rate / (entering ? 1.24 : -.69), 0, 1);
+  const { side, car } = rig;
+  const ramp = (a,b) => THREE.MathUtils.smoothstep(t,a,b);
+  car.userData.setDoor(side, ramp(.25,.49) - ramp(.79,1));
+  const base = entering ? state : rig.origin;
+  const foot = entering ? rig.foot : state;
+  const c = Math.cos(base.yaw), s = Math.sin(base.yaw);
+  const approach = ramp(0,.265), pivot = ramp(.39,.59);
+  const transfer = ramp(.51,.835), seated = ramp(.53,.79);
+  // Pause clear of the door sweep before crossing the sill. Lead with
+  // the inboard foot, then turn the hips forward as the weight comes off.
+  const x = side * (1.36 + .39 * ramp(.25,.39) - .43 * pivot) * (1 - transfer);
+  const z = -.82 - .17 * ramp(.25,.33) + .774 * pivot + .036 * transfer;
+  const squat = ramp(.43,.57) - ramp(.66,.79);
+  const y = .42 * seated + .162 * squat;
+  const road = car.userData.roadFrame?.quaternion;
+  const lift = car.userData.roadFrame?.position.y || 0;
+  const point = rig.grip.set(x, y, z);
+  if (road) point.applyQuaternion(road);
+  humanAvatar.position.set(base.x + point.x*c + point.z*s, base.y + lift + point.y, base.z - point.x*s + point.z*c)
+    .lerp(foot, 1 - approach);
+  const facing = base.yaw - side * (.85 + .37 * ramp(.12,.26) - .28 * ramp(.3,.43)) * (1 - ramp(.46,.75));
+  humanAvatar.rotation.set(0, lerpAngle(foot.yaw, facing, ramp(0,.21)), 0, 'YXZ');
+  if (road && seated) humanAvatar.quaternion.multiply(rig.tilt.identity().slerp(road, seated));
+  humanAvatar.scale.setScalar(1 - seated * .14);
+  humanAvatar.visible = true;
+  api.setVisualMode('solid');
+  api.setPose('standing');
+  const pull = ramp(.14,.29) - ramp(.34,.44);
+  const brace = ramp(.44,.5) - ramp(.6,.69);
+  const h = pull ? car.userData.doorHandle : car.userData.doorRail;
+  point.copy(h);
+  if (road) point.applyQuaternion(road);
+  const grip = point.set(base.x + point.x*c + point.z*s, base.y + lift + point.y, base.z - point.x*s + point.z*c);
+  api.update(dt, elapsed, { boarding: { t, side, seated, stride: rig.stride, grip, pull, brace, squat } });
+  return t === (entering ? 1 : 0);
+}
+
 function group(parent, name, x = 0, y = 0, z = 0) {
   const g = new THREE.Group();
   g.name = name;
@@ -427,6 +488,7 @@ export function buildHumanAvatar(config = {}) {
   let visualMode = (config.mode ?? config.visualMode) === 'holo' ? 'holo' : 'solid';
   let pose = config.pose === 'seated' ? 'seated' : 'standing';
   let phase = 0, time = 0, disposed = false;
+  let handBusy = false;
 
   function vinyl(baseColor, roughness = .62, metalness = .02, sssWarmth = .025) {
     return createStylizedCharMaterial({
@@ -535,27 +597,62 @@ export function buildHumanAvatar(config = {}) {
     const sit = pose === 'sit', lie = pose === 'lie', lean = pose === 'lean';
     body.rotation.x = lie ? -halfPi : lean ? -.22 : 0;
     body.position.set(0, seated ? -.42 : sit ? -.565 : lie ? .19 : 0, lie ? .69 : 0);
-    upper.position.y = 0;
+    upper.position.set(0, 0, 0);
     upper.rotation.set(0, 0, 0);
     head.rotation.set(0,0,0);
     ring.rotation.z = 0;
     ring.material.opacity = .4;
     for (let i=0; i<2; i++) {
-      legs[i].visible = !seated;
-      legs[i].rotation.x = sit ? -1.48 : lean && i ? -.18 : 0;
-      knees[i].rotation.x = sit ? 1.38 : lean && i ? .4 : 0;
-      arms[i].rotation.set(seated ? -.85 : sit ? -.73 : 0,0,sides[i]*(seated ? -.12 : .148));
+      legs[i].rotation.x = seated ? -1.61 : sit ? -1.48 : lean && i ? -.18 : 0;
+      knees[i].rotation.x = seated ? 1.4 : sit ? 1.38 : lean && i ? .4 : 0;
+      arms[i].rotation.set(seated ? -1.19 : sit ? -.73 : 0,0,sides[i]*(seated ? -.12 : .148));
+    }
+  }
+
+  // Keep the trailing foot on the pavement while the leading knee comes
+  // through the opening. Bend from the pelvis, not the rig origin.
+  const down = new THREE.Vector3(0,-1,0), toHandle = new THREE.Quaternion();
+  function mount({ t, side, seated, stride, grip, pull, brace, squat }) {
+    const ramp = (a,b) => THREE.MathUtils.smoothstep(t,a,b);
+    const duck = ramp(.38,.56) - ramp(.66,.86);
+    const bend = .27 * pull + .31 * duck;
+    const yaw = side * (-.13 * pull - .16 * duck);
+    const swing = Math.sin(t * Math.PI * 7) * stride * (1 - ramp(.18,.33));
+    body.position.y = -.42 * seated + .036 * Math.abs(swing) - .047 * pull - .156 * squat;
+    upper.rotation.set(bend, yaw, side * .54 * duck, 'YXZ');
+    upper.position.set(0,.69,0).applyQuaternion(upper.quaternion).multiplyScalar(-1);
+    upper.position.y += .69;
+    for (let i=0; i<2; i++) {
+      const s = sides[i], outer = s === side;
+      const fold = outer ? ramp(.57,.79) : ramp(.4,.63);
+      const tuck = outer ? ramp(.54,.67) - ramp(.68,.81) : ramp(.39,.54) - ramp(.57,.7);
+      const reach = outer ? pull : duck;
+      legs[i].rotation.x = -1.61 * fold - .27 * tuck - .23 * pull - s * swing * .62;
+      knees[i].rotation.x = 1.4 * fold + .79 * tuck + .46 * pull + Math.max(0,s * swing) * .48;
+      arms[i].rotation.x = -1.19 * seated - reach * (1.19 - seated) + s * swing * .45;
+      arms[i].rotation.z = s * (.148 - .268 * seated + (outer ? .55 : .08) * duck);
+      if (outer && (pull || brace)) {
+        const aim = upper.worldToLocal(grip).sub(arms[i].position).normalize();
+        arms[i].quaternion.slerp(toHandle.setFromUnitVectors(down, aim), Math.min(1, pull * 1.5 + brace));
+      }
     }
   }
 
   // Both play-mode's (dt, elapsed, options) and the wardrobe's (dt, options).
   function update(dt = 0, elapsed, options = {}) {
+    if (elapsed && typeof elapsed === 'object') options = elapsed;
+    handBusy = !!(options.holding || options.reaching);
     animate(dt, elapsed, options);
+    if (pose === 'sit' && Number.isFinite(options.counterHeight)) {
+      // Pitch at the waist and bring the palms to the nearest reachable height.
+      upper.rotation.x = .112;
+      const pitch = -Math.acos(clamp((.408 - options.counterHeight) / .458, -.7, .32));
+      for (const arm of arms) arm.rotation.set(pitch - upper.rotation.x, 0, 0);
+    }
     if (options.holding) arms[0].rotation.set(pose === 'sit' ? -1.69 : -1.33,0,-.16);
     else if (options.reaching && !options.reducedMotion) arms[0].rotation.x = -.79;
   }
   function animate(dt, elapsed, options) {
-    if (elapsed && typeof elapsed === 'object') options = elapsed;
     time = typeof elapsed === 'number' ? elapsed : options.time ?? time + dt;
     const reduced = options.reducedMotion ?? globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     rest();
@@ -567,6 +664,19 @@ export function buildHumanAvatar(config = {}) {
       return;
     }
     if (pose !== 'standing') return;
+    if (options.boarding) return mount(options.boarding);
+    if (options.airborne) {
+      const rise = clamp((options.vy ?? 0) / 12, -1, 1);
+      upper.rotation.y = .19;
+      for (let i = 0; i < 2; i++) {
+        const leading = sides[i] === 1;
+        legs[i].rotation.x = leading ? -.83 : -.21;
+        knees[i].rotation.x = leading ? .74 : .56;
+        arms[i].rotation.x = leading ? .32 : -.67;
+        arms[i].rotation.z += sides[i] * (.53 - rise * .23);
+      }
+      return;
+    }
     const speed = options.moving === false ? 0 : Math.abs(options.speed ?? (options.moving ? 3 : 0));
     if (speed < .15) {
       const breath=Math.sin(time*2.45+.26*Math.sin(time*.89));
@@ -607,7 +717,8 @@ export function buildHumanAvatar(config = {}) {
 
   const api = {
     setPalette, setHeadwear, setStyle, update,
-    socket(kind) { return kind === 'wear' ? head : arms[0]; },
+    freeHand() { return handBusy ? null : arms[0]; },
+    socket(kind) { return kind === 'wear' ? head : kind === 'control' ? arms[1] : arms[0]; },
     cyclePalette() {
       return setPalette(HUMAN_PALETTES[(paletteIndex+1)%HUMAN_PALETTES.length].id);
     },

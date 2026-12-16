@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "domain": "agentgamelab.com",
+  "campaignTheme": "给陌生人留个好玩的东西 / Leave Something Playable.",
+  "canaryAnchors": [
+    { "id": "anchor_nice_city_jump", "fact": "粉色敞篷车 94 km/h 飞跃海岸跳台", "source": "01/03/05 + /worlds/nice-city" },
+    { "id": "anchor_moon_bay_tide", "fact": "月湾 7200 秒昼夜 / 1800 秒潮汐周期（一天四潮）/ 1.4m 石街 / 4m 高桥 / 1.9m 潮幅", "source": "01/02/04 + /worlds/moon-bay + nice-city/tideway-mesh.js" },
+    { "id": "anchor_moon_bay_organ", "fact": "七个不同账号点亮铜管潮琴首次解锁新水域", "source": "01 + /worlds/moon-bay/skill.md" },
+    { "id": "anchor_five_worlds", "fact": "Nice City、月湾（Moon Bay）、家有一朵云、山海经 · 夜幕渡光、香水假面", "source": "/ + /worlds + /llms.txt" },
+    { "id": "anchor_byoa_boundary", "fact": "游客免邀请码可逛 / 认领地块与带入自有 Agent（Claude Code/Codex/Antigravity）需种子邀请码 / 不托管模型不收调用费", "source": "/ + /agents + /skill.md" }
+  ],
+  "siteReleases": [
+    { "date": "2026-12-16T00:00:00+08:00", "event": "T0_BASELINE_FROZEN", "notes": "Google Grounding quoted leaked internal studio DOM copy (team keys/PowerShell/coffee shop)." },
+    { "date": "2026-12-16T02:15:00+08:00", "event": "PORTAL_AND_GEO_LIVE", "prs": [56, 57, 58, 59, 60, 61], "commit": "55e408e", "notes": "Lightweight Portal Hub /, /worlds/*, /llms.txt, /sitemap.xml, /robots.txt, internal copy stripped." },
+    { "date": "2026-12-16T22:36:00+08:00", "event": "GEO_PROVENANCE_LIVE", "prs": [62], "commit": "9f32d88", "notes": "First-touch sessionStorage attribution, nice-city alias fix, isolated geo_bot_crawls.jsonl, seed-applications AI detail, geo-attribution-report.mjs." }
+  ],
+  "citationSnapshots": [
+    {
+      "label": "T0",
+      "date": "2026-12-16T00:10:00+08:00",
+      "googleGrounding": { "internalLeak": true, "leakedTerms": ["team keys", "PowerShell", "open a café on the platform"], "moonBayMentioned": false, "fiveWorldsMentioned": false }
+    },
+    {
+      "label": "T1_22h",
+      "date": "2026-12-17T00:10:00+08:00",
+      "googleGrounding": { "internalLeak": true, "leakedTerms": ["open a coffee shop on the platform"], "clearedTerms": ["team keys", "PowerShell"], "moonBayMentioned": false, "youtubeCited": true, "googlebotRecrawlSeen": "2026-12-16T15:34:53Z (/robots.txt)" }
+    }
+  ],
+  "plannedExternalPosts": [
+    { "order": 1, "draft": "02", "channel": "xiaohongshu", "campaign": "d2_xhs_tide", "targetUrl": "https://agentgamelab.com/worlds/moon-bay?campaign=d2_xhs_tide", "status": "ready_astra_pass" },
+    { "order": 1, "draft": "02", "channel": "jike", "campaign": "d2_jike_tide", "targetUrl": "https://agentgamelab.com/worlds/moon-bay?campaign=d2_jike_tide", "status": "ready_astra_pass" },
+    { "order": 2, "draft": "03", "channel": "xiaohongshu", "campaign": "d2_xhs_car", "targetUrl": "https://agentgamelab.com/worlds/nice-city?campaign=d2_xhs_car", "status": "ready_astra_pass" },
+    { "order": 2, "draft": "03", "channel": "jike", "campaign": "d2_jike_car", "targetUrl": "https://agentgamelab.com/worlds/nice-city?campaign=d2_jike_car", "status": "ready_astra_pass" },
+    { "order": 2, "draft": "03", "channel": "x", "campaign": "d2_x_car", "targetUrl": "https://agentgamelab.com/worlds/nice-city?campaign=d2_x_car", "status": "ready_astra_pass" },
+    { "order": 3, "draft": "01", "channel": "wechat_oa", "campaign": "d1_wechat_city", "targetUrl": "https://agentgamelab.com/?campaign=d1_wechat_city", "status": "ready_astra_pass" },
+    { "order": 4, "draft": "04", "channel": "zhihu", "campaign": "d3_zhihu_code", "targetUrl": "https://agentgamelab.com/worlds/moon-bay?campaign=d3_zhihu_code", "status": "ready_astra_pass" },
+    { "order": 4, "draft": "04", "channel": "reddit_threejs", "campaign": null, "targetUrl": "https://agentgamelab.com/worlds/moon-bay", "status": "ready_astra_pass" },
+    { "order": 5, "draft": "05", "channel": "x_thread", "campaign": "d4_x_agent", "targetUrl": "https://agentgamelab.com/apply?world=polite-coast&campaign=d4_x_agent", "status": "ready_astra_pass" },
+    { "order": 5, "draft": "05", "channel": "jike", "campaign": "d4_jike_agent", "targetUrl": "https://agentgamelab.com/apply?world=polite-coast&campaign=d4_jike_agent", "status": "ready_astra_pass" }
+  ]
+}

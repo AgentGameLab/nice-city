@@ -7,7 +7,8 @@ import { worldToChunk, worldToParcelCell, validateCommitSpatialScope } from './s
 import { moonLots, harborCommons, harborName } from '../../worlds/moon-bay/recipe.mjs';
 import { HAVEN_CAPABILITIES } from '../../tools/wishdesk-contract.mjs';
 import {
-  COAST, MOON_BAY, MOON_V1, MOON_FRONTIER, WORLD_TEMPLATES, SCENE_CAPABILITIES, releaseById, templateDigest, templateBatches, verifyWorldTemplate,
+  COAST, MOON_BAY, MOON_V1, MOON_FRONTIER, WORLD_TEMPLATES, SCENE_CAPABILITIES, STATIC_GRIP_POSES, MACHINE_TEMPLATE_SCOPE,
+  releaseById, templateDigest, templateBatches, verifyWorldTemplate,
 } from '../../tools/world-template.mjs';
 
 export const templateCapabilities = enabled => ({
@@ -36,9 +37,21 @@ function assetRecord(id, catalog) {
     contentSha256: digest.digest('hex') };
 }
 
-export function buildCoastPackage(source, readRender, assets) {
-  const { id, version, sourceWorldSlug, sourceRev } = COAST;
+// A blueprint enters a release only from the version-pinned source file, and only when the
+// standard public render of that same file declares it interactive with the same machineHash.
+function releaseMachine(release, display, sourceNode) {
+  const blueprint = sourceNode?.meta?.machine;
+  if (!release.staticMachines) return undefined;
+  if (blueprint === undefined && display.interactive === undefined && display.machineHash === undefined) return undefined;
+  ensure(blueprint && display.interactive === true && sourceNode.parent == null && sourceNode.meta.workId
+    && display.machineHash === templateDigest(blueprint));
+  return structuredClone(blueprint);
+}
+
+export function buildCoastPackage(source, readRender, assets, release = COAST) {
+  const { id, version, sourceWorldSlug, sourceRev } = release;
   const { chunks } = readRender('render-' + sourceRev + '.json');
+  const sourceNodes = new Map(source.nodes.map(node => [node.id, node]));
   const used = new Set();
   let count = 0;
   const batches = chunks.map(({ chunkId, hash }) => {
@@ -50,6 +63,13 @@ export function buildCoastPackage(source, readRender, assets) {
       for (const key of ['workId', 'subjectRev', 'allowRemix', 'parcelId', 'titleI18n', 'behaviors', 'approach']) {
         if (Object.hasOwn(display, key)) meta[key] = display[key];
       }
+      // Only registered, publicly projected seats. Occupancy lives in runtime rows, never in display meta.
+      if (release.staticGrips && display.grips && !display.slots) {
+        const grips = display.grips.map(({ id, pose, cap, p, r }) => ({ id, pose, cap, p, r }));
+        if (grips.every(g => STATIC_GRIP_POSES.includes(g.pose))) meta.grips = grips;
+      }
+      const machine = releaseMachine(release, display, sourceNodes.get(id));
+      if (machine) meta.machine = machine;
       if (display.attribution) {
         const { agentId, agentName, agentNameI18n, modelDeclared, ownerId, ownerName } = display.attribution;
         meta.attribution = { agentId, agentName, ...(agentNameI18n && { agentNameI18n }),
@@ -62,9 +82,30 @@ export function buildCoastPackage(source, readRender, assets) {
   ensure(count === source.nodes.length);
   const catalog = bundledCatalog(assets);
   const { pos, target, fov } = source.camera;
+  // Every blueprint in the source must surface through the render. None may be dropped silently.
+  if (release.staticMachines) {
+    const packed = batches.reduce((sum, { nodes }) => sum + nodes.filter(n => n.meta.machine).length, 0);
+    ensure(packed === source.nodes.filter(n => n.meta?.machine !== undefined).length);
+  }
   return { format: 'nc-world-template/1', id, version, sourceWorldSlug, sourceRev,
     sourceSha256: templateDigest(source), license: 'Apache-2.0', nodeSchema: 4,
+    ...(release.staticMachines && { scope: MACHINE_TEMPLATE_SCOPE }),
     camera: { pos, target, fov }, assets: [...used].sort().map(id => assetRecord(id, catalog)), batches };
+}
+
+// Seats and machines are open-world runtime. Like a private remix, a private copy keeps the
+// geometry only, without a blueprint or the approach point that would hint at an interaction.
+export function privateTemplateBatches(batches, template) {
+  for (const { ops } of batches) {
+    for (const { node } of ops) {
+      if (template.staticGrips) delete node.meta.grips;
+      if (template.staticMachines && Object.hasOwn(node.meta, 'machine')) {
+        delete node.meta.machine;
+        delete node.meta.approach;
+      }
+    }
+  }
+  return batches;
 }
 
 // The recipe is also the portable reference for a community-built Moon Bay.
@@ -92,8 +133,10 @@ export function buildMoonPackage(release=MOON_BAY) {
     clock: { cycleSec: 7200, tide: { periodSec: 1800, ampM: 1.9 } }, assets: [], batches };
 }
 
-export function planTemplate(pack) {
-  verifyWorldTemplate(pack, { ...machineCapabilities(), haven: HAVEN_CAPABILITIES, ...templateCapabilities(true) });
+// `release` defaults to the published descriptor; the default capabilities must pin it.
+export function planTemplate(pack, release = releaseById(pack?.id), worldTemplates = WORLD_TEMPLATES) {
+  verifyWorldTemplate(pack, { ...machineCapabilities(), haven: HAVEN_CAPABILITIES, ...templateCapabilities(true), worldTemplates },
+    release);
   const batches = templateBatches(pack);
   for (const { chunkId, ops } of batches) {
     const touched = ops.map(({ node }) => {
@@ -117,7 +160,7 @@ export function planTemplate(pack) {
       });
     }
   }
-  const { url, ...descriptor } = releaseById(pack.id);
+  const { url, ...descriptor } = release;
   const template = { ...descriptor, camera: pack.camera };
   if (pack.environment) template.environment = pack.environment;
   return { template, batches, lineage, spawn: pack.spawn || pack.camera.target };

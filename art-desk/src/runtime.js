@@ -6,8 +6,10 @@ import { createKit } from './kit/index.js';
 import { applyExternalPbr, isSafeTexturePath } from './kit/pbr/external-pbr.js';
 import { createSkySystem, computeAtmosphere } from './render/sky.js';
 import { syncLotSurface } from './render/lot-surface.js';
+import { coastRoadParts } from './render/coast-road.js';
 import { enhanceMaterialWithWeather, syncWeatherUniforms, tickWeatherUniforms } from './render/weather-uniforms.js';
 import { createPrecipitationSystem } from './render/precipitation.js';
+import { materialBases as matBases, materialBase } from './render/material-base.js';
 
 const OBJECT_DIR = new URL('./objects/', import.meta.url);
 const kindCache = new Map(); // kind -> { mod, version }
@@ -147,6 +149,8 @@ export class SceneRuntime {
 
   async apply(scene) {
     const wanted = new Map(scene.nodes.map((n) => [n.id, n]));
+    this.sceneId = scene.id;
+    this.coastParts = coastRoadParts(this.sceneId, id => wanted.get(id));
     for (const id of [...this.nodes.keys()]) if (!wanted.has(id)) this.#remove(id);
     // L2 并发流水线：先并发预加载全部唯一 kind 模块，再并发构建全部节点（消除 95 节点/20 GLTF 串行 RTT 阻塞）
     const uniqueKinds = [...new Set(scene.nodes.map((n) => n.kind))];
@@ -184,14 +188,25 @@ export class SceneRuntime {
       }
     }
 
-    const list = Array.isArray(upsertNodes) ? upsertNodes : [];
+    const list = Array.isArray(upsertNodes) ? [...upsertNodes] : [];
+    // A paint-only edit (including removal) also changes the deck material.
+    // Resolve both roles against this batch before building either node.
+    if (this.sceneId === 'polite-coast') {
+      const batch = new Map(list.map(n => [n.id, n]));
+      const parts = coastRoadParts(this.sceneId, id => batch.get(id) ?? this.nodes.get(id)?.json);
+      for (const id of new Set([...this.coastParts.keys(), ...parts.keys()])) {
+        if (parts.get(id) !== this.coastParts.get(id) && !batch.has(id) && this.nodes.has(id))
+          list.push(this.nodes.get(id).json);
+      }
+      this.coastParts = parts;
+    }
     if (list.length) {
       // 检查父依赖：若父节点既不在现有节点中也不在本批 upsert 中，且提供了全量快照则安全回退 apply()
       const batchIds = new Set(list.map((n) => n?.id).filter(Boolean));
       for (const n of list) {
         if (n?.parent && !this.nodes.has(n.parent) && !batchIds.has(n.parent)) {
           if (Array.isArray(allNodes)) {
-            await this.apply({ nodes: allNodes });
+            await this.apply({ id: this.sceneId, nodes: allNodes });
             return { addedIds: [], updatedIds: [], removedIds, fallbackFull: true };
           }
           break;
@@ -276,7 +291,13 @@ export class SceneRuntime {
       this.root.add(group);
     }
 
-    const lookKey = JSON.stringify([n.kind, n.params]);
+    // Only sloped, unpatterned launch surfaces have a direction. A change
+    // to the published behaviour or slope must invalidate the visual too.
+    const rampDirection = n.kind === 'box' && Array.isArray(n.meta?.behaviors)
+      && n.meta.behaviors.some(b => b?.type === 'jump_pad')
+      ? Math.sign(n.transform?.r?.[0] || 0) : 0;
+    const coastPart = this.coastParts?.get(n.id);
+    const lookKey = JSON.stringify([n.kind, n.params, rampDirection, coastPart]);
     const needsCheck = rec.lookKey !== lookKey || rec.kindVersion !== version;
     if (needsCheck) {
       changed = true;
@@ -310,7 +331,7 @@ export class SceneRuntime {
           const runtime = this;
           if (n.kind === 'obelisk') await this.kit.pbr.preload('obsidianGold', 256);
           content = await mod.build(params, {
-            THREE, quality: this.qualityPreset, env: this.env, terrain: this.#terrainQueryFor(n),
+            THREE, quality: this.qualityPreset, env: this.env, terrain: this.#terrainQueryFor(n), rampDirection, coastPart,
             get kit() { return runtime.kit; },
           });
         } catch (err) {
@@ -439,10 +460,15 @@ export function applyMotion(rec, elapsed) {
 export function partKeyOf(obj) { for (let o = obj; o; o = o.parent) if (o.userData?.partKey) return o.userData.partKey; return null; }
 
 const sharedWeatherMatCache = new WeakMap();
+// 派生材质（clone、天气增强）沿用源材质的同一份基准，与原先浅拷贝 userData 的语义一致
+function inheritMatBase(from, to) {
+  if (to && to !== from && !matBases.has(to) && matBases.has(from)) matBases.set(to, matBases.get(from));
+  return to;
+}
 
 function captureMatBase(m) {
-  if (!m.userData.base) {
-    m.userData.base = {
+  if (!matBases.has(m)) {
+    matBases.set(m, {
       color: m.color ? m.color.clone() : null,
       emissive: m.emissive ? m.emissive.clone() : null,
       emissiveIntensity: m.emissiveIntensity ?? 1,
@@ -451,7 +477,7 @@ function captureMatBase(m) {
       normalScale: m.normalScale ? m.normalScale.clone() : null,
       bumpScale: m.bumpScale,
       ...Object.fromEntries(pbrSlots.map((slot) => [slot, m[slot]])),
-    };
+    });
   }
   return m;
 }
@@ -462,14 +488,14 @@ function enhanceOneMat(m, allowShared) {
   if (allowShared) {
     let cached = sharedWeatherMatCache.get(m);
     if (!cached) {
-      cached = captureMatBase(enhanceMaterialWithWeather(m));
+      cached = captureMatBase(inheritMatBase(m, enhanceMaterialWithWeather(m)));
       cached.userData.sharedMaterial = true;
       sharedWeatherMatCache.set(m, cached);
     }
     return cached;
   }
-  const cloned = m.clone();
-  return captureMatBase(enhanceMaterialWithWeather(cloned));
+  const cloned = inheritMatBase(m, m.clone());
+  return captureMatBase(inheritMatBase(cloned, enhanceMaterialWithWeather(cloned)));
 }
 
 function captureBase(root) {
@@ -510,7 +536,7 @@ function ensureOwnedMaterials(o) {
     if (!m?.userData?.sharedMaterial) return m;
     const c = m.clone();
     c.userData = { ...m.userData, sharedMaterial: false };
-    return captureMatBase(c);
+    return captureMatBase(inheritMatBase(m, c));
   });
   o.material = Array.isArray(o.material) ? cloned : cloned[0];
   return cloned;
@@ -547,7 +573,7 @@ function applyPbr(mesh, material, id, scale, getKit, onBake) {
   pendingMaps.delete(material);
   const entry = id ? kit.pbr.acquire(id) : null;
   const maps = entry?.maps(scale / (mesh.geometry.userData.metreUV ? entry.recipe.metres : 1));
-  const base = material.userData.base;
+  const base = matBases.get(material);
   const next = {
     map: maps?.map, normalMap: maps?.normalMap, aoMap: maps?.orm, roughnessMap: maps?.orm, metalnessMap: maps?.orm,
   };
@@ -572,7 +598,7 @@ function applyExternalPbrOverride(mesh, material, pbrMaps, pbrKey, getKit, onBak
       for (const tex of clones) { try { tex?.dispose?.(); } catch {} }
       material.userData._extPbrClones = [];
     }
-    const base = material.userData.base;
+    const base = matBases.get(material);
     if (base && !bindings.get(material)?.entry) {
       for (const slot of ['map', 'normalMap', 'roughnessMap', 'bumpMap']) {
         material[slot] = base[slot] ?? null;
@@ -596,13 +622,17 @@ function applyExternalPbrOverride(mesh, material, pbrMaps, pbrKey, getKit, onBak
 }
 
 export function applyOverrides(root, ov, getKit, onBake) {
+  // Also applies to inspector previews. Never revive the old point-light
+  // socket or reapply the original glossy box multiplier to the asphalt.
+  if (root.userData.paintOnly) { root.visible = false; return; }
+  if (root.userData.coastDeck) ov = { ...ov, roughnessMul: 1 };
   tmp.set(ov.tint || '#ffffff');
   root.visible = ov.visible !== false;
   const parts = ov.parts || {};
   root.traverse((o) => {
     if (o.isMesh) {
       const po = parts[o.userData.partKey] || {};
-      o.visible = po.visible !== false;
+      o.visible = po.visible !== false && (!o.userData.coastDeck || ov.visible !== false);
       const recipe = po.pbrRecipe ?? ov.pbrRecipe ?? o.userData.kitRecipe ?? '';
       const pbrMaps = po.pbrMaps ?? ov.pbrMaps ?? null;
       const custom = hasCustomOverrides(ov, po) || !!recipe || !!pbrMaps || !!o.userData.kitProbe;
@@ -613,7 +643,7 @@ export function applyOverrides(root, ov, getKit, onBake) {
       const bright = (ov.brightness ?? 1) * (po.brightness ?? 1);
       const emitCfg = po.emit || ov.emit;
       for (const m of mats) {
-        const b = m?.userData?.base;
+        const b = materialBase(m);
         if (!b) continue;
         const requestedScale = Number(po.pbrScale ?? ov.pbrScale ?? 1);
         const scale = Number.isFinite(requestedScale) ? THREE.MathUtils.clamp(requestedScale, .1, 16) : 1;
@@ -723,7 +753,7 @@ export class Environment {
     }
   }
 
-  // 每帧：天穹跟镜头，雾随视距放宽，GPU 降水仅更新 1 个 vec3 uniform（0 JS 循环）
+  // 天穹跟镜头，雾随视距放宽，降水遮挡随局部建筑或所在网格更新。
   tick(dt, cam, target) {
     if (!cam) return;
     tickWeatherUniforms(dt);

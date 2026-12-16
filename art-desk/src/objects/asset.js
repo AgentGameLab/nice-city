@@ -9,14 +9,42 @@ export const PARAMS = [
 
 export const resetCatalog = resetCatalogCache;
 
-export async function build(p, { THREE }) {
+// The city streetlight is a single atlas mesh. Its diffuser has a separate
+// UV island. Keep the pole, cap and arm unlit while the light pool fades
+// the bulb with the sky. Only the immutable mask is shared across instances.
+let diffuserMask;
+function fitStreetlight(root, THREE) {
+  if (!diffuserMask) {
+    const pixels = new Uint8Array(32 * 32 * 4);
+    for (let y = 8; y < 13; y++) pixels.fill(255, (y * 32 + 12) * 4, (y * 32 + 16) * 4);
+    diffuserMask = new THREE.DataTexture(pixels, 32, 32);
+    diffuserMask.needsUpdate = true;
+  }
+  root.traverse(mesh => {
+    if (!mesh.isMesh || mesh.name !== 'streetlight' || !mesh.material?.map) return;
+    mesh.material = mesh.material.clone();
+    mesh.material.emissiveMap = diffuserMask;
+    // Socket space is bottom-centred. Place the emitter just below the lens.
+    root.userData.lightSocket = [-.094, .883, 0];
+  });
+}
+
+export async function build(p, { THREE, quality }) {
   const item = (await loadCatalogMap()).get(p.asset);
+  let hulls;
+  if (item?.id.startsWith('kenney-nature/tree_palm')) {
+    const { detailedPalm, palmHulls } = await import('../render/coastal-details.js');
+    hulls = palmHulls(item);
+    if (hulls && quality?.tier === 'high') {
+      return detailedPalm(item, p.animate === false ? 0 : p.speed ?? 1);
+    }
+  }
   // 目录里没有：按 id 猜路径（pack/name → assets/pack/name.gltf），仍然只允许 assets 下
   const src = item?.src || `art-desk/assets/${p.asset}.gltf`;
   const credit = item && item.license && !/^CC0\b/i.test(item.license)
     ? `${item.id} · ${item.author} · ${item.license}`
     : '';
-  return buildGltfNode({
+  const root = await buildGltfNode({
     THREE,
     src,
     alignBottomCenter: true,
@@ -27,4 +55,11 @@ export async function build(p, { THREE }) {
     assetId: p.asset,
     lightSocket: item?.lightSocket || null,
   });
+  if (item?.id === 'kaykit-city/streetlight') fitStreetlight(root, THREE);
+  if (hulls) root.userData.hulls = hulls;
+  if (quality?.tier === 'high' && item?.cat === 'building') {
+    const { dressCityBlock } = await import('../render/coastal-details.js');
+    dressCityBlock(root, item);
+  }
+  return root;
 }

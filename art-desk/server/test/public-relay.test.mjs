@@ -8,7 +8,7 @@ test('public relay • fresh cities, two owners and external tools over loopback
   const mailbox = new Map();
   let now = Date.now();
   const server = await createServer({
-    publicMode: true, privateBetaLock: true, selfServeWorlds: true, allowDemoLogin: false,
+    publicMode: true, privateBetaLock: true, selfServeWorlds: true, allowDemoLogin: false, loginInviteRequired: false,
     now: () => now,
     ugcSnapshotPath: '', vaultSink: {}, xOAuth: {clientId: ''},
     sendCityMail: async ({to, text}) => {

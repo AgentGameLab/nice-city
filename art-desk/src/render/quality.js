@@ -216,6 +216,7 @@ export class QualityManager extends EventTarget {
     this._fastSinceMs = 0;
     this._lastSwitchMs = 0;
     this._upgradedOnce = false;
+    this._driving = false;
   }
 
   get preset() {
@@ -276,8 +277,21 @@ export class QualityManager extends EventTarget {
     return Math.min(nativeDpr, this.preset.dprCap);
   }
 
-  recordFrame(frameMs, nowMs = performance.now()) {
-    if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return;
+  // driving：玩家正在操控载具（含停车未下车）。驾驶中不做一般降档和升档，
+  // 只保留持续严重慢帧（中位 > 66ms 达 3 秒）的降档保护；下车后两者重新累积持续条件。
+  recordFrame(frameMs, nowMs = performance.now(), driving = false) {
+    driving = driving === true;
+    if (driving !== this._driving) {
+      this._driving = driving;
+      this._slowSinceMs = 0;
+      this._fastSinceMs = 0;
+    }
+    if (!Number.isFinite(frameMs) || frameMs <= 0) return;
+    // 后台标签页的停顿不是设备慢，不计入
+    if (typeof document !== 'undefined' && document.hidden) return;
+    // 超长帧封顶计入而非丢弃：持续 250ms+ 的慢设备也能降档；
+    // 切后台回来、断点这类孤立长停顿只占环形缓冲 1 个样本，压不动中位数，不会误降档
+    frameMs = Math.min(frameMs, 250);
     this._totalFrames++;
     if (this._totalFrames <= 10) {
       this._emaFrameMs = frameMs;
@@ -295,8 +309,8 @@ export class QualityManager extends EventTarget {
     const median = this.getMedianFrameMs();
     const idx = QUALITY_TIERS.indexOf(this.tier);
 
-    // Step down if sustained > 38ms (< 26.3 FPS) for >= 3 seconds
-    if (median > 38 && idx > 0) {
+    // Step down if sustained > 38ms (< 26.3 FPS) for >= 3 seconds; while driving only > 66ms (< 15 FPS)
+    if (median > (driving ? 66 : 38) && idx > 0) {
       if (!this._slowSinceMs) this._slowSinceMs = nowMs;
       this._fastSinceMs = 0;
       if (nowMs - this._slowSinceMs >= 3000) {
@@ -310,6 +324,10 @@ export class QualityManager extends EventTarget {
       return;
     }
     this._slowSinceMs = 0;
+    if (driving) {
+      this._fastSinceMs = 0;
+      return;
+    }
 
     // Gentle step-up back toward recommendedTier if plenty of headroom (at most once, no thrashing)
     const maxAutoIdx = QUALITY_TIERS.indexOf(this.caps.recommendedTier);
