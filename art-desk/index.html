@@ -578,8 +578,10 @@
     subEl.textContent = sub;
     stageEl.textContent = ready;
   };
-  if (qs.get('world') && qs.get('world') !== 'polite-coast') {
-    identify('AgentGameLab', dict.sub, dict.engine);
+  const pathMatch = (location.pathname || '').match(/^\/worlds\/([a-z0-9-]+)\/?$/i);
+  const urlWorld = qs.get('world') || (pathMatch ? pathMatch[1] : '');
+  if (urlWorld && urlWorld !== 'polite-coast' && urlWorld !== 'nice-city') {
+    identify(urlWorld === 'moon-bay' ? 'Moon Bay' : 'AgentGameLab', dict.sub, dict.engine);
   } else {
     el.classList.add('nc-pl-coast');
   }

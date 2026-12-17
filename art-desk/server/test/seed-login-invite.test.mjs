@@ -396,7 +396,7 @@ test('stratified allocation is reproducible, prioritizes readiness, and sends on
   const messages = [];
   let persisted;
   const f = await fixture(t, { sendCityMail: async message => {
-    persisted ??= JSON.parse(await fs.readFile(f.snapshotPath, 'utf8'));
+    if (message.text.includes('#invite=')) persisted ??= JSON.parse(await fs.readFile(f.snapshotPath, 'utf8'));
     messages.push(message);
   } });
   const { admin, apply, assign } = registration(f);
@@ -418,18 +418,20 @@ test('stratified allocation is reproducible, prioritizes readiness, and sends on
     'creator_new','creator_new','creator_active','creator_active','collaborator']);
   const selected = await assign({ ...args, quotas: { explorer: 10 } });
   assert.ok(ready.every(row => selected.assignments.some(x => x.applicationId === row.id)));
-  assert.equal(messages.length, 0);
+  const inviteMsgs = () => messages.filter(m => m.text.includes('#invite='));
+  assert.equal(messages.length, 32); // 32 auto-receipt confirmation emails sent on first apply
+  assert.equal(inviteMsgs().length, 0);
   assert.equal(f.store.listSeedInvites().length, 0);
   const issued = (await assign({ ...args, dryRun: false })).assignments;
   assert.equal(persisted.seedAssignments.length, 10);
-  assert.equal(messages.length, 10);
+  assert.equal(inviteMsgs().length, 10);
   assert.equal(issued.length, 10);
   for (const [i, item] of issued.entries()) {
     assert.equal(item.applicationId, a.assignments[i].applicationId);
     assert.equal(item.experimentArm, a.assignments[i].experimentArm);
     assert.equal(item.deliveryStatus, 'sent');
     assert.equal(Date.parse(item.expiresAt) - Date.parse(item.assignedAt), 168 * 3600000);
-    assert.ok(messages[i].text.includes('https://city.example/?world=polite-coast#invite=' + item.code));
+    assert.ok(inviteMsgs()[i].text.includes('https://city.example/?world=polite-coast#invite=' + item.code));
     assert.ok(!JSON.stringify(persisted).includes(item.code));
     const invite = f.store.listSeedInvites().find(x => x.id === item.inviteId);
     assert.equal(invite.maxUses, 1);
@@ -437,7 +439,7 @@ test('stratified allocation is reproducible, prioritizes readiness, and sends on
   }
   const ids = issued.map(x => x.applicationId);
   assert.deepEqual((await assign({ applicationIds: ids, sendMail: true })).assignments, []);
-  assert.equal(messages.length, 10);
+  assert.equal(inviteMsgs().length, 10);
   assert.doesNotMatch(JSON.stringify(await admin()), /SEED-[A-Z0-9]{4}-|tokenHash/);
 });
 
@@ -471,8 +473,9 @@ test('activated account attribution and real Device Flow, build, claim and cross
   const { assignments } = await assign({ sendMail: true });
   const [first, second] = (await admin()).applications;
   const code = row => assignments.find(x => x.applicationId === row.id).code;
-  assert.match(f.messages.find(m => m.to === first.email).text, /邀请码[\s\S]+world=moon-bay#invite=/);
-  assert.match(f.messages.find(m => m.to === second.email).subject, /招待コード/);
+  assert.match(f.messages.find(m => m.to === first.email && !m.text.includes('#invite=')).text, /Piblo/);
+  assert.match(f.messages.find(m => m.to === first.email && m.text.includes('#invite=')).text, /邀请码[\s\S]+world=moon-bay#invite=/);
+  assert.match(f.messages.find(m => m.to === second.email && m.text.includes('#invite=')).subject, /招待コード/);
   assert.equal(first.attribution, 'unredeemed');
   const logins = [await f.emailLogin(first.email, { inviteCode: code(first) }),
     await f.emailLogin('friend@example.org', { inviteCode: code(second) })];
@@ -537,11 +540,15 @@ test('checkpoint failure returns 503, rolls back selection and never delivers a 
   });
   assert.equal((await apply({}, 503)).error.code, 'SEED_APPLICATION_UNAVAILABLE');
   assert.equal((await admin()).applications.length, 0);
+  assert.equal(f.messages.length, 0); // failed checkpoint never sends receipt email
   fail = false;
   await apply();
+  assert.equal(f.messages.length, 1); // first durable apply sends 1 receipt email
+  await apply(); // duplicate apply for same email must NOT resend receipt email
+  assert.equal(f.messages.length, 1);
   fail = true;
   assert.equal((await assign({ sendMail: true }, 503)).error.code, 'SEED_APPLICATION_UNAVAILABLE');
-  assert.equal(f.messages.length, 0);
+  assert.equal(f.messages.filter(m => m.text.includes('#invite=')).length, 0);
   assert.equal(f.store.listSeedInvites().length, 0);
   assert.equal((await admin()).applications[0].status, 'pending');
   fail = false;
@@ -549,7 +556,7 @@ test('checkpoint failure returns 503, rolls back selection and never delivers a 
   const snapshot = JSON.parse(await fs.readFile(f.snapshotPath, 'utf8'));
   assert.equal(snapshot.seedAssignments.length, 1);
   assert.equal(snapshot.seedInviteTokenIndex.length, 1);
-  assert.equal(f.messages.length, 1);
+  assert.equal(f.messages.filter(m => m.text.includes('#invite=')).length, 1);
 
   // Concurrent assign calls serialize across mail delivery, and a post-mail checkpoint
   // glitch preserves the issued response and records delivery_pending on disk rather than created_unsent.
@@ -570,7 +577,7 @@ test('checkpoint failure returns 503, rolls back selection and never delivers a 
   assert.equal(firstRun.assignments.length + secondRun.assignments.length, 1);
   const winner = firstRun.assignments[0] || secondRun.assignments[0];
   assert.equal(winner.deliveryStatus, 'sent');
-  assert.equal(f.messages.length, 2);
+  assert.equal(f.messages.filter(m => m.text.includes('#invite=')).length, 2);
   const diskAfterMailGlitch = JSON.parse(await fs.readFile(f.snapshotPath, 'utf8'));
   const diskAssignment = Object.fromEntries(diskAfterMailGlitch.seedAssignments)[winner.inviteId];
   assert.equal(diskAssignment.deliveryStatus, 'delivery_pending');

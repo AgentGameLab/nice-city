@@ -1317,7 +1317,7 @@ export function mountPlotHud({
     ctx.textBaseline = 'middle';
     ctx.fillText(truncateText(ctx, coordLabel, coordW - 28), 60, 63);
 
-    const brandLabel = 'Nice City';
+    const brandLabel = isMoonWorld() ? 'Moon Bay · AgentGameLab' : 'Nice City · AgentGameLab';
     ctx.font = '700 14px "Segoe UI", "PingFang SC", sans-serif';
     const brandW = ctx.measureText(brandLabel).width + 34;
     const pillGrad = ctx.createLinearGradient(W - 44 - brandW, 44, W - 44, 44);
@@ -1433,12 +1433,15 @@ export function mountPlotHud({
       <div class="ugc-share-actions">
         <button type="button" class="ugc-btn ugc-btn-sm" data-sact="recapture">${escapeHtml(t('share.recapture'))}</button>
         <div class="ugc-share-actions-right">
+          <button type="button" class="ugc-btn" data-sact="copy-img">
+            <span>${escapeHtml(getLang() === 'zh-CN' ? '复制海报图' : 'Copy Image')}</span>
+          </button>
           <button type="button" class="ugc-btn" data-sact="download">
             ${iconSvg('download', 'ugc-ic ugc-ic-sm')}
             <span>${escapeHtml(t('share.download'))}</span>
           </button>
           ${!local && typeof navigator?.share === 'function' ? `<button type="button" class="ugc-btn" data-sact="native">${socialText('native')}</button>` : ''}
-          ${local ? '' : `<a class="ugc-btn" href="${escapeHtml(intentUrl)}" target="_blank" rel="noopener noreferrer">
+          ${local ? '' : `<a class="ugc-btn" data-sact="post-x" href="${escapeHtml(intentUrl)}" target="_blank" rel="noopener noreferrer">
             ${iconSvg('share', 'ugc-ic ugc-ic-sm')}
             <span>${escapeHtml(t('share.postX'))}</span>
           </a>`}
@@ -1480,6 +1483,23 @@ export function mountPlotHud({
 
   const claim = root.querySelector('[data-el="claim"]');
   const claimShare = root.querySelector('[data-el="share-claim-x"]');
+  claimShare?.addEventListener('click', () => {
+    void recordFunnelEvent('share_x_click', {
+      world_slug: activeSlug,
+      plot_id: budgetScratch.parcelId || '',
+      entry: 'claim_hud',
+    });
+  });
+  $shareModal?.addEventListener('click', (ev) => {
+    if (ev.target?.closest?.('[data-sact="post-x"]')) {
+      void recordFunnelEvent('share_x_click', {
+        world_slug: activeSlug,
+        plot_id: shareState.work?.parcelId || budgetScratch.parcelId || '',
+        work_id: shareState.work?.id || '',
+        entry: 'share_card',
+      });
+    }
+  });
   const revert = root.querySelector('[data-el="revert"]');
   const ownedParcelIds = new Set();
   let claimSession = 0;
@@ -1689,8 +1709,14 @@ export function mountPlotHud({
 
   $plotWishForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!isAuthenticated()) return onRequireAuth();
-    const body = String($plotWishInput?.value || '').trim();
+    const draftBody = String($plotWishInput?.value || '').trim();
+    if (!isAuthenticated()) {
+      if (draftBody) {
+        try { sessionStorage.setItem('agl:seed_draft_v1', JSON.stringify({ firstIdea: draftBody.slice(0, 80), parcelId: budgetScratch.parcelId || '' })); } catch {}
+      }
+      return onRequireAuth();
+    }
+    const body = draftBody;
     if (!body || $plotWishSubmit.disabled) return;
     const parcelId = budgetScratch.parcelId;
     const gx = Number.isFinite(lastGx) ? lastGx : 0; // snapped only when there is no pointer target
@@ -1996,10 +2022,24 @@ export function mountPlotHud({
       }});
     }
     else if (act === 'recapture') openShareCard(shareState.work);
+    else if (act === 'copy-img' && shareState.dataUrl) {
+      try {
+        const blob = await (await fetch(shareState.dataUrl)).blob();
+        if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          btn.textContent = getLang() === 'zh-CN' ? '已复制图片 ✓' : 'Image Copied ✓';
+          setTimeout(() => { btn.textContent = getLang() === 'zh-CN' ? '复制海报图' : 'Copy Image'; }, 2000);
+        } else {
+          emitToast(t('share.title'), getLang() === 'zh-CN' ? '当前浏览器不支持直接复制图片，请点下载保存' : 'Clipboard image copy unavailable; use Download instead', 'info');
+        }
+      } catch {
+        emitToast(t('share.title'), getLang() === 'zh-CN' ? '复制图片失败，请点下载保存' : 'Could not copy image; use Download instead', 'info');
+      }
+    }
     else if (act === 'download' && shareState.dataUrl) {
       const a = document.createElement('a');
       a.href = shareState.dataUrl;
-      a.download = `agent-city-${activeSlug}-${shareState.work?.parcelId || 'plot'}.png`;
+      a.download = `agentgamelab-${activeSlug}-${shareState.work?.parcelId || 'plot'}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();

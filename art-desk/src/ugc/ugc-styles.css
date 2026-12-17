@@ -4238,18 +4238,18 @@ body[data-play-active=true] #stage .nc-machine-bar:not([hidden]) {
 @media (max-width: 1080px) {
   body[data-play-active=true]:has(.nc-visibility:not([hidden])) {
     .nc-topbar .nc-brand-pill { max-width: 106px !important; }
-    #stage .nc-forecast { left: 132px; top: 17px; }
-    #stage .nc-forecast #fc-card { position: absolute; left: -120px; top: 89px; }
+    #stage .nc-forecast { left: 156px; top: 62px; }
+    #stage .nc-forecast #fc-card { position: absolute; left: -136px; top: 44px; }
     .nc-forecast .fc-pill { padding: 0; justify-content: center; width: 36px; height: 36px; }
     .nc-forecast .fc-pill :is(b, span, svg:last-child) { display: none; }
   }
 }
 @media (max-width: 680px) {
   body[data-play-active=true]:has(.nc-visibility:not([hidden])) #stage .nc-forecast {
-    left: 124px; top: 13px;
+    left: 144px; top: 57px;
   }
   body[data-play-active=true]:has(.nc-visibility:not([hidden])) #stage .nc-forecast #fc-card {
-    left: -112px; top: 93px;
+    left: -132px; top: 44px;
   }
 }
 @media (min-width: 801px) and (max-width: 1120px) {

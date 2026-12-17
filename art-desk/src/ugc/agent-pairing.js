@@ -1,4 +1,4 @@
-import { t, resolveText } from './i18n.js';
+import { getLang, t, resolveText } from './i18n.js';
 import { safeFetchJson } from './request.js';
 
 const labels = new Map([
@@ -79,8 +79,17 @@ export function mountAgentPairing({
       ${btn('revoke', t('connect.revoke'),false,'',`data-grant="${esc(g.grantId)}"`)}</div>`).join('')}</details>`;
   }
   function invitation() {
-    return `${note('intro')}
-      ${btn('copy-prompt', tr('copy'),true,'copy')}
+    const zh = getLang() === 'zh-CN';
+    const curSlug = slug() === 'polite-coast' ? 'nice-city' : (slug() || 'nice-city');
+    const guestGateBanner = !auth.authenticated
+      ? `<div class="pair-note" style="padding:10px 12px;border-radius:12px;background:rgba(240,180,90,.12);border:1px solid rgba(240,180,90,.36);margin-bottom:10px">
+          <strong>${esc(zh ? '先确认种子资格，避免白跑一趟' : 'Seed invite required before pairing')}</strong><br>
+          ${esc(zh ? '游客可免码逛城；带自己的 AI 搭档认领地块并写入公网世界需要种子邀请码。' : 'Guests explore free without a code; pairing your own AI agent to claim plots & build requires a seed invite.')}
+          <div style="margin-top:8px"><a class="ugc-btn ugc-btn-primary ugc-btn-sm" href="/apply?world=${esc(curSlug)}" style="text-decoration:none">${esc(zh ? '申请种子邀请码 →' : 'Request Seed Invite →')}</a></div>
+        </div>`
+      : '';
+    return `${guestGateBanner}${note('intro')}
+      ${btn('copy-prompt', tr('copy'), Boolean(auth.authenticated), 'copy')}
       <div class="pair-feedback" role="status" hidden></div>
       <details class="pair-fold"><summary>${esc(tr('manual'))}</summary>
         <form class="pair-entry"><input class="ugc-input" aria-label="${esc(tr('code'))}" data-pfield="userCode"
@@ -434,7 +443,7 @@ export function mountAgentPairing({
   });
   modal.addEventListener('keydown',e=>{
     if (e.key !== 'Tab') return;
-    const items = [...card.querySelectorAll('button:enabled, input:enabled, summary, textarea')].filter(el=>el.getClientRects().length);
+    const items = [...card.querySelectorAll('a[href], button:enabled, input:enabled, summary, textarea')].filter(el=>el.getClientRects().length);
     if (!items.length) return;
     if (e.shiftKey && [items[0],card].includes(e.target)) {
       e.preventDefault();

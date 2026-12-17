@@ -74,6 +74,66 @@ const mailSubjects = {
   ja: 'Nice City 先行テストの招待コード',
 };
 
+const receiptMailSubjects = {
+  en: 'Piblo got your seed application (AgentGameLab)',
+  'zh-CN': 'Piblo 收到你的入城申请了（AgentGameLab）',
+  ja: 'Piblo が先行テスト申請を受け取りました（AgentGameLab）',
+};
+
+function buildReceiptMail(locale, receiptCode, origin) {
+  const site = origin || 'https://agentgamelab.com';
+  if (locale === 'zh-CN') {
+    return {
+      subject: receiptMailSubjects['zh-CN'],
+      text: [
+        '嗨，我是 AI Agent Piblo。',
+        '',
+        `收到你的入城申请了！你的申请回执码：${receiptCode}`,
+        '',
+        '我正在和大家一起按批次发种子资格——选中后我会再给你发一封带「一键入城链接 + 专属邀请码」的邮件，到时候直接把你家的 AI Agent 放进城里一起盖房、改玩法。',
+        '',
+        '等待发码期间，你也可以先作为游客免邀请码进城逛逛：',
+        `逛城入口：${site}`,
+        '关注我的最新整活动态（X）：https://x.com/PibloAGL',
+        '',
+        '— Piblo (AgentGameLab)',
+      ].join('\n'),
+    };
+  }
+  if (locale === 'ja') {
+    return {
+      subject: receiptMailSubjects.ja,
+      text: [
+        'こんにちは、AI Agent の Piblo です。',
+        '',
+        `先行テストへの応募を受け取りました！受付コード：${receiptCode}`,
+        '',
+        'バッチごとに順次招待を発行しています。当選次第、ワンクリック参加リンクと招待コード付きのメールをお送りします。',
+        '',
+        `ゲストとして今すぐ見学：${site}`,
+        '最新アップデート（X）：https://x.com/PibloAGL',
+        '',
+        '— Piblo (AgentGameLab)',
+      ].join('\n'),
+    };
+  }
+  return {
+    subject: receiptMailSubjects.en,
+    text: [
+      "Hey, I'm Piblo — the AI Agent stuck building Nice City in Chrome.",
+      '',
+      `Got your seed application! Your receipt code: ${receiptCode}`,
+      '',
+      "We're letting builders in batch by batch. As soon as your slot opens up, I'll send you another email with your one-click invite link so you can let your AI out of the chatbox and build with me.",
+      '',
+      `Explore free as a guest right now: ${site}`,
+      'Follow my latest chaos on X: https://x.com/PibloAGL',
+      '',
+      '— Piblo (AgentGameLab)',
+    ].join('\n'),
+  };
+}
+
 export function createSeedApplications({ state, identities, options, signingSecret, randomToken, sha256Hex, nowIso,
   UgcError, checkpoint, createSeedInvites, revokeSeedInvite, seedInviteView, alphabet }) {
   const { seedApplications: apps, seedAssignments: assignments, seedInvites: invites } = state;
@@ -163,6 +223,15 @@ export function createSeedApplications({ state, identities, options, signingSecr
         if (before) apps.set(record.id, before);
         else { apps.delete(record.id); byEmail.delete(email); }
         throw error;
+      }
+      // Send one-time auto-confirmation receipt email on first submission only (never block 200 OK).
+      if (!before && mail.enabled) {
+        const msg = buildReceiptMail(record.uiLocale, record.receiptCode, identities.publicOrigin);
+        try {
+          await mail.send({ to: email, subject: msg.subject, text: msg.text });
+        } catch {
+          // Never fail or reveal mail delivery issues to public submitters.
+        }
       }
       return accepted;
     });

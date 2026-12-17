@@ -29,6 +29,7 @@ import { mountPlayerVisibility } from './ugc/player-visibility.js';
 import { mountHome } from './ugc/home.js';
 import { buildHumanAvatar, buildAgentAvatar, HUMAN_PALETTES, disposeAvatar } from './play/avatar-builder.js';
 import { mountWorldShell } from './ugc/world-shell.js';
+import { buildHandbookCatalog, createWorldWarpController } from './ugc/world-handbook.js';
 import { mountPlotHud, recordFunnelEvent, recordHumanCorrection, recordPlaySample } from './ugc/plot-hud.js';
 import { createLivePulseStage } from './ugc/live-pulse-stage.js';
 
@@ -49,7 +50,7 @@ const URL_PARAMS = new URLSearchParams(location.search);
 const RAW_PATH_WORLD = location.pathname.match(/^\/worlds\/([a-z0-9][a-z0-9-]{1,48})\/?$/i)?.[1] || '';
 const PATH_WORLD = RAW_PATH_WORLD === 'nice-city' ? 'polite-coast' : RAW_PATH_WORLD;
 const requested = PATH_WORLD || URL_PARAMS.get('world') || URL_PARAMS.get('scene') || 'polite-coast';
-const SCENE_ID = /^[a-z0-9][a-z0-9-]{1,48}$/.test(requested) ? requested : 'polite-coast';
+let SCENE_ID = /^[a-z0-9][a-z0-9-]{1,48}$/.test(requested) ? requested : 'polite-coast';
 const localScene = URL_PARAMS.has('scene') && !PATH_WORLD && !URL_PARAMS.has('world');
 const bootFeatures = localScene ? await safeFetchJson('/api/v4/public/features') : null;
 const legacy = bootFeatures?.ok && bootFeatures.data?.publicMode === false;
@@ -83,7 +84,7 @@ function tickArrival(dt) {
   if (a.owner !== worldShell.getAuthState().user?.id || a.worldSlug !== activeWorld?.slug
     || performance.now() > a.deadline) return endArrival();
   if (!a.model) {
-    if (document.hidden || document.querySelector('dialog[open]') || preloaderCovers()) return;
+    if (document.hidden || document.querySelector('dialog[open]') || preloaderCovers() || warpCovers()) return;
     const spot = playMode?.isWalkingInWorld() && !home?.inside() && !proposalId;
     const {x,z} = playMode.getState();
     const forward = camera.getWorldDirection(new THREE.Vector3());
@@ -406,9 +407,12 @@ let budgetTick = 0, savedLens = null;
 // 遮罩期间的帧也不计入自动画质：加载期的长任务不代表设备稳态帧时。
 const preloaderEl = $('nc-preloader');
 const preloaderCovers = () => !!preloaderEl && !preloaderEl.hidden && !preloaderEl.classList.contains('is-leaving');
+const worldWarp = !legacy ? createWorldWarpController({ mountEl: document.body }) : null;
+const warpCovers = () => Boolean(worldWarp?.isCovering());
+const stageCovers = () => preloaderCovers() || warpCovers();
 renderer.setAnimationLoop(() => {
   if (capturingSheet || savedLens || firstViewWarming) return;
-  const covered = preloaderCovers();
+  const covered = stageCovers();
   const now = performance.now();
   const rawFrameMs = now - lastFrameStamp;
   lastFrameStamp = now;
@@ -863,7 +867,7 @@ async function adopt({ rev: r, scene: s, skipAutoFrame = false, delta = null }) 
   if (selected && !runtime.nodes.has(selected)) select(null);
   else { renderInspector(); studio?.syncSelection(); }
   indexDecks(runtime);
-  if (basinId && playMode) {
+  if ((basinId || basin) && playMode) {
     if (useDelta && !!basin !== !!basinAnchor())
       env.sun = pipeline.configureShadows(env.sun, shadowPreset(quality.preset), { sceneRadius:lastSceneRadius });
     syncBasin();
@@ -2108,17 +2112,156 @@ $('parcel-grid-btn')?.addEventListener('click', (e) => {
 });
 
 const PUBLIC_WORLD_PATHS = { 'polite-coast': '/worlds/nice-city', 'moon-bay': '/worlds/moon-bay' };
-function navigateWorld(slug) {
+const IS_EMBEDDED_STAGE = (() => {
+  try { return Boolean(window.parent && window.parent !== window && URL_PARAMS.get('embed') === '1'); }
+  catch { return false; }
+})();
+
+function hardNavigateWorld(slug) {
   if (!slug) return;
+  const norm = slug === 'nice-city' ? 'polite-coast' : String(slug).trim();
   const url = new URL(location.href);
   for (const key of ['world', 'scene', 'plot', 'work', 'node', 'v', 'rev', 'proposal', 'device_code', 'basin']) url.searchParams.delete(key);
-  if (PUBLIC_WORLD_PATHS[slug]) {
-    url.pathname = PUBLIC_WORLD_PATHS[slug];
+  if (PUBLIC_WORLD_PATHS[norm]) {
+    url.pathname = PUBLIC_WORLD_PATHS[norm];
   } else {
     url.pathname = '/art-desk/index.html';
-    url.searchParams.set('world', slug);
+    url.searchParams.set('world', norm);
   }
   location.assign(url);
+}
+
+let switchingWorld = false;
+async function hotSwapWorld(targetSlug, metaEntry = null, { pushHistory = true } = {}) {
+  const normSlug = targetSlug === 'nice-city' ? 'polite-coast' : String(targetSlug || '').trim();
+  if (!normSlug) return;
+  if (legacy || proposalId || streamRequested || localScene || !PUBLIC_WORLD_PATHS[normSlug] || !worldShell) {
+    hardNavigateWorld(normSlug);
+    return;
+  }
+  if (switchingWorld || normSlug === SCENE_ID) return;
+  switchingWorld = true;
+  const prevSlug = SCENE_ID;
+  const catalogEntry = buildHandbookCatalog().find((p) => p.slug === normSlug) || metaEntry || null;
+
+  try {
+    await worldWarp?.begin(catalogEntry);
+
+    // Atomically tear down previous world runtime state without touching WebGPU renderer/pipeline
+    viewerEpoch++;
+    publicSyncInFlight = null;
+    operableKey = '';
+    operable.clear();
+    playSampleAccum = 0;
+    endArrival();
+    buildShow.stop();
+    if (wardrobePreview.open) worldShell?.closeWardrobe?.();
+    closePublicUtilityPopovers();
+    select(null);
+    hit = null;
+    selectedPart = null;
+    marker.visible = false;
+    selBox.visible = false;
+
+    playMode?.resetVisitorVehicles();
+    playMode?.resetWorldState?.();
+    playMode?.setMode('build');
+    tourHosts?.dispose();
+    tourHosts = null;
+    forecast?.dispose();
+    forecast = null;
+    machines?.dispose();
+    machines = null;
+    life?.dispose();
+    life = null;
+    home?.dispose();
+    home = null;
+    nearby?.dispose();
+    nearby = null;
+    cityTime?.close();
+    cityTime = null;
+    currentTide = null;
+    env.cityTime = null;
+    livePulse?.stop?.();
+    bayVisit?.dispose();
+    bayVisit = null;
+    basinId = null;
+    if (basin) {
+      syncBasin();
+      env.sun = pipeline.configureShadows(env.sun, shadowPreset(quality.preset), { sceneRadius: lastSceneRadius });
+    }
+
+    current = null;
+    rev = -1;
+    adoptedRev = 0;
+    cameraInited = false;
+    hasAuthoredCamera = false;
+    framed = false;
+    cameraTouched = false;
+
+    const nextUrl = new URL(location.href);
+    for (const key of ['world', 'scene', 'plot', 'work', 'node', 'v', 'rev', 'proposal', 'device_code', 'basin']) {
+      URL_PARAMS.delete(key);
+      nextUrl.searchParams.delete(key);
+    }
+    nextUrl.pathname = PUBLIC_WORLD_PATHS[normSlug];
+    if (IS_EMBEDDED_STAGE) {
+      try { history.replaceState({ worldSlug: normSlug }, '', nextUrl.pathname + nextUrl.search); } catch {}
+    } else if (pushHistory) {
+      try { history.pushState({ worldSlug: normSlug }, '', nextUrl.pathname + nextUrl.search); } catch {}
+    }
+
+    SCENE_ID = normSlug;
+    cityTime = followClock({ slug: SCENE_ID, apply: applyCityHour });
+    livePulse?.setWorldSlug(SCENE_ID);
+    const targetWorld = await worldShell.setWorldSlug(SCENE_ID);
+    plotHud?.setNearbyWork?.(null);
+    plotHud?.setWorldSlug(SCENE_ID);
+    if (!targetWorld || targetWorld.visibility !== 'open') {
+      hardNavigateWorld(normSlug);
+      return;
+    }
+
+    await startWorld(targetWorld, { isHotSwap: true });
+    const publicSlug = SCENE_ID === 'polite-coast' ? 'nice-city' : SCENE_ID;
+    void recordFunnelEvent('world_switch', { worldSlug: SCENE_ID, from_world: prevSlug });
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'agl:world_switched', worldSlug: publicSlug, pushHistory }, location.origin);
+      }
+    } catch {}
+    await worldWarp?.reveal();
+    canvas.focus({ preventScroll: true });
+  } catch (err) {
+    console.warn('[art-desk] hotSwapWorld fallback to full navigation:', err);
+    hardNavigateWorld(normSlug);
+  } finally {
+    switchingWorld = false;
+  }
+}
+
+function navigateWorld(slug, entry = null) {
+  void hotSwapWorld(slug, entry);
+}
+
+if (!legacy) {
+  window.addEventListener('popstate', () => {
+    const raw = location.pathname.match(/^\/worlds\/([a-z0-9][a-z0-9-]{1,48})\/?$/i)?.[1]
+      || new URLSearchParams(location.search).get('world')
+      || '';
+    const slug = raw === 'nice-city' ? 'polite-coast' : raw;
+    if (slug && PUBLIC_WORLD_PATHS[slug] && slug !== SCENE_ID) {
+      void hotSwapWorld(slug, null, { pushHistory: false });
+    }
+  });
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== location.origin || !ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'agl:warp_world' && ev.data.worldSlug) {
+      void hotSwapWorld(ev.data.worldSlug, null, { pushHistory: ev.data.pushHistory !== false });
+    } else if (ev.data.type === 'agl:open_handbook') {
+      worldShell?.openHandbook?.(ev.data.worldSlug || '');
+    }
+  });
 }
 
 $('dock').hidden = !legacy;
@@ -2322,8 +2465,12 @@ function mountPlayground() {
     onLayerOpen: () => {
       closePublicUtilityPopovers();
       life?.close();
+      home?.close?.();
+      plotHud?.closeShareCard?.();
       plotHud?.closeGuestbook?.();
+      document.querySelector('#fc-card:not([hidden])')?.closest('.nc-forecast')?.querySelector('.fc-close')?.click();
     },
+    canUseGlobalHotkeys: () => !stageCovers() && !switchingWorld,
     onWardrobeToggle: (open, wState) => setWardrobePreviewOpen(open, wState),
     onWardrobeChange: (wState) => {
       if (wState?.humanStyle) playMode?.getHumanAvatar?.()?.userData?.avatarApi?.setStyle?.(wState.humanStyle);
@@ -2524,18 +2671,24 @@ function followWarm() {
   warmPlayMaterials(viewerEpoch);
 }
 
-async function startWorld(world) {
+async function startWorld(world, { isHotSwap = false } = {}) {
   if (!world) {
-    window.__ncPreloader?.done?.();
+    if (!isHotSwap) window.__ncPreloader?.done?.();
     showBanner('World unavailable · Check access or choose another world', true);
     worldShell.openDrawer();
     return;
   }
   const epoch = viewerEpoch;
   activeWorld = { ...world };
-  if (isMoonTemplate(world.template?.id)) basinId=world.template.environment?.basin || 'sound';
+  basinId = isMoonTemplate(world.template?.id)
+    ? (world.template.environment?.basin || 'sound')
+    : (URL_PARAMS.get('basin') || null);
+  if (!basinId && basin) {
+    syncBasin();
+    env.sun = pipeline.configureShadows(env.sun, shadowPreset(quality.preset), { sceneRadius: lastSceneRadius });
+  }
   try {
-    window.__ncPreloader?.setStage?.(78, 'scene');
+    if (!isHotSwap) window.__ncPreloader?.setStage?.(78, 'scene');
     const authenticated = worldShell.getAuthState().authenticated;
     const streaming = streamRequested && world.visibility === 'open';
     let openWalk = false;
@@ -2545,7 +2698,7 @@ async function startWorld(world) {
     const sceneData = streaming
       ? (await loadWorldWindow(world, { x: 0, z: 0 })).scene
       : await loadWorldScene(world, authenticated, fetch, early);
-    window.__ncPreloader?.setStage?.(90, 'adopt');
+    if (!isHotSwap) window.__ncPreloader?.setStage?.(90, 'adopt');
     if (viewerEpoch !== epoch) return location.reload();
     await adopt({ rev: sceneData.publishedRev ?? world.publishedRev ?? 1, scene: sceneData });
     if (viewerEpoch !== epoch) return location.reload();
@@ -2557,8 +2710,17 @@ async function startWorld(world) {
         showToast(world.name, t('visit.missing'), 'info', 7000, {
           label: t('visit.world'), onClick: () => navigateWorld(world.slug),
         });
-      } else if (shared.status === 'updated') {
-        showToast(world.name, t('visit.updated'), 'info', 6000);
+      } else {
+        void recordFunnelEvent('deep_link_open', {
+          world_slug: world.slug,
+          plot_id: shared.parcelId || '',
+          work_id: shared.workId || '',
+          published_rev: adoptedRev,
+          render_backend: isWebGPU ? 'webgpu' : 'webgl2',
+        }, { onceKey: `deep_link_open:${world.slug}:${shared.workId || shared.parcelId || ''}` });
+        if (shared.status === 'updated') {
+          showToast(world.name, t('visit.updated'), 'info', 6000);
+        }
       }
     } else if (!proposalId && world.visibility === 'open') {
       openWalk = !streaming;
@@ -2573,14 +2735,14 @@ async function startWorld(world) {
         homeHint: () => home?.hint() ?? '',
         operable: operableWorks,
       });
-      try { playMode.beginWalk({ glide: !URL_PARAMS.has('device_code') && tourHosts.firstVisit() }); } finally { initialWalk = false; }
+      try { playMode.beginWalk({ glide: !URL_PARAMS.has('device_code') && (isHotSwap || tourHosts.firstVisit()) }); } finally { initialWalk = false; }
       cameraTouched = true;
     }
     if (playMode.getMode() === 'walk') playMode.update(0, runtime.elapsed || 0);
     plotHud.refreshLandmark();
     plotHud.refreshOwnedParcels();
-    // 公共世界冷启步行：遮罩还盖着时把首屏可见区的世界管线并发编好，首帧照常出图。
-    if (openWalk && isWebGPU && playMode.getMode() === 'walk' && preloaderCovers()) {
+    // 公共世界冷启步行与热切换：遮罩还盖着时把首屏可见区的世界管线并发编好，首帧照常出图。
+    if (openWalk && isWebGPU && playMode.getMode() === 'walk' && stageCovers()) {
       firstViewWarming = true;
       try {
         await pipeline.warmFirstView();
@@ -2594,7 +2756,7 @@ async function startWorld(world) {
     renderFrame();
     // renderFrame only submits the street. On a cold device the GPU can
     // still be compiling it when the loading card would normally disappear.
-    if (isWebGPU && preloaderCovers()) {
+    if (isWebGPU && stageCovers()) {
       await renderer.backend.device.queue.onSubmittedWorkDone();
       if (epoch !== viewerEpoch) return location.reload();
     }
@@ -2644,8 +2806,18 @@ async function startWorld(world) {
         login: () => worldShell.openWelcomeModal({ focusAuth: true, authReason: 'home' }),
       });
     }
-    window.__ncPreloader?.done?.();
-    recordFunnelEvent('world_ready', { worldSlug: activeWorld?.slug || SCENE_ID }, { onceKey: `world_ready:${activeWorld?.slug || SCENE_ID}` });
+    if (!isHotSwap) window.__ncPreloader?.done?.();
+    const readySlug = activeWorld?.slug || SCENE_ID;
+    const publicSlug = readySlug === 'polite-coast' ? 'nice-city' : readySlug;
+    recordFunnelEvent('world_ready', { worldSlug: readySlug }, { onceKey: `world_ready:${readySlug}` });
+    if (publicSlug === 'nice-city' || publicSlug === 'moon-bay') {
+      try { localStorage.setItem('agl:last_world_v1', publicSlug); } catch {}
+    }
+    try {
+      if (!isHotSwap && window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'agl:world_ready', worldSlug: publicSlug }, location.origin);
+      }
+    } catch {}
     if (!proposalId) warmPlayMaterials(epoch);
   } catch (error) {
     window.__ncPreloader?.done?.();
@@ -2789,6 +2961,7 @@ window.artDesk = {
   worldShell,
   plotHud,
   livePulse,
+  warpWorld: hotSwapWorld,
   get home() { return home; },
   syncPublicWorld: refreshPublicWorldDelta,
   focusLiveTarget,

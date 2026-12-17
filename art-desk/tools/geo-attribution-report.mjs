@@ -59,6 +59,11 @@ export function summarizeGeoTraces(lines, { sinceMs = 0, seedApplications = [] }
         world_ready: 0,
         apply_view: 0,
         applications: 0,
+        handbook_flip: 0,
+        world_switch: 0,
+        tide_slider_play: 0,
+        copy_desktop_link: 0,
+        auto_enter_3d: 0,
         share_x_click: 0,
       };
       channels.set(key, c);
@@ -88,7 +93,7 @@ export function summarizeGeoTraces(lines, { sinceMs = 0, seedApplications = [] }
       continue;
     }
 
-    if (!['portal_view', 'subpage_view', 'world_select', 'world_enter_click', 'world_ready', 'apply_view', 'share_x_click'].includes(ev)) {
+    if (!['portal_view', 'subpage_view', 'world_select', 'world_enter_click', 'world_ready', 'world_switch', 'apply_view', 'share_x_click', 'handbook_flip', 'tide_slider_play', 'copy_desktop_link', 'auto_enter_3d'].includes(ev)) {
       continue;
     }
 
@@ -103,7 +108,7 @@ export function summarizeGeoTraces(lines, { sinceMs = 0, seedApplications = [] }
 
     const rawWorld = String(rec.worldSlug || rec.publicWorldSlug || 'portal').trim();
     const w = WORLD_ALIASES.get(rawWorld) || rawWorld || 'portal';
-    const wr = worlds.get(w) || { world: w, portal_view: 0, world_enter_click: 0, world_ready: 0, apply_view: 0 };
+    const wr = worlds.get(w) || { world: w, portal_view: 0, world_enter_click: 0, world_ready: 0, world_switch: 0, apply_view: 0 };
     if (ev in wr) wr[ev]++;
     worlds.set(w, wr);
   }
@@ -170,11 +175,11 @@ if (isCli) {
     console.log('\n--- 2. Attribution Channels Funnel ---');
     if (!report.channels.length) console.log('  (no funnel records yet)');
     for (const c of report.channels) {
-      console.log(`  ${c.channel.padEnd(26)} sessions=${String(c.unique_sessions).padEnd(4)} portal=${c.portal_view} sub=${c.subpage_view} select=${c.world_select} enter=${c.world_enter_click} ready=${c.world_ready} apply=${c.apply_view} apps=${c.applications} share=${c.share_x_click}`);
+      console.log(`  ${c.channel.padEnd(26)} sessions=${String(c.unique_sessions).padEnd(4)} portal=${c.portal_view} sub=${c.subpage_view} flip=${c.handbook_flip} warp=${c.world_switch} tide=${c.tide_slider_play} copy=${c.copy_desktop_link} auto3d=${c.auto_enter_3d} enter=${c.world_enter_click} ready=${c.world_ready} apply=${c.apply_view} apps=${c.applications}`);
     }
     console.log('\n--- 3. World Breakdown (Canonical) ---');
     for (const w of report.worlds) {
-      console.log(`  ${w.world.padEnd(20)} portal=${w.portal_view} enter=${w.world_enter_click} ready=${w.world_ready} apply=${w.apply_view}`);
+      console.log(`  ${w.world.padEnd(20)} portal=${w.portal_view} enter=${w.world_enter_click} ready=${w.world_ready} warp=${w.world_switch} apply=${w.apply_view}`);
     }
   }
 }

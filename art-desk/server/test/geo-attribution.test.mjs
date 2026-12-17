@@ -10,6 +10,8 @@ import { createVaultSink } from '../lib/vault-sink.mjs';
 import { createSeedApplications } from '../lib/seed-applications.mjs';
 import { buildPortalDirectoryAndPreviewFiles } from '../../tools/public-portal.mjs';
 import { summarizeGeoTraces } from '../../tools/geo-attribution-report.mjs';
+import { buildHandbookCatalog, emblemSvgForSlug } from '../../src/ugc/world-handbook.js';
+import { prefetchPublicScene } from '../../src/ugc/world-scene.js';
 
 function makeStorage() {
   const map = new Map();
@@ -62,6 +64,34 @@ test('geo-attribution: locks full first-touch snapshot, rejects spoofed hosts, a
   assert.equal(second.campaign, '');
 
   const pages = buildPortalDirectoryAndPreviewFiles();
+  assert.ok(pages['portal.html'].includes('id="tide-slider"'), 'portal includes Moon Bay tide comparison toy');
+  assert.ok(pages['portal.html'].includes('id="hero-copy"'), 'portal includes copy desktop link action');
+  assert.ok(pages['portal.html'].includes('tryAutoEnterDesktop3D'), 'portal includes desktop WebGPU auto-enter');
+  assert.ok(pages['portal.html'].includes('agl:world_switched'), 'portal syncs in-engine zero-reload world switches');
+  assert.ok(pages['portal.html'].includes('agl:warp_world'), 'portal triggers in-engine warp without iframe reload');
+  assert.ok(pages['portal.html'].includes('portalFlipNext'), 'portal includes directional 3D page-turn animation');
+  assert.ok(!pages['portal.html'].includes('type="importmap"'), 'portal keeps zero-Three.js static first byte');
+
+  const catalog = buildHandbookCatalog();
+  assert.equal(catalog.filter((p) => p.status === 'live').length, 2, 'handbook includes both live worlds');
+  assert.equal(catalog[0].slug, 'polite-coast', 'Nice City is folio 01');
+  assert.equal(catalog[1].slug, 'moon-bay', 'Moon Bay is folio 02');
+  assert.equal(catalog[1].hasTideToy, true, 'Moon Bay folio includes interactive tide scrubber');
+  for (const upcomingSlug of ['cloud-and-mortals', 'shanhaijing', 'perfume-mask']) {
+    assert.ok(emblemSvgForSlug(upcomingSlug).includes('<svg'), `custom SVG emblem exists for ${upcomingSlug}`);
+  }
+
+  // Normalized world-shell rows ({ visibility: 'open' } without raw `mode`) still trigger public scene prefetch.
+  const calls = [];
+  const fakeFetch = async (u) => {
+    calls.push(String(u));
+    return { ok: true, status: 200, json: async () => ({ nodes: [] }), text: async () => '{}' };
+  };
+  const prefetched = prefetchPublicScene(
+    { slug: 'moon-bay', visibility: 'open', dataLicenseTier: 'open_trainable', publishedRev: 2, template: { id: 'moon-bay@2' } },
+    fakeFetch,
+  );
+  assert.ok(prefetched && calls.length === 2, 'prefetchPublicScene accepts normalized open world rows');
   for (const name of ['portal.html', 'worlds.html']) {
     const raw = pages[name].split('const AI_RULES = ')[1].split('];')[0] + ']';
     const rules = Function('return ' + raw)();
@@ -101,6 +131,8 @@ test('server & real VaultSink: persists portal/alias telemetry, deduplicates bot
       ai_engine: 'perplexity',
       referrer_host: 'www.perplexity.ai',
       session_id: 's_test_1',
+      injectedExtra: 'must_be_stripped_on_real_world_too',
+      consent: { forged: true },
     }),
   });
   assert.equal(r1.status, 202);
@@ -133,7 +165,13 @@ test('server & real VaultSink: persists portal/alias telemetry, deduplicates bot
     body: JSON.stringify({ event_type: 'bot_crawl', worldSlug: 'portal', bot_name: 'GPTBot' }),
   });
 
-  // 4. Bot crawls deduplicate within 60s window, omit ua_sample, and ignore non-GEO paths.
+  // 4. Nice City public GAI alias routes (/worlds/nice-city/skill.md & /gai/v5/worlds/nice-city/clock) resolve cleanly.
+  const ncSkill = await request('/worlds/nice-city/skill.md');
+  assert.equal(ncSkill.status, 200);
+  const ncClock = await request('/api/v4/gai/v5/worlds/nice-city/clock');
+  assert.equal(ncClock.status, 200);
+
+  // 5. Bot crawls deduplicate within 60s window, omit ua_sample, and ignore non-GEO paths.
   await request('/llms.txt', { headers: { 'user-agent': 'Mozilla/5.0 (compatible; PerplexityBot/1.0)' } });
   await request('/llms.txt', { headers: { 'user-agent': 'Mozilla/5.0 (compatible; PerplexityBot/1.0)' } });
   await request('/non-existent-random-path', { headers: { 'user-agent': 'Mozilla/5.0 (compatible; PerplexityBot/1.0)' } });
@@ -146,6 +184,8 @@ test('server & real VaultSink: persists portal/alias telemetry, deduplicates bot
   assert.equal(recorded.length, 2);
   assert.equal(recorded[0].worldSlug, 'polite-coast');
   assert.equal(recorded[0].publicWorldSlug, 'nice-city');
+  assert.equal(recorded[0].injectedExtra, undefined);
+  assert.equal(recorded[0].consent, null);
   assert.equal(recorded[1].worldSlug, 'perfume-mask');
   assert.equal(recorded[1].world_id, 'portal');
   assert.equal(recorded[1].secretField, undefined);
@@ -185,12 +225,15 @@ test('server & real VaultSink: persists portal/alias telemetry, deduplicates bot
       ...crawls.map((x) => JSON.stringify(x)),
       ...recorded.map((x) => JSON.stringify(x)),
       JSON.stringify({ event_type: 'world_ready', worldSlug: 'polite-coast', referrer_host: 'www.google.com', session_id: 's_g' }),
+      JSON.stringify({ event_type: 'world_switch', worldSlug: 'moon-bay', ai_engine: 'perplexity', session_id: 's_test_1' }),
       JSON.stringify({ event_type: 'apply_view', worldSlug: 'polite-coast', ai_engine: 'perplexity', session_id: 's_test_1' }),
     ],
     { seedApplications: svc.list().applications.map((a) => [a.id, a]) },
   );
   assert.equal(summary.bots[0].bot, 'PerplexityBot');
   assert.equal(summary.worlds.filter((w) => w.world === 'polite-coast').length, 1);
+  assert.equal(summary.worlds.find((w) => w.world === 'moon-bay')?.world_switch, 1);
   assert.equal(summary.channels.find((c) => c.channel === 'search:google')?.applications, 1);
   assert.equal(summary.channels.find((c) => c.channel === 'ai:perplexity')?.apply_view, 1);
+  assert.equal(summary.channels.find((c) => c.channel === 'ai:perplexity')?.world_switch, 1);
 });

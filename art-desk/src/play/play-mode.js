@@ -315,6 +315,7 @@ export function createPlayMode({
   const colliderById = new Map(); // id -> { entry, bucketKeys, cacheIdx }
   const counterTops = new Map(); // thin boards can support a hand without blocking a walker
   const groundSurfaces = new Map(); // id -> { box, surface }
+  const terrainNodes = new Set();
   let seaLevel = null;
   let stepDist = 0;
   let worksCacheValid = false;
@@ -828,6 +829,7 @@ export function createPlayMode({
     restorePickup(id);
     counterTops.delete(id);
     groundSurfaces.delete(id);
+    if (terrainNodes.delete(id) && terrainNodes.size === 0) seaLevel = null;
     responses.remove(id);
     const colMeta = colliderById.get(id);
     if (colMeta) {
@@ -941,6 +943,7 @@ export function createPlayMode({
     }
 
     if (json.kind === 'terrain') {
+      terrainNodes.add(id);
       const sy = rec.content?.userData?.terrainState?.seaY ?? Number(json.params?.seaLevel);
       if (Number.isFinite(sy)) seaLevel = sy;
       return;
@@ -1069,6 +1072,7 @@ export function createPlayMode({
     colliderById.clear();
     counterTops.clear();
     groundSurfaces.clear();
+    terrainNodes.clear();
     seaLevel = null;
     worksCacheValid = false;
     responses.clear();
@@ -2763,6 +2767,39 @@ export function createPlayMode({
       dirtyPending: dirtyNodes.size,
     }),
     dispose,
+    resetWorldState() {
+      leaveSeat();
+      restorePickups();
+      keys.clear();
+      likedWorks.clear();
+      collectedCheckpoints.clear();
+      pickups.clear();
+      terrainNodes.clear();
+      seaLevel = null;
+      onDeck = null;
+      interior = null;
+      counterCompany = null;
+      pullback = null;
+      boarding = null;
+      padLatched = false;
+      driveRest = null;
+      tipSpin = 0;
+      lastHudSpeedText = '';
+      lastHudParcelText = '';
+      lastHudCpText = '';
+      lastBubbleText = '';
+      lastAttrId = null;
+      activeAttrKey = null;
+      activeAttrData = null;
+      activeAttrNodeJson = null;
+      activeAttrWorldPos = null;
+      indexedInitialized = false;
+      dirtyNodes.clear();
+      if ($cpVal) { $cpVal.textContent = ''; $cpVal.hidden = true; }
+      if ($bubble) { $bubble.textContent = ''; $bubble.hidden = true; }
+      if ($attrCard) $attrCard.hidden = true;
+      onHudUpdate?.({ mode: 'build', speedText: '', checkpointsText: '' });
+    },
     getState: () => ({ ...state, mode, interior: !!interior, drivenNodeId, loaner: mode === 'drive' && !drivenNodeId, parcelId: parcelIdOf(state.x, state.z), checkpoints: collectedCheckpoints.size, totalCheckpoints }),
   };
 }

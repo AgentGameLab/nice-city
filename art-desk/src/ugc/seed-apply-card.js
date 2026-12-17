@@ -5,7 +5,7 @@ import { captureGeoAttribution } from './geo-attribution.js';
 // Keep the registration vocabulary independent of the full city's Fluent catalogue.
 const copy = {
   en: {
-    coast: 'Polite Coast', bay: 'Moon Bay', title: 'Seed resident registration',
+    coast: 'Nice City', bay: 'Moon Bay', title: 'Seed resident registration',
     note: 'Invitations go out by email in batches. You can explore without a code.',
     primaryIntent: 'What brings you here?',
     explore: 'Explore', participate: 'Join events', create: 'Make something', collaborate: 'Co-create', curious: 'Just curious',
@@ -27,7 +27,7 @@ const copy = {
     invalid: 'Check your email and selections.', retry: 'Could not register. Please try again.', limit: 'Too many requests. Try again in a minute.',
   },
   'zh-CN': {
-    coast: '落日海岸', bay: '月湾', title: '种子居民登记卡',
+    coast: 'Nice City', bay: '月湾', title: '种子居民登记卡',
     note: '邀请码将分批发到邮箱。等信时，随时可以免码逛城。',
     primaryIntent: '入城后，最想先做什么？',
     explore: '逛逛世界', participate: '参加活动', create: '动手创作', collaborate: '找人共创', curious: '先看看',
@@ -49,7 +49,7 @@ const copy = {
     invalid: '请检查邮箱和所选内容。', retry: '暂时无法登记，请稍后重试。', limit: '提交过于频繁，请一分钟后再试。',
   },
   ja: {
-    coast: '落日海岸', bay: '月の入り江', title: '先行住民の登録カード',
+    coast: 'Nice City', bay: '月の入り江', title: '先行住民の登録カード',
     note: '招待コードは順次メールで届きます。待つ間もコードなしで街を歩けます。',
     primaryIntent: '街で最初に何をしたいですか？',
     explore: '街を散策', participate: 'イベントに参加', create: '作品づくり', collaborate: '共同制作', curious: 'まずは見学',
@@ -134,25 +134,28 @@ export function createSeedApplyCard({ base = '/api/v4', context, onGuest, standa
   card.className = 'nc-register';
   const { entryWorld, moon = entryWorld === 'moon-bay' } = context();
   card.dataset.sky = moon ? 'moon' : 'sun';
-  try {
-    const geo = captureGeoAttribution();
-    const payload = JSON.stringify({
-      event_type: 'apply_view',
-      session_id: geo.session_id,
-      landing_path: geo.landing_path,
-      page_path: location.pathname || '/apply',
-      referrer_host: geo.referrer_host,
-      ai_engine: geo.ai_engine,
-      utm_source: geo.utm_source,
-      utm_medium: geo.utm_medium,
-      campaign_id: geo.campaign || geo.utm_campaign || '',
-      creative_id: geo.utm_content || '',
-      platform: geo.utm_source || geo.ai_engine || '',
-      worldSlug: entryWorld || 'polite-coast',
-      device_class: /Mobile|Android|iPad/i.test(navigator.userAgent || '') ? 'mobile' : 'desktop',
-    });
-    if (navigator.sendBeacon) navigator.sendBeacon(`${base}/telemetry/ingest`, new Blob([payload], { type: 'application/json' }));
-  } catch {}
+  function sendApplyTelemetry(eventType) {
+    try {
+      const geo = captureGeoAttribution();
+      const payload = JSON.stringify({
+        event_type: eventType,
+        session_id: geo.session_id,
+        landing_path: geo.landing_path,
+        page_path: location.pathname || '/apply',
+        referrer_host: geo.referrer_host,
+        ai_engine: geo.ai_engine,
+        utm_source: geo.utm_source,
+        utm_medium: geo.utm_medium,
+        campaign_id: geo.campaign || geo.utm_campaign || '',
+        creative_id: geo.utm_content || '',
+        platform: geo.utm_source || geo.ai_engine || '',
+        worldSlug: entryWorld || 'polite-coast',
+        device_class: /Mobile|Android|iPad/i.test(navigator.userAgent || '') ? 'mobile' : 'desktop',
+      });
+      if (navigator.sendBeacon) navigator.sendBeacon(`${base}/telemetry/ingest`, new Blob([payload], { type: 'application/json' }));
+    } catch {}
+  }
+  sendApplyTelemetry('apply_view');
   const link = new URL('/', location.origin);
   link.searchParams.set('world', entryWorld);
   let receipt = '', busy = false;
@@ -218,6 +221,15 @@ export function createSeedApplyCard({ base = '/api/v4', context, onGuest, standa
       if (!input.name) continue;
       if (['checkbox','radio'].includes(input.type)) input.checked = previous.getAll(input.name).includes(input.value);
       else input.value = previous.get(input.name) || '';
+    } else {
+      try {
+        const draft = JSON.parse(sessionStorage.getItem('agl:seed_draft_v1') || 'null');
+        if (draft?.firstIdea && next.elements.firstIdea && !next.elements.firstIdea.value) {
+          const createRadio = next.querySelector('input[name="primaryIntent"][value="create"]');
+          if (createRadio) createRadio.checked = true;
+          next.elements.firstIdea.value = String(draft.firstIdea).slice(0, 80);
+        }
+      } catch {}
     }
     function update() {
       const data = next.elements;
@@ -257,6 +269,7 @@ export function createSeedApplyCard({ base = '/api/v4', context, onGuest, standa
       busy = false;
       if (result.ok && result.data?.accepted && result.data.receiptCode) {
         receipt = result.data.receiptCode;
+        sendApplyTelemetry('apply_submit');
         render();
         card.querySelector('h2').focus();
       } else {

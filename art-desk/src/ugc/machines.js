@@ -1,5 +1,6 @@
 import { CHUNK_SIZE_M } from '../../tools/wishdesk-contract.mjs';
 import { safeFetchJson } from './request.js';
+import { recordFunnelEvent } from './plot-hud.js';
 import { t, getLang, resolveText } from './i18n.js';
 import { msg } from './fluent.js';
 
@@ -276,6 +277,12 @@ export function mountMachines({ nodes, slug, player, focus, revision, authentica
       }
       apply(nearbyMachines(nodes, player(), focus()).target);
       instrument?.acknowledge(accepted,event);
+      void recordFunnelEvent('core_interaction_complete', {
+        world_slug: slug,
+        plot_id: item.parcelId || '',
+        work_id: item.workId || item.nodeId || '',
+        state_rev: accepted.stateRev,
+      }, { onceKey: `core_interaction_complete:${item.nodeId}:${accepted.stateRev}` });
     } else {
       cache.clear();
       apply(null);
