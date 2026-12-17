@@ -443,7 +443,8 @@ export function conflictsWithPublicAccess(record) {
  * that takes the public render path. Never guesses a URL or a default version. */
 export function prefetchPublicScene(row, request = fetch) {
   const rev = row?.publishedRev;
-  if (row?.mode !== 'open' || conflictsWithPublicAccess(row) || typeof row.slug !== 'string' || !SLUG.test(row.slug)
+  const openMode = (row?.mode ?? row?.visibility) === 'open';
+  if (!openMode || conflictsWithPublicAccess(row) || typeof row.slug !== 'string' || !SLUG.test(row.slug)
     || !Number.isSafeInteger(rev) || rev < 1 || !usePublicRender(row, false)) return null;
   const early = { slug: row.slug, publishedRev: rev, templateId: row.template?.id ?? null,
     base: json(baseUrl(row.slug), request, 'omit'), index: publicFile(renderIndexUrl(row.slug, rev), request) };

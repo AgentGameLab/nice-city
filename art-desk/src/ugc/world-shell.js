@@ -13,6 +13,7 @@ import { createSeedApplyCard, guestStayBucket } from './seed-apply-card.js';
 import { conflictsWithPublicAccess } from './world-scene.js';
 import { openSocialPanel, takeSocialReturn, visitLink, milestoneList } from './social-panel.js';
 import { socialText, soloCredit } from './social-text.js';
+import { mountWorldHandbook } from './world-handbook.js';
 
 const CONSENT_VERSION = 'v4.0-2026-04';
 const AGENT_PROFILE_KEY = 'agl:agentProfile';
@@ -314,6 +315,7 @@ export function mountWorldShell({
   onMinimapFocus = () => {},
   getMapScene = () => null,
   onLayerOpen = () => {},
+  canUseGlobalHotkeys = () => true,
   onToast = () => {},
 } = {}) {
   const host = mountEl || document.body;
@@ -474,9 +476,9 @@ export function mountWorldShell({
   };
 
   function loadUserWardrobe(userId) {
-    if (!userId) return;
+    const key = userId ? (WARDROBE_KEY_PREFIX + userId) : 'agl:guest_wardrobe_v1';
     try {
-      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(WARDROBE_KEY_PREFIX + userId) : null;
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (WARDROBE_HUMAN_STYLES.some((st) => st.id === parsed?.humanStyle)) wardrobeState.humanStyle = parsed.humanStyle;
@@ -489,13 +491,14 @@ export function mountWorldShell({
       // ignore storage errors
     }
   }
+  loadUserWardrobe(null);
 
   function saveUserWardrobe() {
-    const uid = authState.user?.id;
-    if (!authState.authenticated || !uid) return;
+    const uid = authState.authenticated ? authState.user?.id : null;
+    const key = uid ? (WARDROBE_KEY_PREFIX + uid) : 'agl:guest_wardrobe_v1';
     try {
       if (typeof localStorage === 'undefined') return;
-      localStorage.setItem(WARDROBE_KEY_PREFIX + uid, JSON.stringify({
+      localStorage.setItem(key, JSON.stringify({
         humanStyle: wardrobeState.humanStyle,
         humanPaletteId: wardrobeState.humanPaletteId,
         humanHeadwear: wardrobeState.humanHeadwear,
@@ -514,13 +517,15 @@ export function mountWorldShell({
   root.innerHTML = `
     <div class="ugc-shell-top nc-topbar nc-corner-hud" role="region" data-el="shell-top">
       <div class="nc-bar-left nc-corner-tl">
-        <a class="ugc-milestone-pill" href="/" title="Back to AgentGameLab Hub" aria-label="Back to AgentGameLab Hub" style="text-decoration:none">← Hub</a>
-        <button type="button" class="ugc-milestone-pill nc-brand-pill" data-el="capsule" aria-expanded="false" aria-controls="ugc-plaza-drawer">
-          <span class="nc-pin-icon" aria-hidden="true">${iconSvg('pin', 'ugc-ic ugc-ic-sm')}</span>
-          <span class="ugc-milestone-text" data-el="capsule-text">
-            <span class="ugc-milestone-world" data-el="cap-world">Nice City · Polite Coast</span>
-          </span>
-        </button>
+        <div class="nc-tl-book-row" data-el="handbook-row" style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap;pointer-events:auto">
+          <button type="button" class="ugc-milestone-pill nc-brand-pill" data-el="capsule" aria-expanded="false" aria-controls="ugc-plaza-drawer">
+            <span class="nc-pin-icon" aria-hidden="true">${iconSvg('pin', 'ugc-ic ugc-ic-sm')}</span>
+            <span class="ugc-milestone-text" data-el="capsule-text">
+              <span class="ugc-milestone-world" data-el="cap-world">Nice City · Polite Coast</span>
+            </span>
+          </button>
+          <a class="ugc-milestone-pill" data-el="handbook-link" href="/?hub=1" title="World Handbook · Switch worlds" aria-label="World Handbook" style="text-decoration:none">📖 Handbook</a>
+        </div>
         <button type="button" class="nc-plots-pill" data-el="plots-pill" aria-controls="ugc-plaza-drawer">
           <span class="nc-plots-row">
             <span class="nc-bulb-icon" aria-hidden="true">${iconSvg('bulb', 'ugc-ic ugc-ic-xs')}</span>
@@ -881,12 +886,43 @@ export function mountWorldShell({
     $postcardLabel.textContent = t('nav.sharePostcard');
   }
 
+  let lastStuntAt = 0;
+  let $stuntPop = null;
+  function showDriveStunt(kmh) {
+    const now = Date.now();
+    if (now - lastStuntAt < 4500) return;
+    lastStuntAt = now;
+    if (!$stuntPop) {
+      $stuntPop = document.createElement('div');
+      $stuntPop.className = 'nc-stunt-pop';
+      $stuntPop.setAttribute('role', 'status');
+      $stuntPop.setAttribute('aria-live', 'polite');
+      $stuntPop.style.cssText = 'position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:45;display:inline-flex;align-items:center;gap:10px;padding:8px 16px;border-radius:999px;background:rgba(16,14,24,.9);border:1px solid rgba(255,190,104,.65);color:#fff2d4;font:700 13.5px/1.2 "PingFang SC","Segoe UI",sans-serif;box-shadow:0 12px 30px rgba(0,0,0,.45);pointer-events:auto';
+      root.appendChild($stuntPop);
+    }
+    const zh = getLang() === 'zh-CN';
+    const tag = kmh >= 90
+      ? (zh ? `🔥 ${kmh} km/h · 海岸极速时刻！` : `🔥 ${kmh} km/h · Coastal Top Speed!`)
+      : (zh ? `⚡ ${kmh} km/h · 冲上跳台试试！` : `⚡ ${kmh} km/h · Hit the jump ramp!`);
+    const snapLbl = zh ? '📸 拍张明信片' : '📸 Snap Postcard';
+    $stuntPop.innerHTML = `<span>${escapeHtml(tag)}</span><button type="button" style="cursor:pointer;border:0;border-radius:999px;padding:5px 10px;background:linear-gradient(135deg,#ffd38a,#ff7d9e);color:#1a151c;font:700 12px/1 inherit">${escapeHtml(snapLbl)}</button>`;
+    $stuntPop.querySelector('button').onclick = () => { $stuntPop.hidden = true; onOpenPostcard(); };
+    $stuntPop.hidden = false;
+    clearTimeout($stuntPop._t);
+    $stuntPop._t = setTimeout(() => { if ($stuntPop) $stuntPop.hidden = true; }, 3400);
+  }
+
   function updatePlayHud({ mode: m, speedText = '', checkpointsText = '', pickedUp = 0, pickupOrigin } = {}) {
     if (m && m !== currentPlayMode) {
       currentPlayMode = m === 'drive' || m === 'walk' ? m : 'build';
       syncModeButtons();
     }
     if (pickedUp > 0 && currentPlayMode !== 'build' && !wardrobeState.open) showGain(pickedUp, pickupOrigin);
+    if (currentPlayMode === 'drive' && speedText && !wardrobeState.open) {
+      const mKmh = /(\d+)\s*km\/h/i.exec(speedText);
+      const kmh = mKmh ? Number(mKmh[1]) : 0;
+      if (kmh >= 78) showDriveStunt(kmh);
+    }
     if (!$driveTelemetry) return;
     const parts = [];
     if (speedText) parts.push(speedText);
@@ -1605,6 +1641,45 @@ export function mountWorldShell({
   let epoch = 0;
   let refreshedAt = 0;
   let early = null;
+  const hoverPrefetched = new Map();
+
+  function emptyHeadForSlug(slug) {
+    if (slug === 'polite-coast') return { ...baseline.head, milestones: { ...baseline.head.milestones }, claimedParcels: [] };
+    const cat = worlds.find((w) => w?.slug === slug);
+    const cleanName = displayWorldName(cat?.nameI18n || cat?.name || slug, slug);
+    return {
+      worldId: cat?.worldId || `w_${String(slug || '').replace(/-/g, '_')}`,
+      slug,
+      name: cleanName,
+      ...(cat?.nameI18n ? { nameI18n: cat.nameI18n } : {}),
+      ...(cat?.template ? { template: cat.template } : {}),
+      publishedRev: cat?.publishedRev ?? 1,
+      onlineAgents: 0,
+      claimedParcels: [],
+      milestones: {
+        litPlots: cat?.milestones?.litPlots ?? 0,
+        totalPlots: cat?.milestones?.totalPlots ?? 64,
+        nextUnlock: cat?.milestones?.nextUnlock ?? null,
+      },
+    };
+  }
+
+  function prefetchWorld(targetSlug) {
+    const clean = targetSlug === 'nice-city' ? 'polite-coast' : String(targetSlug || '');
+    if (!clean || clean === activeSlug) return;
+    const prev = hoverPrefetched.get(clean);
+    if (prev && Date.now() - prev.at < 20000) return;
+    const cand = worlds.find((w) => w?.slug === clean);
+    if (cand && cand.visibility === 'open') {
+      let prefetched = null;
+      if (prefetchScene && featureState.publicMode) {
+        try { prefetched = prefetchScene({ ...cand, mode: 'open' }); } catch {}
+      }
+      hoverPrefetched.set(clean, { at: Date.now(), early: prefetched });
+      void safeFetchJson(`${base}/public/world/${encodeURIComponent(clean)}/head.json`);
+    }
+  }
+
   async function refresh() {
     const current = ++epoch;
     const [, initial] = await Promise.all([refreshAuthAndFeatures(current), safeFetchJson(`${base}/worlds`)]);
@@ -1617,9 +1692,9 @@ export function mountWorldShell({
     if (current !== epoch) return;
     if (worldsRes.ok && Array.isArray(worldsRes.data?.worlds)) {
       worlds = worldsRes.data.worlds.map(normalizeWorld).filter(Boolean);
-      // First entry: overlap the loader's public reads with head.json, only
-      // after auth and features arrived and from the catalogue's own fields.
-      if (current === 1 && prefetchScene && authState.loaded && featureState.loaded && featureState.publicMode) {
+      // Overlap the loader's public reads with head.json on initial boot and on
+      // in-engine world hot-swap whenever auth & publicMode are confirmed.
+      if (!early && prefetchScene && authState.loaded && featureState.loaded && featureState.publicMode) {
         early = prefetchScene(worldsRes.data.worlds.find((w) => w?.slug === activeSlug));
         if (early) early.epoch = current;
       }
@@ -1627,11 +1702,13 @@ export function mountWorldShell({
       worlds = baseline.worlds;
     }
     const world = worlds.find((w) => w.slug === activeSlug);
-    if (isMoonTemplate(world?.template?.id)) {
-      const name=displayWorldName(world.nameI18n || world.name,world.slug);
-      document.title=name+' · AgentGameLab';
-      window.__ncPreloader?.identify?.(name,msg(getLang(),'mb-world-moon-bay-desc'),
-        msg(getLang(),'mb-world-enter-action',{worldName:name}));
+    if (world) {
+      const name = displayWorldName(world.nameI18n || world.name, world.slug);
+      if (typeof document !== 'undefined') document.title = name + ' · AgentGameLab';
+      if (isMoonTemplate(world?.template?.id)) {
+        window.__ncPreloader?.identify?.(name, msg(getLang(), 'mb-world-moon-bay-desc'),
+          msg(getLang(), 'mb-world-enter-action', { worldName: name }));
+      }
     }
     if (world?.visibility !== 'open') discovery = null;
     void checkMilestones(world);
@@ -1656,16 +1733,21 @@ export function mountWorldShell({
       if (headRes.etag) etags.head = headRes.etag;
       if (!headRes.notModified && headRes.data && typeof headRes.data === 'object') {
         const d = headRes.data.world || headRes.data;
+        const resolvedSlug = d.slug || activeSlug;
+        const fallbackHead = emptyHeadForSlug(resolvedSlug);
+        const rawMs = d.milestones && typeof d.milestones === 'object' ? d.milestones : {};
+        const hasNextUnlock = Object.prototype.hasOwnProperty.call(rawMs, 'nextUnlock') || Object.prototype.hasOwnProperty.call(d, 'nextUnlock');
         dataChanged = true;
         headData = {
-          ...baseline.head,
+          ...fallbackHead,
           ...d,
-          slug: d.slug || activeSlug,
-          name: displayWorldName(d.nameI18n || d.name || d.title, d.slug || activeSlug),
+          slug: resolvedSlug,
+          name: displayWorldName(d.nameI18n || d.name || d.title, resolvedSlug),
           milestones: {
-            litPlots: d.milestones?.litPlots ?? d.litPlots ?? baseline.head.milestones.litPlots,
-            totalPlots: d.milestones?.totalPlots ?? d.totalPlots ?? baseline.head.milestones.totalPlots,
-            nextUnlock: d.milestones?.nextUnlock ?? d.nextUnlock ?? baseline.head.milestones.nextUnlock,
+            ...rawMs,
+            litPlots: rawMs.litPlots ?? d.litPlots ?? fallbackHead.milestones.litPlots,
+            totalPlots: rawMs.totalPlots ?? d.totalPlots ?? fallbackHead.milestones.totalPlots,
+            nextUnlock: hasNextUnlock ? (rawMs.nextUnlock !== undefined ? rawMs.nextUnlock : d.nextUnlock) : fallbackHead.milestones.nextUnlock,
           },
         };
       }
@@ -1839,6 +1921,7 @@ export function mountWorldShell({
   }
 
   function openDrawer(tab = null) {
+    handbook?.close();
     if (tab) activeTab = tab;
     drawerOpen = true;
     $drawer.hidden = false;
@@ -1861,6 +1944,7 @@ export function mountWorldShell({
   }
 
   function openConnectModal() {
+    handbook?.close();
     closeDrawer({ restoreFocus: false });
     try { onLayerOpen('connect'); } catch {}
     pairing.open();
@@ -1871,20 +1955,29 @@ export function mountWorldShell({
   }
 
   function setWorldSlug(nextSlug) {
-    if (!nextSlug || nextSlug === activeSlug) return;
+    if (!nextSlug || nextSlug === activeSlug) return Promise.resolve(worlds.find((w) => w.slug === activeSlug) || null);
     hideGain();
+    handbook?.close({ restoreFocus: false });
     pairing.reset();
     pairing.close();
     activeSlug = nextSlug;
+    const cached = hoverPrefetched.get(nextSlug);
+    hoverPrefetched.delete(nextSlug);
+    early = (cached?.early && Date.now() - cached.at < 20000)
+      ? { ...cached.early, epoch: epoch + 1 }
+      : null;
+    headData = emptyHeadForSlug(nextSlug);
     guestSince = null;
     guestTriedMachine = sceneReady = applying = false;
     registration = null;
     etags.head = '';
     accountDialog?.close();
     clearDiscovery();
+    renderCapsule(true);
     if (drawerOpen) renderDrawerBody();
     liveOnlineAgents = 0;
-    refresh();
+    handbook?.sync();
+    return refresh();
   }
 
   function setPlayMode(nextMode) {
@@ -1896,8 +1989,9 @@ export function mountWorldShell({
     sceneReady = true;
     guestSince ??= performance.now();
     liveMap.start();
+    try { onWardrobeChange({ ...wardrobeState }); } catch {}
     if (welcomeOpen) renderWelcomeModal();
-    if (pendingWardrobeTab && authState.authenticated) {
+    if (pendingWardrobeTab) {
       const targetTab = pendingWardrobeTab;
       pendingWardrobeTab = null;
       openWardrobe(targetTab);
@@ -1913,6 +2007,28 @@ export function mountWorldShell({
   }
 
   // ---------- Event Bindings ----------
+  const $handbookLink = root.querySelector('[data-el="handbook-link"]');
+  const $handbookRow = root.querySelector('[data-el="handbook-row"]');
+  const handbook = mountWorldHandbook({
+    mountEl: root,
+    quickSlotEl: $handbookRow,
+    triggerBtnEl: $handbookLink,
+    getCurrentSlug: () => activeSlug,
+    onSelectLiveWorld: (slug, entry) => onSwitchWorld(slug, entry),
+    onPrefetchWorld: prefetchWorld,
+    onOpenPostcard: () => onOpenPostcard(),
+    onLayerOpen: (layer) => {
+      closeDrawer({ restoreFocus: false });
+      closeConnectModal();
+      closeWelcomeModal();
+      xMenuOpen = false;
+      $xMenu.hidden = true;
+      moreMenuOpen = false;
+      $moreMenu.hidden = true;
+      try { onLayerOpen(layer); } catch {}
+    },
+    canTriggerShortcut: () => !wardrobeState.open && !welcomeOpen && !pairing.isOpen() && !drawerOpen && Boolean(canUseGlobalHotkeys()),
+  });
   $capsule.addEventListener('click', () => (drawerOpen ? closeDrawer() : openDrawer()));
   $drawerClose.addEventListener('click', closeDrawer);
   $connectBtn.addEventListener('click', openConnectModal);
@@ -2358,22 +2474,12 @@ export function mountWorldShell({
         <span>${escapeHtml(t('wardrobe.enterBtn'))}</span>
         <span class="nc-w-chev" aria-hidden="true">«</span>
       </button>
+      ${!authState.authenticated ? `<p style="margin:8px 0 0;font-size:12px;color:#d6d0c4;text-align:center;line-height:1.45">${escapeHtml(getLang() === 'zh-CN' ? '游客穿搭已免费保存在本机 · 登录后可同步云端并定制 AI 搭档' : 'Guest look saved locally · Sign in later to sync & style your AI partner')}</p>` : ''}
     `;
   }
 
   function openWardrobe(tab = null) {
-    if (!authState.authenticated) {
-      pendingWardrobeTab = tab === 'agent' ? 'agent' : 'human';
-      closeDrawer({ restoreFocus: false });
-      xMenuOpen = false;
-      $xMenu.hidden = true;
-      moreMenuOpen = false;
-      $moreMenu.hidden = true;
-      $moreBtn.setAttribute('aria-expanded', 'false');
-      openWelcomeModal({ focusAuth: true, authReason: 'wardrobe' });
-      emitToast(t('wardrobe.authRequiredTitle'), t('wardrobe.authRequiredBody'), 'info', 4200);
-      return false;
-    }
+    handbook?.close();
     if (tab === 'human' || tab === 'agent') wardrobeState.tab = tab;
     wardrobeState.open = true;
     closeDrawer({ restoreFocus: false });
@@ -2566,6 +2672,9 @@ export function mountWorldShell({
     closeWelcomeModal,
     openWardrobe,
     closeWardrobe,
+    openHandbook: (slug) => handbook.open(slug),
+    closeHandbook: () => handbook.close(),
+    prefetchWorld,
     isWardrobeOpen: () => wardrobeState.open,
     getWardrobeState: () => ({ ...wardrobeState }),
     setWorldSlug,
@@ -2591,6 +2700,7 @@ export function mountWorldShell({
     refresh,
     destroy() {
       hideGain();
+      handbook.dispose();
       accountDialog?.close();
       pairing.dispose();
       liveMap.destroy();

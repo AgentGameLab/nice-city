@@ -308,16 +308,18 @@ function extractFastPathname(req, urlObj) {
 }
 
 const TELEMETRY_WORLD_ALIASES = new Map([['nice-city', 'polite-coast']]);
-const PORTAL_PUBLIC_SLUGS = new Set(['', 'portal', 'cloud-and-mortals', 'shanhaijing', 'perfume-mask']);
+const PORTAL_PUBLIC_SLUGS = new Set(['', 'portal', 'publish', 'cloud-and-mortals', 'shanhaijing', 'perfume-mask']);
 const PORTAL_FUNNEL_EVENTS = new Set([
   'portal_view', 'subpage_view', 'world_select', 'world_enter_click',
-  'apply_view', 'world_ready', 'share_x_click', 'deep_link_open',
-  'core_interaction_complete',
+  'apply_click', 'apply_view', 'apply_submit', 'world_ready',
+  'share_x_click', 'deep_link_open', 'core_interaction_complete',
+  'handbook_open', 'handbook_flip', 'tide_slider_play', 'copy_desktop_link',
+  'auto_enter_3d', 'auto_enter_fallback', 'world_switch',
 ]);
 const PORTAL_ALLOWED_FIELDS = [
   'event_type', 'eventType', 'kind', 'type', 'session_id', 'landing_path', 'page_path',
   'referrer_host', 'ai_engine', 'utm_source', 'utm_medium', 'campaign_id', 'creative_id',
-  'platform', 'device_class', 'event_id', 'ts',
+  'platform', 'device_class', 'event_id', 'ts', 'from_world', 'via',
 ];
 
 function dispatchTelemetryToVault(vaultSink, store, payload, principal) {
@@ -343,8 +345,9 @@ function dispatchTelemetryToVault(vaultSink, store, payload, principal) {
   }
   if (!context || (context.data_license_tier === 'private_process_telemetry' && !context.consent)) return;
 
-  const basePayload = isPortalFallback
-    ? Object.fromEntries(PORTAL_ALLOWED_FIELDS.filter((k) => payload?.[k] !== undefined).map((k) => [k, String(payload[k]).slice(0, 128)]))
+  const isFunnelEvent = isPortalFallback || PORTAL_FUNNEL_EVENTS.has(eventName);
+  const basePayload = isFunnelEvent
+    ? Object.fromEntries(PORTAL_ALLOWED_FIELDS.filter((k) => payload?.[k] !== undefined && payload?.[k] !== null && typeof payload[k] !== 'object').map((k) => [k, String(payload[k]).slice(0, 128)]))
     : payload;
 
   const enriched = {
@@ -352,7 +355,7 @@ function dispatchTelemetryToVault(vaultSink, store, payload, principal) {
     ...context,
     worldSlug: worldSlug || 'portal',
     ...(rawSlug && rawSlug !== worldSlug ? { publicWorldSlug: rawSlug } : {}),
-    consent: isPortalFallback ? null : (context.data_license_tier === 'open_trainable' ? payload?.consent : context.consent),
+    consent: isFunnelEvent ? null : (context.data_license_tier === 'open_trainable' ? payload?.consent : context.consent),
     receivedAt: new Date().toISOString(),
   };
 
@@ -740,6 +743,12 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
     return true;
   }
 
+  const resolveWorldAlias = (raw) => {
+    const slug = decodeSegment(raw);
+    if (store.hasWorld?.(slug)) return slug;
+    return TELEMETRY_WORLD_ALIASES.get(slug) || slug;
+  };
+
   async function handleUgcRequest(req, res, urlObj) {
     const pathname = extractFastPathname(req, urlObj);
     const method = req.method || 'GET';
@@ -779,12 +788,12 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         }
         const clock = /^\/gai\/v5\/worlds\/([^/]+)\/clock$/.exec(path);
         if (clock && (method === 'GET' || method === 'HEAD')) {
-          sendJson(res,200,store.worldClock(decodeSegment(clock[1])),{'cache-control':'public, max-age=0, s-maxage=60'});
+          sendJson(res,200,store.worldClock(resolveWorldAlias(clock[1])),{'cache-control':'public, max-age=0, s-maxage=60'});
           return true;
         }
         if (clock && method==='POST') {
           const {data}=await parseBody(req,capabilities.machine.limits.actionBytes);
-          const result=store.scheduleWorldClock(decodeSegment(clock[1]),extractBearerToken(req),data);
+          const result=store.scheduleWorldClock(resolveWorldAlias(clock[1]),extractBearerToken(req),data);
           await store.currentWriteBarrier();
           sendJson(res,200,result,{'cache-control':'private, no-store'});
           return true;
@@ -792,7 +801,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         const dismissal = /^\/gai\/v5\/worlds\/([^/]+)\/life\/returns\/([^/]+)\/dismiss$/.exec(path);
         if (dismissal && method==='POST') {
           const {data}=await parseBody(req,capabilities.machine.limits.actionBytes);
-          const result=store.dismissLifeReturn(decodeSegment(dismissal[1]),requireHuman(req),decodeSegment(dismissal[2]),data);
+          const result=store.dismissLifeReturn(resolveWorldAlias(dismissal[1]),requireHuman(req),decodeSegment(dismissal[2]),data);
           await store.currentWriteBarrier();
           sendJson(res,200,result,{'cache-control':'private, no-store'});
           return true;
@@ -802,14 +811,14 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
           // Ephemeral display-only presence: no write barrier, nothing is persisted.
           const human=requireHuman(req);
           const {data,rawByteLength}=await parseBody(req,NEARBY_LIMITS.bodyBytes);
-          const result=store.updateNearby(decodeSegment(nearby[1]),human,sha256Hex(extractBearerToken(req)),data,rawByteLength);
+          const result=store.updateNearby(resolveWorldAlias(nearby[1]),human,sha256Hex(extractBearerToken(req)),data,rawByteLength);
           sendJson(res,200,result,{'cache-control':'private, no-store'});
           return true;
         }
         // Homes (§3.2.3): own room and creator aggregates need a human session; the lobby showcase is public.
         const homes = /^\/gai\/v5\/worlds\/([^/]+)\/(home|home\/stats|showcase)$/.exec(path);
         if (homes && method === 'GET') {
-          const slug = decodeSegment(homes[1]);
+          const slug = resolveWorldAlias(homes[1]);
           const query = (urlObj || new URL(req.url, 'http://127.0.0.1')).searchParams;
           let result;
           if (homes[2] === 'showcase') {
@@ -828,7 +837,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         }
         const match = /^\/gai\/v5\/worlds\/([^/]+)\/(machines|signals|life|act)$/.exec(path);
         if (!match) throw new UgcError(404, 'NOT_FOUND', 'Unknown v5 route');
-        const slug = decodeSegment(match[1]);
+        const slug = resolveWorldAlias(match[1]);
         if (match[2] === 'signals' && method === 'GET') {
           sendJson(res, 200, store.readSignals(slug, requirePrincipal(req)), { 'cache-control': 'private, no-store' });
           return true;
@@ -873,7 +882,7 @@ export function createUgcRouter({ store: providedStore, vaultSink = null, readBo
         if (!shortcut) return false;
         const [, locale, slug] = shortcut;
         return sendWorldSkill(req, res, urlObj || new URL(req.url, 'http://127.0.0.1'),
-          slug ? decodeSegment(slug) : 'polite-coast', locale === 'zh' ? 'zh-CN' : locale);
+          slug ? resolveWorldAlias(slug) : 'polite-coast', locale === 'zh' ? 'zh-CN' : locale);
       }
 
       // ==================== 1. 最高频公开终态快照（零正则 + 预序列化 Buffer + 304 ETag） ====================
