@@ -815,7 +815,7 @@ ${jsonLdScript(graph)}
 
   window.addEventListener('popstate', () => {
     if (!liveIframe || !liveEngineReady) return;
-    const m = location.pathname.match(/^\/worlds\/([a-z0-9-]+)\/?$/i);
+    const m = location.pathname.match(/^\\/worlds\\/([a-z0-9-]+)\\/?$/i);
     const target = normEntrySlug(m ? m[1] : (history.state?.worldSlug || lastWorld || ENTRIES[0].slug));
     if (target && ENTRIES.some((x) => x.slug === target && x.status === 'live') && target !== liveWorldSlug) {
       liveWorldSlug = target;
